@@ -1,5 +1,7 @@
 # Open Data Agent (`v0.1.0`)
 
+**English** | [简体中文](README_zh.md)
+
 **Open Data Agent** is an open-source, production-oriented **Semantic NL2SQL & A2A Multi-Agent Data Query Platform** built with **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL (pgvector) + Redis**.
 
 Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column names and concatenate SQL strings, Open Data Agent enforces a **deterministic semantic layer**:
