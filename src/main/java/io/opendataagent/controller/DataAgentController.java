@@ -1,0 +1,69 @@
+package io.opendataagent.controller;
+
+import io.opendataagent.agent.trace.HostTraceRecord;
+import io.opendataagent.model.vo.ChatRequest;
+import io.opendataagent.model.vo.ConfirmRequest;
+import io.opendataagent.model.vo.ConfirmResponse;
+import io.opendataagent.service.IDataAgentService;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+import java.util.List;
+
+/**
+ * Primary Open Data Agent REST &amp; SSE API.
+ */
+@RestController
+@RequestMapping("/openData")
+public class DataAgentController {
+
+    private final IDataAgentService dataAgentService;
+
+    public DataAgentController(IDataAgentService dataAgentService) {
+        this.dataAgentService = dataAgentService;
+    }
+
+    /**
+     * Streaming conversation endpoint with HITL SQL confirmation support.
+     */
+    @GetMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<String> chat(ChatRequest request) {
+        return dataAgentService.chat(
+                request.getSessionId(),
+                request.getUserId(),
+                request.getQuestion());
+    }
+
+    /**
+     * Approve or reject a pending HITL SQL execution request.
+     */
+    @PostMapping(
+            value = "/chat/confirm",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public ConfirmResponse confirm(@RequestBody ConfirmRequest request) {
+        return dataAgentService.confirm(request);
+    }
+
+    /**
+     * List recent execution traces (descending by start time).
+     */
+    @GetMapping(value = "/traces", produces = MediaType.APPLICATION_JSON_VALUE)
+    public List<HostTraceRecord> traces() {
+        return dataAgentService.listTraces();
+    }
+
+    /**
+     * Get detailed trace for a specific session.
+     */
+    @GetMapping(value = "/traces/{sessionId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public HostTraceRecord trace(@PathVariable String sessionId) {
+        return dataAgentService.getTrace(sessionId);
+    }
+}

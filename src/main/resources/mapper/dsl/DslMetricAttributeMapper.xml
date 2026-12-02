@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.dsl.DslMetricAttributeMapper">
+    <select id="selectByMetricCode" resultType="io.opendataagent.model.entity.dsl.DslMetricAttribute">
+        SELECT id, metric_code, entity_code, attribute_code, role_type, description,
+               is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM data_agent.dsl_metric_attribute WHERE metric_code = #{metricCode} AND is_deleted = false
+    </select>
+    <select id="selectByMetricCodes" resultType="io.opendataagent.model.entity.dsl.DslMetricAttribute">
+        SELECT id, metric_code, entity_code, attribute_code, role_type, description,
+               is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM data_agent.dsl_metric_attribute WHERE is_deleted = false AND metric_code IN
+        <foreach collection="metricCodes" item="code" open="(" separator="," close=")">#{code}</foreach>
+    </select>
+</mapper>

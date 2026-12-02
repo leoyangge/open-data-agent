@@ -1,0 +1,23 @@
+target/
+build/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### IDEs ###
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/
+.classpath
+.project
+.settings/
+
+### Local secrets & runtime data ###
+.env
+**/application-local.yaml
+.agentscope/
+traces/
+*.jsonl
+.DS_Store

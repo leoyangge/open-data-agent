@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open Data Agent</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --surface-2: #273449;
+            --border: #334155;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-strong: #0284c7;
+            --green: #22c55e;
+            --red: #ef4444;
+            --amber: #f59e0b;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 20px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            gap: 12px;
+        }
+        .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+        .badge {
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: rgba(56, 189, 248, 0.15);
+            color: var(--accent);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+        }
+        .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .btn {
+            background: var(--surface-2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .btn:hover { border-color: var(--accent); }
+        .btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+        .btn-success { background: #15803d; border-color: #15803d; color: #fff; }
+        .btn-danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+        input.api-key {
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-size: 12px;
+            width: 170px;
+        }
+        main {
+            flex: 1;
+            display: flex;
+            min-height: 0;
+        }
+        .chat-pane {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .quick-bar {
+            padding: 10px 20px;
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            border-bottom: 1px solid var(--border);
+            background: rgba(30, 41, 59, 0.55);
+        }
+        .chip {
+            font-size: 12px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: var(--surface-2);
+            color: var(--muted);
+            border: 1px solid var(--border);
+            cursor: pointer;
+        }
+        .chip:hover { color: var(--text); border-color: var(--accent); }
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .msg {
+            max-width: 85%;
+            padding: 12px 16px;
+            border-radius: 12px;
+            line-height: 1.55;
+            font-size: 14px;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .msg.user {
+            align-self: flex-end;
+            background: var(--accent-strong);
+            color: #fff;
+        }
+        .msg.assistant {
+            align-self: flex-start;
+            background: var(--surface);
+            border: 1px solid var(--border);
+        }
+        .meta-line {
+            font-size: 11px;
+            color: var(--muted);
+            margin-bottom: 6px;
+        }
+        .hitl-card {
+            margin-top: 10px;
+            padding: 12px;
+            border-radius: 10px;
+            background: rgba(245, 158, 11, 0.08);
+            border: 1px solid rgba(245, 158, 11, 0.45);
+        }
+        .hitl-card pre {
+            margin: 8px 0;
+            padding: 10px;
+            background: #0b1120;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-size: 12px;
+            color: #93c5fd;
+        }
+        .hitl-actions { display: flex; gap: 8px; }
+        .composer {
+            padding: 14px 20px;
+            background: var(--surface);
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 10px;
+        }
+        .composer input {
+            flex: 1;
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 14px;
+        }
+        .side-drawer {
+            width: 380px;
+            border-left: 1px solid var(--border);
+            background: var(--surface);
+            display: none;
+            flex-direction: column;
+        }
+        .side-drawer.open { display: flex; }
+        .drawer-head {
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: 600;
+            font-size: 14px;
+        }
+        .drawer-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 12px 16px;
+            font-size: 12px;
+        }
+        .trace-item {
+            padding: 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 8px;
+            cursor: pointer;
+            background: var(--bg);
+        }
+        .trace-item:hover { border-color: var(--accent); }
+        pre.json-box {
+            background: #0b1120;
+            padding: 10px;
+            border-radius: 8px;
+            overflow-x: auto;
+            font-size: 11px;
+            color: #cbd5e1;
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <span>Open Data Agent</span>
+        <span class="badge">v0.1.0 · Semantic NL2SQL + A2A</span>
+        <span id="sessionLabel" style="font-size:12px;color:var(--muted);font-weight:400;"></span>
+    </div>
+    <div class="toolbar">
+        <input id="apiKeyInput" class="api-key" type="password" placeholder="Optional X-API-KEY" onchange="saveApiKey()">
+        <button class="btn" onclick="toggleDrawer('trace')">Traces</button>
+        <button class="btn" onclick="toggleDrawer('memory')">Memory</button>
+        <button class="btn" onclick="newSession()">New Session</button>
+    </div>
+</header>
+
+<main>
+    <section class="chat-pane">
+        <div class="quick-bar">
+            <span class="chip" onclick="askPreset('总成交额是多少？')">总成交额是多少？</span>
+            <span class="chip" onclick="askPreset('各地区销售额对比')">各地区销售额对比</span>
+            <span class="chip" onclick="askPreset('哪个品类销量最高？')">哪个品类销量最高？</span>
+            <span class="chip" onclick="askPreset('列出VIP客户金额大于1500的订单明细')">VIP 客户大额订单明细</span>
+            <span class="chip" onclick="askPreset('那华北地区呢？')">追问：那华北地区呢？</span>
+        </div>
+        <div id="messages" class="messages"></div>
+        <div class="composer">
+            <input id="questionInput" type="text" placeholder="Ask a question about your business data..." onkeydown="if(event.key==='Enter') sendQuestion()">
+            <button id="sendBtn" class="btn btn-primary" onclick="sendQuestion()">Send</button>
+        </div>
+    </section>
+
+    <aside id="sideDrawer" class="side-drawer">
+        <div class="drawer-head">
+            <span id="drawerTitle">Details</span>
+            <button class="btn" onclick="closeDrawer()">Close</button>
+        </div>
+        <div id="drawerBody" class="drawer-body"></div>
+    </aside>
+</main>
+
+<script>
+    const SESSION_KEY = 'open_data_agent.sessionId';
+    const API_KEY_STORAGE = 'open_data_agent.apiKey';
+    let sessionId = localStorage.getItem(SESSION_KEY) || generateSessionId();
+    localStorage.setItem(SESSION_KEY, sessionId);
+    document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
+    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+
+    let activeEventSource = null;
+    let currentDrawer = null;
+
+    function generateSessionId() {
+        return 'oda-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+    }
+
+    function saveApiKey() {
+        localStorage.setItem(API_KEY_STORAGE, document.getElementById('apiKeyInput').value.trim());
+    }
+
+    function apiHeaders() {
+        const key = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+        return key ? { 'X-API-KEY': key } : {};
+    }
+
+    function newSession() {
+        if (activeEventSource) {
+            activeEventSource.close();
+            activeEventSource = null;
+        }
+        sessionId = generateSessionId();
+        localStorage.setItem(SESSION_KEY, sessionId);
+        document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
+        document.getElementById('messages').innerHTML = '';
+    }
+
+    function askPreset(q) {
+        document.getElementById('questionInput').value = q;
+        sendQuestion();
+    }
+
+    function escapeHtml(str) {
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    function sendQuestion() {
+        const input = document.getElementById('questionInput');
+        const question = input.value.trim();
+        if (!question) return;
+        input.value = '';
+
+        appendMessage('user', question);
+        const assistantEl = appendMessage('assistant', '');
+        const metaEl = document.createElement('div');
+        metaEl.className = 'meta-line';
+        metaEl.textContent = 'Connecting...';
+        const bodyEl = document.createElement('div');
+        assistantEl.appendChild(metaEl);
+        assistantEl.appendChild(bodyEl);
+
+        if (activeEventSource) {
+            activeEventSource.close();
+        }
+
+        const params = new URLSearchParams({ sessionId, question });
+        const key = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+        let url = `/api/v1/chat?${params.toString()}`;
+
+        // Use fetch streaming when X-API-KEY header is configured; otherwise EventSource
+        if (key) {
+            streamWithFetch(url, key, metaEl, bodyEl, assistantEl);
+        } else {
+            streamWithEventSource(url, metaEl, bodyEl, assistantEl);
+        }
+    }
+
+    function streamWithEventSource(url, metaEl, bodyEl, assistantEl) {
+        const es = new EventSource(url);
+        activeEventSource = es;
+        let fullText = '';
+        let renderedConfirmIds = new Set();
+
+        es.onmessage = (evt) => {
+            fullText += evt.data;
+            renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds);
+        };
+        es.onerror = () => {
+            es.close();
+            activeEventSource = null;
+            if (!fullText) {
+                bodyEl.textContent = 'Stream ended or connection failed.';
+            }
+        };
+    }
+
+    async function streamWithFetch(url, key, metaEl, bodyEl, assistantEl) {
+        let fullText = '';
+        let renderedConfirmIds = new Set();
+        try {
+            const resp = await fetch(url, { headers: { 'X-API-KEY': key } });
+            if (!resp.ok) {
+                bodyEl.textContent = `HTTP ${resp.status}: ${await resp.text()}`;
+                return;
+            }
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop();
+                for (const line of lines) {
+                    if (line.startsWith('data:')) {
+                        fullText += line.slice(5);
+                    }
+                }
+                renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds);
+            }
+        } catch (err) {
+            bodyEl.textContent = 'Error: ' + err.message;
+        }
+    }
+
+    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds) {
+        const sidMatch = fullText.match(/sessionId:\s*([^\s\n]+)/);
+        const tierMatch = fullText.match(/tier:\s*([^\s\n]+)/);
+        const modelMatch = fullText.match(/model:\s*([^\s\n]+)/);
+        if (sidMatch) {
+            sessionId = sidMatch[1].trim();
+            localStorage.setItem(SESSION_KEY, sessionId);
+            document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
+        }
+        const metaParts = [];
+        if (tierMatch) metaParts.push('tier: ' + tierMatch[1]);
+        if (modelMatch) metaParts.push('model: ' + modelMatch[1]);
+        if (metaParts.length > 0) metaEl.textContent = metaParts.join(' · ');
+
+        const cleanText = fullText
+            .replace(/^(sessionId:.*\n|tier:.*\n|model:.*\n)+/, '')
+            .replace(/\n*\n========== \[SQL确认待审批\] ==========[\s\S]*?========== \[请输入 yes 或 确认\] ==========(\n\n)?/g, '\n');
+
+        bodyEl.textContent = cleanText;
+        const container = document.getElementById('messages');
+        container.scrollTop = container.scrollHeight;
+
+        const pendingRegex = /========== \[SQL确认待审批\] ==========\nsessionId: ([^\n]*)\nconfirmId: ([^\n]*)\nsql:\n([\s\S]*?)\n========== \[请输入 yes 或 确认\] ==========/g;
+        let match;
+        while ((match = pendingRegex.exec(fullText)) !== null) {
+            const cid = match[2].trim();
+            const sql = match[3].trim();
+            if (!renderedConfirmIds.has(cid)) {
+                renderedConfirmIds.add(cid);
+                appendHitlCard(assistantEl, cid, sql);
+            }
+        }
+    }
+
+    function appendHitlCard(parent, confirmId, sql) {
+        const card = document.createElement('div');
+        card.className = 'hitl-card';
+        card.innerHTML = `
+            <div style="font-weight:600;color:var(--amber);">SQL Execution Approval Required</div>
+            <pre>${escapeHtml(sql)}</pre>
+            <div class="hitl-actions">
+                <button class="btn btn-success" onclick="submitConfirm(this, '${escapeHtml(confirmId)}', 'yes')">Approve &amp; Execute</button>
+                <button class="btn btn-danger" onclick="submitConfirm(this, '${escapeHtml(confirmId)}', 'no')">Reject</button>
+            </div>
+        `;
+        parent.appendChild(card);
+    }
+
+    async function submitConfirm(btn, confirmId, rawInput) {
+        const actions = btn.parentElement;
+        actions.querySelectorAll('button').forEach(b => b.disabled = true);
+        try {
+            const resp = await fetch('/api/v1/chat/confirm', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...apiHeaders() },
+                body: JSON.stringify({ sessionId, confirmId, rawInput })
+            });
+            const data = await resp.json();
+            const status = document.createElement('div');
+            status.style.marginTop = '8px';
+            status.style.fontSize = '12px';
+            status.textContent = data.message || (rawInput === 'yes' ? 'Approved' : 'Rejected');
+            actions.parentElement.appendChild(status);
+        } catch (err) {
+            actions.parentElement.appendChild(document.createTextNode('Confirm error: ' + err.message));
+        }
+    }
+
+    function appendMessage(role, text) {
+        const container = document.getElementById('messages');
+        const el = document.createElement('div');
+        el.className = 'msg ' + role;
+        if (text) el.textContent = text;
+        container.appendChild(el);
+        container.scrollTop = container.scrollHeight;
+        return el;
+    }
+
+    async function toggleDrawer(type) {
+        const drawer = document.getElementById('sideDrawer');
+        if (currentDrawer === type && drawer.classList.contains('open')) {
+            closeDrawer();
+            return;
+        }
+        currentDrawer = type;
+        drawer.classList.add('open');
+        const title = document.getElementById('drawerTitle');
+        const body = document.getElementById('drawerBody');
+        body.innerHTML = 'Loading...';
+
+        if (type === 'trace') {
+            title.textContent = 'Recent Traces';
+            const resp = await fetch('/api/v1/traces', { headers: apiHeaders() });
+            const list = await resp.json();
+            if (!Array.isArray(list) || list.length === 0) {
+                body.innerHTML = '<div style="color:var(--muted);">No traces yet.</div>';
+                return;
+            }
+            body.innerHTML = list.map(t => `
+                <div class="trace-item" onclick="loadTraceDetail('${encodeURIComponent(t.sessionId)}')">
+                    <div><b>${escapeHtml(t.status || '')}</b> · ${escapeHtml(t.modelName || '')} (${t.totalDurationMs || 0} ms)</div>
+                    <div style="color:var(--muted);margin-top:4px;">${escapeHtml(t.question || '')}</div>
+                </div>
+            `).join('');
+        } else {
+            title.textContent = 'Session Memory';
+            const resp = await fetch(`/api/v1/memory/session/${encodeURIComponent(sessionId)}`, { headers: apiHeaders() });
+            const data = await resp.json();
+            body.innerHTML = `<pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        }
+    }
+
+    async function loadTraceDetail(encodedSid) {
+        const body = document.getElementById('drawerBody');
+        const resp = await fetch(`/api/v1/traces/${encodedSid}`, { headers: apiHeaders() });
+        const data = await resp.json();
+        body.innerHTML = `<button class="btn" style="margin-bottom:10px;" onclick="toggleDrawer('trace')">Back</button>
+            <pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+    }
+
+    function closeDrawer() {
+        document.getElementById('sideDrawer').classList.remove('open');
+        currentDrawer = null;
+    }
+</script>
+</body>
+</html>

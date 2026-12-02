@@ -1,0 +1,125 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: open-data-agent
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddata_agent%2Cpublic}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+data-agent:
+  business-datasource:
+    url: ${BIZ_DB_URL:jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddemo_shop%2Cpublic}
+    username: ${BIZ_DB_USERNAME:data_agent_reader}
+    password: ${BIZ_DB_PASSWORD:data_agent_reader}
+    read-only: true
+    maximum-pool-size: ${BIZ_DB_MAX_POOL:10}
+    statement-timeout-ms: ${BIZ_DB_STATEMENT_TIMEOUT_MS:10000}
+    max-rows: ${BIZ_DB_MAX_ROWS:500}
+  security:
+    api-key: ${DATA_AGENT_API_KEY:}
+    api-key-required: ${API_KEY_REQUIRED:false}
+
+agentscope:
+  model:
+    provider: openai
+  openai:
+    api-key: ${LLM_API_KEY:}
+    base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+    model-name: ${LLM_MODEL_NAME:deepseek-chat}
+  a2a:
+    server:
+      enabled: true
+      card:
+        name: sql-query-agent
+        description: Semantic NL2SQL Data Query Agent (NLP -> DSL -> SQL)
+
+a2a:
+  sql-agent:
+    base-url: ${A2A_SQL_BASE_URL:http://127.0.0.1:${server.port:8080}}
+    agent-card-path: /.well-known/agent-card.json
+    timeout-ms: ${A2A_SQL_TIMEOUT_MS:60000}
+  external-agent:
+    enabled: ${EXTERNAL_A2A_ENABLED:false}
+    name: ${EXTERNAL_A2A_NAME:external-agent}
+    description: ${EXTERNAL_A2A_DESCRIPTION:External domain knowledge or workflow agent via A2A}
+    base-url: ${EXTERNAL_A2A_BASE_URL:http://127.0.0.1:9003}
+    agent-card-path: ${EXTERNAL_A2A_CARD_PATH:/.well-known/agent-card.json}
+    timeout-ms: ${EXTERNAL_A2A_TIMEOUT_MS:60000}
+  host:
+    model:
+      default-tier: strong
+      tiers:
+        fast:
+          model-name: ${LLM_FAST_MODEL_NAME:${LLM_MODEL_NAME:deepseek-chat}}
+          api-key: ${LLM_API_KEY:}
+          base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+        strong:
+          model-name: ${LLM_MODEL_NAME:deepseek-chat}
+          api-key: ${LLM_API_KEY:}
+          base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      complexity:
+        simple-keywords: [是多少, 有多少, 数量, 总数, 总计, 均值, 平均, 最高, 最低]
+        complex-keywords: [对比, 比较, 分别, 各个, 同比, 环比, 明细, 列出, 清单, 以及, 并且, 同时]
+        length-threshold: 60
+    trace:
+      enabled: true
+      jsonl-file: ${DATA_AGENT_TRACE_FILE:./traces/data-agent.jsonl}
+      max-records: 200
+      ttl-ms: 3600000
+      flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
+    confirm:
+      timeout-ms: ${A2A_CONFIRM_TIMEOUT_MS:300000}
+
+embedding:
+  base-url: ${EMBEDDING_BASE_URL:http://localhost:8082}
+  api-key: ${EMBEDDING_API_KEY:}
+  model: ${EMBEDDING_MODEL:BAAI/bge-m3}
+  endpoint-path: ${EMBEDDING_ENDPOINT_PATH:/v1/embeddings}
+  seed-on-startup: ${EMBEDDING_SEED_ON_STARTUP:true}
+
+rerank:
+  enabled: ${RERANK_ENABLED:false}
+  base-url: ${RERANK_BASE_URL:http://localhost:8083}
+  api-key: ${RERANK_API_KEY:}
+  model: ${RERANK_MODEL:BAAI/bge-reranker-v2-m3}
+
+memory:
+  session-ttl: 24h
+  max-state-messages: 30
+  answer-max-chars: 500
+  longterm:
+    archive-enabled: true
+    jobs-enabled: true
+    summary:
+      idle-minutes: 30
+      scan-fixed-delay-ms: 600000
+      evict-min-new-turns: 5
+      inject-recent-count: 3
+      inject-max-chars: 400
+    profile:
+      refresh-fixed-delay-ms: 3600000
+      max-chars: 300
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://localhost:63342,http://127.0.0.1:63342}
+
+mybatis-plus:
+  mapper-locations: classpath:/mapper/**/*.xml
+
+dsl:
+  translator:
+    dialect: postgresql
+  explain:
+    enabled: true
+
+logging:
+  level:
+    io.opendataagent: info

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.dsl.DslMetricDimensionMapper">
+    <select id="selectByMetricAndDimension" resultType="io.opendataagent.model.entity.dsl.DslMetricDimension">
+        SELECT id, metric_code, dimension_code, relation_type, description, is_required,
+               is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM data_agent.dsl_metric_dimension WHERE metric_code = #{metricCode} AND dimension_code = #{dimensionCode} AND is_deleted = false
+    </select>
+    <select id="selectByMetricCode" resultType="io.opendataagent.model.entity.dsl.DslMetricDimension">
+        SELECT id, metric_code, dimension_code, relation_type, description, is_required,
+               is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM data_agent.dsl_metric_dimension WHERE metric_code = #{metricCode} AND is_deleted = false
+    </select>
+</mapper>
