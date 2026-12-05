@@ -100,12 +100,12 @@ Open Data Agent separates control-plane metadata from data-plane query execution
 
 ---
 
-## Connecting Your Own Business Database (PostgreSQL & MySQL)
+## Connecting Your Own Business Database (PostgreSQL Multi-DB Routing)
 
-1. Metadata and pgvector retrieval run on PostgreSQL; the isolated read-only business datasource supports both **PostgreSQL** and **MySQL 8+**:
-   - PostgreSQL business DB: keep `DSL_DIALECT=postgresql` and point `BIZ_DB_URL`, `BIZ_DB_USERNAME`, `BIZ_DB_PASSWORD` to your read-only role.
-   - MySQL business DB: set `DSL_DIALECT=mysql` and point `BIZ_DB_URL=jdbc:mysql://host:3306/your_db` (the pool automatically switches to MySQL `READ ONLY` session & `max_execution_time`).
-2. Register your entities, attributes, relations, metrics, dimensions, synonyms, and optional `dsl_golden_case` rows (dialect-agnostic `Question -> SemanticQueryDSL` few-shots) in `data_agent.dsl_*`.
+1. Both metadata (`pgvector`) and isolated read-only business queries run natively on **PostgreSQL**:
+   - Single business DB: keep `DSL_DIALECT=postgresql` and point `BIZ_DB_URL`, `BIZ_DB_USERNAME`, `BIZ_DB_PASSWORD` to your read-only PostgreSQL role.
+   - Multi-DB coexistence: register additional read-only PostgreSQL databases in `data_agent.dsl_datasource` (supports `${ENV_VAR}` placeholders) and bind `dsl_entity.datasource_code`.
+2. Register your entities, attributes, relations, metrics (with optional PG native `FILTER (WHERE ...)` via `filter_expression`), dimensions, synonyms, and optional `dsl_golden_case` rows (`Question -> SemanticQueryDSL` few-shots) in `data_agent.dsl_*`.
 3. Restart (or call `POST /api/v1/metadata/reindex`) to populate pgvector embeddings.
 
 ---
@@ -131,8 +131,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/chat/confirm` | `POST` (JSON) | Approve or reject a pending HITL SQL execution |
 | `/api/v1/traces` | `GET` (JSON) | List recent execution traces |
 | `/api/v1/traces/{sessionId}` | `GET` (JSON) | Detailed trace (steps, SQL, LLM/tool timings) |
-| `/api/v1/memory/session/{sessionId}` | `GET` (JSON) | Inspect Redis state count, snapshot, PG turns, summary |
-| `/api/v1/memory/user/{userId}` | `GET` (JSON) | Inspect long-term user profile |
+| `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | Inspect or reset Redis state, 3-turn snapshot stack, PG turns &amp; summary |
+| `/api/v1/memory/user/{userId}` | `GET` / `DELETE` | Inspect or reset long-term user profile &amp; domain summaries |
 | `/api/v1/metadata/overview` | `GET` (JSON) | Inspect loaded DSL metadata &amp; dynamic suggested questions (supports `?domain=`) |
 | `/api/v1/metadata/datasources` | `GET` (JSON) | List default &amp; registered `dsl_datasource` business DBs (passwords masked) |
 | `/api/v1/metadata/datasources/reload` | `POST` (JSON) | Hot-reload cached dynamic business datasource pools |
@@ -140,6 +140,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/metadata/golden-cases` | `GET` / `POST` | List or create validated Golden Cases (dynamic Few-Shot library) |
 | `/api/v1/metadata/bad-cases` | `GET` (JSON) | List captured failed/denied/flagged Bad Cases pending review |
 | `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | Validate human-corrected DSL and promote into Golden Cases |
+| `/api/v1/metadata/bootstrap` | `POST` (JSON) | Scan PG `information_schema` &amp; `pg_constraint` to generate DSL draft |
+| `/api/v1/metadata/bootstrap/apply` | `POST` (JSON) | Idempotently apply reviewed bootstrap draft &amp; optional `reindex` |
 | `/.well-known/agent-card.json` | `GET` (JSON) | A2A Server AgentCard |
 
 ---
@@ -147,8 +149,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 ## Roadmap
 
 - **v0.1.0**: Domain-agnostic semantic engine, clean A2A Host architecture, dual-datasource read-only isolation, smart manufacturing demo, optional Rerank/HITL toggle/External A2A, unified Redis+PG memory.
-- **v0.2.0 (Current)**: PostgreSQL + MySQL multi-dialect & `dsl_datasource` multi-DB routing, time-bucket trend queries (`DATE_TRUNC` / `DATE_FORMAT`), retired `dsl_metric_attribute` with metric-level `filter_expression` & entity `default_time_column`, `dsl_filter` named business rules + parameterized `:user.<key>` Row-Level Security (RLS), Golden Case dynamic Few-Shot + Bad Case review/promotion flywheel, offline Base Case dual-dialect regression suite.
-- **v0.3.0**: `information_schema` auto-modeling CLI/UI, structured chart SSE events, EXPLAIN-cost smart HITL, additional dialects (ClickHouse / Doris / StarRocks).
+- **v0.2.0**: PostgreSQL-native semantic engine with `dsl_datasource` multi-PG routing, time-bucket trend queries (`DATE_TRUNC`), retired `dsl_metric_attribute`, metric-level `filter_expression` compiled to PG native `FILTER (WHERE ...)`, entity `default_time_column`, `dsl_filter` named business rules + parameterized `:user.<key>` Row-Level Security (RLS), Golden Case dynamic Few-Shot + Bad Case review/promotion flywheel, 3-turn Redis snapshot stack + domain-isolated PG hybrid memory, and offline Base Case regression suite.
+- **v0.3.0 (Current)**: Deterministic `timeRange` presets + PG CTE/Window `comparison` (`MOM` / `YOY` / `SHARE`), `information_schema` auto-modeling bootstrap (`/metadata/bootstrap`), PG `EXPLAIN (FORMAT JSON)` smart HITL risk grading + low-confidence query clarification, structured SSE `[QUERY_RESULT_JSON]` payload with metric transparency cards / zero-CDN SVG auto-charts / sortable table / CSV export, and `analyze_root_cause` multi-dimension drill-down Host tool.
 
 ## License
 

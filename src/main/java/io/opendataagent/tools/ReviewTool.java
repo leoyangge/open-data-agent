@@ -15,7 +15,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * SQL 审查工具（严格解析 JSON，解析失败或缺少 result 字段时拦截，不静默放行）。
@@ -104,12 +103,7 @@ public class ReviewTool {
     }
 
     private String resolveDialectDisplayName() {
-        String d = dialect == null ? "postgresql" : dialect.trim().toLowerCase(Locale.ROOT);
-        return switch (d) {
-            case "mysql" -> "MySQL";
-            case "postgresql", "postgres", "pg" -> "PostgreSQL";
-            default -> d.toUpperCase(Locale.ROOT);
-        };
+        return SqlDialect.fromValue(dialect).getDisplayName();
     }
 
     /**

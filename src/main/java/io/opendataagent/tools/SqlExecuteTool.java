@@ -1,5 +1,8 @@
 package io.opendataagent.tools;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
 import io.opendataagent.config.BusinessDataSourceRouter;
 import io.opendataagent.enums.SqlDialect;
 import lombok.extern.slf4j.Slf4j;
@@ -17,8 +20,8 @@ import java.util.Map;
 
 /**
  * Isolated SQL execution tool bound to {@code businessJdbcTemplate} / {@link BusinessDataSourceRouter}.
- * Enforces SELECT-only validation, multi-statement rejection, cross-dialect forbidden keyword filtering,
- * JDBC parameter binding, and EXPLAIN dry-run validation (PostgreSQL &amp; MySQL).
+ * Enforces SELECT-only validation, multi-statement rejection, PostgreSQL forbidden keyword filtering,
+ * JDBC parameter binding, and EXPLAIN dry-run validation.
  */
 @Slf4j
 @Component
@@ -58,7 +61,10 @@ public class SqlExecuteTool {
         this.dataSourceRouter = dataSourceRouter;
     }
 
-    public record ExplainResult(boolean passed, String detail) {
+    public record ExplainResult(boolean passed, String detail, double totalCost, long planRows) {
+        public ExplainResult(boolean passed, String detail) {
+            this(passed, detail, -1.0, -1L);
+        }
     }
 
     public void setExplainEnabled(boolean explainEnabled) {
@@ -95,7 +101,7 @@ public class SqlExecuteTool {
     }
 
     /**
-     * EXPLAIN dry-run check (PostgreSQL &amp; MySQL): verifies syntax, table/column existence, JOINs, and parameter types.
+     * PostgreSQL EXPLAIN dry-run check: verifies syntax, table/column existence, JOINs, and parameter types.
      */
     public ExplainResult explainSql(String datasourceCode, String sql, List<Object> params) {
         String trimmed;
@@ -108,20 +114,58 @@ public class SqlExecuteTool {
             return new ExplainResult(true, "explain disabled");
         }
         JdbcTemplate jdbcTemplate = resolveTemplate(datasourceCode);
-        String explainSql = "EXPLAIN " + trimmed;
+        String explainSql = "EXPLAIN (FORMAT JSON) " + trimmed;
         try {
             List<Map<String, Object>> plan = (params != null && !params.isEmpty())
                     ? jdbcTemplate.queryForList(explainSql, params.toArray())
                     : jdbcTemplate.queryForList(explainSql);
-            log.info("[EXPLAIN] Passed (datasource={}), rows={}", datasourceCode, plan == null ? 0 : plan.size());
-            return new ExplainResult(true, "ok");
+            double[] parsed = extractExplainMetrics(plan);
+            double totalCost = parsed[0];
+            long planRows = (long) parsed[1];
+            log.info("[EXPLAIN] Passed (datasource={}), cost={}, planRows={}",
+                    datasourceCode, totalCost, planRows);
+            return new ExplainResult(true, "ok", totalCost, planRows);
         } catch (Exception e) {
             Throwable root = NestedExceptionUtils.getMostSpecificCause(e);
             String detail = root != null && root.getMessage() != null
                     ? root.getMessage()
                     : e.getMessage();
             log.warn("[EXPLAIN] Rejected (datasource={}): sql={}, error={}", datasourceCode, trimmed, detail);
-            return new ExplainResult(false, detail);
+            return new ExplainResult(false, detail, -1.0, -1L);
+        }
+    }
+
+    /**
+     * Parses PostgreSQL EXPLAIN (FORMAT JSON) output for root Plan Total Cost and Plan Rows.
+     */
+    static double[] extractExplainMetrics(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return new double[]{-1.0, -1.0};
+        }
+        try {
+            Object raw = rows.get(0).values().stream().findFirst().orElse(null);
+            if (raw == null) {
+                return new double[]{-1.0, -1.0};
+            }
+            String json = raw.toString().trim();
+            if (!json.startsWith("[")) {
+                return new double[]{-1.0, -1.0};
+            }
+            JSONArray arr = JSON.parseArray(json);
+            if (arr == null || arr.isEmpty()) {
+                return new double[]{-1.0, -1.0};
+            }
+            JSONObject plan = arr.getJSONObject(0).getJSONObject("Plan");
+            if (plan == null) {
+                return new double[]{-1.0, -1.0};
+            }
+            Double costObj = plan.getDouble("Total Cost");
+            Double rowsObj = plan.getDouble("Plan Rows");
+            double cost = costObj != null ? costObj : -1.0;
+            double planRows = rowsObj != null ? rowsObj : -1.0;
+            return new double[]{cost, planRows};
+        } catch (Exception e) {
+            return new double[]{-1.0, -1.0};
         }
     }
 
@@ -136,8 +180,8 @@ public class SqlExecuteTool {
         String trimmed = sql == null ? "" : sql.trim();
         String lower = trimmed.toLowerCase(Locale.ROOT);
 
-        if (!lower.startsWith("select")) {
-            throw new IllegalArgumentException("只允许SELECT语句");
+        if (!lower.startsWith("select") && !lower.matches("(?s)^with\\s+.*")) {
+            throw new IllegalArgumentException("只允许SELECT或只读WITH CTE查询语句");
         }
         if (trimmed.contains(";")) {
             throw new IllegalArgumentException("不允许包含分号的多语句SQL");

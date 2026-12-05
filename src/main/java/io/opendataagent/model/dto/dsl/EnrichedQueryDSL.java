@@ -13,6 +13,7 @@ public class EnrichedQueryDSL {
     private String mainPrimaryKey;
     private List<SelectColumn> selectColumns;
     private TimeBucket timeBucket;
+    private EnrichedComparison comparison;
     private List<EnrichedJoin> joins;
     private List<WhereColumn> whereConditions;
     private List<String> groupBy;
@@ -20,6 +21,21 @@ public class EnrichedQueryDSL {
     private List<OrderByColumn> orderBy;
     private Integer limit;
     private boolean detailQuery;
+
+    @Data
+    public static class EnrichedComparison {
+        /** MOM | YOY | SHARE */
+        private String type;
+        /** Target metric alias in selectColumns */
+        private String targetMetricAlias;
+        /** Grouping dimension aliases (excluding timeBucket) */
+        private List<String> dimensionAliases;
+        /** Optional shifted previous-period time range conditions (for scalar MOM/YOY without timeBucket) */
+        private String timeRangeColumn;
+        private List<Object> previousPeriodParams;
+        /** Index of the timeRange WhereColumn in whereConditions to swap for previous_period CTE */
+        private int timeRangeWhereIndex = -1;
+    }
 
     @Data
     public static class SelectColumn {

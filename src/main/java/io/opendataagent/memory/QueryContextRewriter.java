@@ -3,21 +3,25 @@ package io.opendataagent.memory;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.agent.A2aHostModelRouter;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
+import io.opendataagent.model.dto.dsl.SemanticHaving;
+import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
+import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 多轮问数上下文消歧与改写器：
- * 规则预检 + Fast LLM 改写，将指代词/短句追问补全为自包含完整查询。
+ * 规则预检 + Fast LLM 改写，结合最近 N 轮语义快照栈将指代词/短句追问补全为自包含完整查询。
  */
 @Slf4j
 @Component
@@ -26,11 +30,10 @@ public class QueryContextRewriter {
     /**
      * 追问/省略特征词：代词开头、替换下钻动词、对比省略尾。
      * <p>
-     * 只收真正无法独立成句的表达。像"按""其他""最高""最低"这类本身就是完整
-     * 问句起手的词不列入，避免为自包含问句白花一次 Fast LLM 调用。
+     * 只收真正无法独立成句的表达，避免为自包含问句（如"按车间统计总产量"）白花一次 Fast LLM 调用。
      */
     private static final Pattern ELLIPSIS_PATTERN = Pattern.compile(
-            "^(那|这个|这些|那些|其中|换成|改成|如果换成|改为|只要|只看|除了|排除|相比|同上|同理)"
+            "^(那|这个|这些|那些|其中|换成|改成|如果换成|改为|只要|只看|除了|排除|相比|同上|同理|再看|再查|再对比|对比一下|改按|换按)"
                     + "|(呢[？?]?$)"
                     + "|(的话[？?]?$)");
 
@@ -41,35 +44,35 @@ public class QueryContextRewriter {
             A2aHostModelRouter modelRouter,
             MemoryProperties memoryProperties) {
         this.modelRouter = modelRouter;
-        this.memoryProperties = memoryProperties;
+        this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
     }
 
-    /**
-     * 如有需要，对当前子问题执行上下文补全改写（不注入画像）。
-     *
-     * @param currentQuery     当前子问题
-     * @param previousSnapshot 上一轮语义快照
-     * @return 改写后的自包含完整查询（若无需改写或改写失败则返回原句）
-     */
     public String rewriteIfNeeded(String currentQuery, SemanticSessionSnapshot previousSnapshot) {
         return rewriteIfNeeded(currentQuery, previousSnapshot, null);
     }
 
-    /**
-     * 如有需要，对当前子问题执行上下文补全改写（注入用户画像增强改写质量）。
-     *
-     * @param currentQuery     当前子问题
-     * @param previousSnapshot 上一轮语义快照
-     * @param profileJson      用户画像 JSON，可为 null（等价于不注入）
-     * @return 改写后的自包含完整查询（若无需改写或改写失败则返回原句）
-     */
     public String rewriteIfNeeded(String currentQuery,
                                   SemanticSessionSnapshot previousSnapshot,
+                                  String profileJson) {
+        if (previousSnapshot == null) {
+            return currentQuery;
+        }
+        return rewriteIfNeeded(currentQuery, List.of(previousSnapshot), profileJson);
+    }
+
+    /**
+     * 结合最近 N 轮语义快照栈（从早到晚）与用户画像，按需对追问执行上下文补全改写。
+     */
+    public String rewriteIfNeeded(String currentQuery,
+                                  List<SemanticSessionSnapshot> history,
                                   String profileJson) {
         if (currentQuery == null || currentQuery.isBlank()) {
             return currentQuery;
         }
-        if (previousSnapshot == null || previousSnapshot.getDsl() == null) {
+        List<SemanticSessionSnapshot> validHistory = history == null ? List.of() : history.stream()
+                .filter(s -> s != null && s.getDsl() != null)
+                .toList();
+        if (validHistory.isEmpty()) {
             return currentQuery;
         }
 
@@ -79,9 +82,10 @@ public class QueryContextRewriter {
             return trimmed;
         }
 
-        log.info("[Rewriter] 检测到多轮追问/省略特征，触发 Fast LLM 上下文改写: '{}'", trimmed);
+        log.info("[Rewriter] 检测到多轮追问/省略特征，触发 Fast LLM 上下文改写 (historyTurns={}): '{}'",
+                validHistory.size(), trimmed);
         try {
-            String rewritten = callFastLlmRewrite(trimmed, previousSnapshot, profileJson);
+            String rewritten = callFastLlmRewrite(trimmed, validHistory, profileJson);
             if (rewritten != null && !rewritten.isBlank()) {
                 log.info("[Rewriter] 改写成功: '{}' -> '{}'", trimmed, rewritten);
                 return rewritten;
@@ -92,75 +96,147 @@ public class QueryContextRewriter {
         return trimmed;
     }
 
-    /**
-     * 规则预检：判断是否符合追问/省略特征。
-     * <p>
-     * 纯词表判定，不看长度——短问句完全可以是自包含的（"华东有多少客户"），
-     * 长度启发式会把这类问句误送去改写。
-     *
-     * @param query 当前问句
-     * @return 命中追问/省略特征返回 true
-     */
-    private boolean shouldRewrite(String query) {
-        return ELLIPSIS_PATTERN.matcher(query).find();
+    boolean shouldRewrite(String query) {
+        return query != null && ELLIPSIS_PATTERN.matcher(query.trim()).find();
     }
 
-    /**
-     * 画像注入截断：超过 {@code memory.longterm.profile.max-chars} 时截断。
-     */
     private String truncateProfile(String profileJson) {
         int maxChars = memoryProperties.getLongterm().getProfile().getMaxChars();
-        return profileJson.length() > maxChars
+        return maxChars > 0 && profileJson.length() > maxChars
                 ? profileJson.substring(0, maxChars)
                 : profileJson;
     }
 
     /**
-     * 调用 Fast 档位模型进行 1-shot 轻量改写（画像非空时注入前序上下文）
+     * 构建结构化多轮前序上下文（完整保留指标、实体、维度、时间粒度、命名过滤规则、属性/多值过滤、HAVING、排序与分页）。
      */
-    private String callFastLlmRewrite(
-            String query, SemanticSessionSnapshot snapshot, String profileJson) {
-        OpenAIChatModel fastModel = modelRouter.resolveTier("fast");
-        SemanticQueryDSL dsl = snapshot.getDsl();
-
+    String buildContextDescription(List<SemanticSessionSnapshot> history, String profileJson) {
         StringBuilder contextDesc = new StringBuilder();
         if (profileJson != null && !profileJson.isBlank()) {
             contextDesc.append("用户画像: ")
                     .append(truncateProfile(profileJson))
                     .append("\n");
         }
-        contextDesc.append("上一轮问题: ").append(snapshot.getQuestion()).append("\n");
-        List<String> prevMetrics = dsl.resolveMetrics();
-        if (!prevMetrics.isEmpty()) {
-            contextDesc.append("上一轮涉及指标: ").append(String.join(",", prevMetrics)).append("\n");
-        }
-        if (dsl.getEntity() != null) {
-            contextDesc.append("上一轮涉及实体: ").append(dsl.getEntity()).append("\n");
-        }
-        if (dsl.getDimensions() != null && !dsl.getDimensions().isEmpty()) {
-            contextDesc.append("上一轮分析维度: ").append(String.join(",", dsl.getDimensions())).append("\n");
-        }
-        if (dsl.getFilters() != null && !dsl.getFilters().isEmpty()) {
-            contextDesc.append("上一轮过滤条件: ");
-            for (SemanticFilter f : dsl.getFilters()) {
-                contextDesc.append(f.getDimension()).append("=").append(f.getValue()).append(" ");
+        int total = history.size();
+        for (int i = 0; i < total; i++) {
+            SemanticSessionSnapshot snap = history.get(i);
+            SemanticQueryDSL dsl = snap.getDsl();
+            String label = (i == total - 1) ? "最近一轮" : "前序第" + (i + 1) + "轮";
+            contextDesc.append("【").append(label).append("】\n");
+            String q = (snap.getEffectiveQuestion() != null && !snap.getEffectiveQuestion().isBlank())
+                    ? snap.getEffectiveQuestion() : snap.getQuestion();
+            contextDesc.append("- 问句: ").append(q).append("\n");
+
+            List<String> prevMetrics = dsl.resolveMetrics();
+            if (!prevMetrics.isEmpty()) {
+                contextDesc.append("- 指标: ").append(String.join(", ", prevMetrics)).append("\n");
             }
-            contextDesc.append("\n");
+            if (dsl.getEntity() != null && !dsl.getEntity().isBlank()) {
+                contextDesc.append("- 实体: ").append(dsl.getEntity()).append("\n");
+            }
+            if (dsl.getDimensions() != null && !dsl.getDimensions().isEmpty()) {
+                contextDesc.append("- 维度: ").append(String.join(", ", dsl.getDimensions())).append("\n");
+            }
+            if (dsl.getAttributes() != null && !dsl.getAttributes().isEmpty()) {
+                contextDesc.append("- 明细属性: ").append(String.join(", ", dsl.getAttributes())).append("\n");
+            }
+            SemanticTimeDimension td = dsl.getTimeDimension();
+            if (td != null && td.getGranularity() != null && !td.getGranularity().isBlank()) {
+                contextDesc.append("- 时间粒度: ").append(td.getGranularity());
+                if (td.getField() != null && !td.getField().isBlank()) {
+                    contextDesc.append(" (field=").append(td.getField()).append(")");
+                }
+                contextDesc.append("\n");
+            }
+            if (dsl.getTimeRange() != null && dsl.getTimeRange().normalizedPreset() != null) {
+                contextDesc.append("- 时间范围: ").append(dsl.getTimeRange().normalizedPreset());
+                if ("CUSTOM".equals(dsl.getTimeRange().normalizedPreset())) {
+                    contextDesc.append(" (").append(dsl.getTimeRange().getStartDate())
+                            .append(" ~ ").append(dsl.getTimeRange().getEndDate()).append(")");
+                }
+                contextDesc.append("\n");
+            }
+            if (dsl.getComparison() != null && dsl.getComparison().normalizedType() != null) {
+                contextDesc.append("- 对比分析: ").append(dsl.getComparison().normalizedType()).append("\n");
+            }
+            if (dsl.getPresetFilters() != null && !dsl.getPresetFilters().isEmpty()) {
+                contextDesc.append("- 命名业务规则: ").append(String.join(", ", dsl.getPresetFilters())).append("\n");
+            }
+            if (dsl.getFilters() != null && !dsl.getFilters().isEmpty()) {
+                String filterText = dsl.getFilters().stream()
+                        .filter(f -> f != null && f.resolveTargetCode() != null)
+                        .map(QueryContextRewriter::formatFilter)
+                        .collect(Collectors.joining("; "));
+                if (!filterText.isEmpty()) {
+                    contextDesc.append("- 过滤条件: ").append(filterText).append("\n");
+                }
+            }
+            if (dsl.getHaving() != null && !dsl.getHaving().isEmpty()) {
+                String havingText = dsl.getHaving().stream()
+                        .filter(h -> h != null && h.getMetric() != null)
+                        .map(QueryContextRewriter::formatHaving)
+                        .collect(Collectors.joining("; "));
+                if (!havingText.isEmpty()) {
+                    contextDesc.append("- HAVING条件: ").append(havingText).append("\n");
+                }
+            }
+            if (dsl.getOrderBy() != null && !dsl.getOrderBy().isEmpty()) {
+                String orderText = dsl.getOrderBy().stream()
+                        .filter(o -> o != null && o.getField() != null)
+                        .map(QueryContextRewriter::formatOrderBy)
+                        .collect(Collectors.joining(", "));
+                if (!orderText.isEmpty()) {
+                    contextDesc.append("- 排序: ").append(orderText).append("\n");
+                }
+            }
+            if (dsl.getLimit() != null && dsl.getLimit() > 0 && dsl.getLimit() < 1000) {
+                contextDesc.append("- 条数上限: ").append(dsl.getLimit()).append("\n");
+            }
         }
+        return contextDesc.toString();
+    }
+
+    static String formatFilter(SemanticFilter f) {
+        String target = f.resolveTargetCode();
+        String op = f.resolvedOperator();
+        if ("IS_NULL".equals(op) || "IS_NOT_NULL".equals(op)) {
+            return target + " " + op;
+        }
+        if (f.getValues() != null && !f.getValues().isEmpty()) {
+            return target + " " + op + " [" + String.join(", ", f.getValues()) + "]";
+        }
+        return target + " " + op + " " + f.getValue();
+    }
+
+    private static String formatHaving(SemanticHaving h) {
+        return h.getMetric() + " " + (h.getOperator() == null ? "GT" : h.getOperator()) + " " + h.getValue();
+    }
+
+    private static String formatOrderBy(SemanticOrderBy o) {
+        return o.getField() + " " + (o.getDirection() == null ? "DESC" : o.getDirection());
+    }
+
+    /**
+     * 调用 Fast 档位模型进行轻量改写（测试子类可覆写）。
+     */
+    protected String callFastLlmRewrite(
+            String query, List<SemanticSessionSnapshot> history, String profileJson) {
+        OpenAIChatModel fastModel = modelRouter.resolveTier("fast");
+        String contextDesc = buildContextDescription(history, profileJson);
 
         String prompt = """
                 你是一个自然语言数据查询上下文补全助手。
-                【前序上下文】
+                【前序上下文（按时间从早到晚，以最近一轮为主要继承对象；若用户提及更早轮次的对象可回溯）】
                 %s
                 【当前用户问题】
                 %s
 
                 【任务要求】
-                请结合上一轮的上下文信息，将当前问题的省略、代词或指代消解补全为一句自包含、完整、通顺的查询语句。
-                - 如果当前问题是针对上一轮的追问（如切换地区、年份、下钻维度、过滤调整），请继承上一轮的核心指标与未冲突的条件；
-                - 如果当前问题已经自包含且与上一轮无关，请直接输出当前原句；
+                请结合前序上下文信息，将当前问题的省略、代词或指代消解补全为一句自包含、完整、通顺的查询语句。
+                - 如果当前问题是针对前序查询的追问（如切换车间/班次/时间粒度、替换指标、下钻维度、增删过滤条件），请继承核心指标、实体、命名业务规则及未冲突条件；
+                - 如果当前问题已经自包含且与前序无关，请直接输出当前原句；
                 - 必须直接输出改写后的一句话，严禁包含任何前缀、解释、标点引号或问候语。
-                """.formatted(contextDesc.toString(), query);
+                """.formatted(contextDesc, query);
 
         StringBuilder sb = new StringBuilder();
         fastModel.stream(List.of(new UserMessage(prompt)), List.of(), null)
@@ -176,13 +252,9 @@ public class QueryContextRewriter {
                 .blockLast(Duration.ofSeconds(10));
 
         String result = sb.toString().trim();
-        // 清理可能被模型包裹的两端引号
         if (result.startsWith("\"") && result.endsWith("\"") && result.length() > 2) {
             result = result.substring(1, result.length() - 1).trim();
         }
-        if (result.startsWith("“") && result.endsWith("”") && result.length() > 2) {
-            result = result.substring(1, result.length() - 1).trim();
-        }
-        return result.isEmpty() ? query : result;
+        return result;
     }
 }

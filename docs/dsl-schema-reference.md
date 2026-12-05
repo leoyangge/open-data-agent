@@ -26,13 +26,13 @@ flowchart LR
     R --> G["2. DSL 生成 (LLM)"]
     G --> V["3. 确定性校验 (Validator)"]
     V --> E["4. 确定性富化 (Enricher)"]
-    E --> T["5. 双方言翻译 (PG / MySQL)"]
+    E --> T["5. PostgreSQL 翻译"]
     T --> X["6. 审查 & 路由执行 (Review / Router)"]
     X --> F["7. 反馈闭环 (BadCaseService)"]
 
     R -. "向量/关键词召回" .-> T_R["dsl_entity / dsl_attribute<br/>dsl_metric / dsl_dimension<br/>dsl_dimension_value / dsl_synonym<br/>dsl_filter(NAMED) / dsl_golden_case"]
     V -. "实体/属性/维度/白名单护栏" .-> T_V["dsl_entity / dsl_attribute<br/>dsl_metric / dsl_dimension<br/>dsl_metric_dimension / dsl_filter"]
-    E -. "JOIN规划 / CASE WHEN / RLS" .-> T_E["dsl_entity / dsl_relation<br/>dsl_metric / dsl_filter(SYSTEM/NAMED/RLS)"]
+    E -. "JOIN规划 / FILTER WHERE / RLS" .-> T_E["dsl_entity / dsl_relation<br/>dsl_metric / dsl_filter(SYSTEM/NAMED/RLS)"]
     X -. "按 datasource_code 路由" .-> T_X["dsl_datasource"]
     F -. "失败/拒绝入库 & 审核晋升" .-> T_F["dsl_bad_case → dsl_golden_case"]
 ```
@@ -120,7 +120,7 @@ flowchart LR
 ### 4. `dsl_metric`（语义指标表）
 
 - **定位与功能**：沉淀企业标准化聚合口径（如“总产量”、“良品率”、“已完工产量”）。LLM 只需输出 `metric_code`，富化器将其替换为经过校验的标准聚合表达式，彻底杜绝口径漂移与分母除零问题。
-- **参与环节**：检索召回、DSL 校验、富化表达式重写（含 `CASE WHEN` 条件聚合重写）、自动依赖实体 JOIN 推导。
+- **参与环节**：检索召回、DSL 校验、富化表达式重写（含 PG 原生 `FILTER (WHERE ...)` 条件聚合重写）、自动依赖实体 JOIN 推导。
 
 | 字段名 | 类型 / 默认值 | 约束 / 索引 | 作用与填写说明 |
 |---|---|---|---|
@@ -130,7 +130,7 @@ flowchart LR
 | `entity_code` | `VARCHAR(64)` | `NOT NULL`, 索引 | 指标主归属实体（如 `work_order`） |
 | `aggregation_type` | `VARCHAR(32)` | 可空 | 聚合类型标识：`SUM`、`COUNT`、`AVG`、`MAX`、`MIN`、`RATIO`、`CUSTOM` |
 | `expression` | `VARCHAR(1000)` | `NOT NULL` | 标准 SQL 聚合表达式，建议使用 `表名.列名` 限定，如 `SUM(work_orders.actual_qty)` 或 `ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)` |
-| `filter_expression` | `VARCHAR(1000)` | 可空 | **v0.2.0 新增（高价值）**：指标级专属前置过滤条件（如 `work_orders.status = 'COMPLETED'`）。富化器会自动将标准聚合 `SUM(x)` / `COUNT(x)` / `AVG(x)` / `MAX(x)` / `MIN(x)` 重写为跨方言 ANSI SQL `SUM(CASE WHEN (<filter>) THEN x END)`，使**带条件指标与无条件指标可以在同一条 SQL 中并排对比**（例如同时查“总产量”和“已完工产量”）而不污染全局 `WHERE` |
+| `filter_expression` | `VARCHAR(1000)` | 可空 | **v0.2.0 新增（高价值）**：指标级专属前置过滤条件（如 `work_orders.status = 'COMPLETED'`）。富化器会自动将聚合函数（含 `SUM`、`COUNT(*)`、`COUNT(DISTINCT ...)`、`AVG`、`MAX`、`MIN` 及复合比率表达式）重写为 PostgreSQL 原生 `agg(...) FILTER (WHERE <filter>)`，使**带条件指标与无条件指标可以在同一条 SQL 中并排对比**（例如同时查“总产量”和“已完工产量”）而不污染全局 `WHERE` |
 | `dependent_entities` | `VARCHAR(500)` | 可空 | **v0.2.0 新增（替代 `dsl_metric_attribute`）**：逗号分隔的额外依赖实体列表（如 `workshop,production_line`）。当指标表达式跨表引用其他实体字段时声明，富化器会将其与表达式自动扫描出的物理表合并，自动补齐所需 JOIN |
 | `unit` | `VARCHAR(32)` | 可空 | 指标展示单位（如 `件`、`%`、`分钟`、`单`） |
 | `precision_value` | `INT` | 可空 | 小数保留位数建议（如 `0`、`2`） |
@@ -144,19 +144,19 @@ flowchart LR
 
 ### 5. `dsl_datasource`（业务数据源注册表，v0.2.0 新增）
 
-- **定位与功能**：支持单个 Open Data Agent 实例同时对接多个 PostgreSQL 与 MySQL 业务库，由 `BusinessDataSourceRouter` 动态创建只读 HikariCP 连接池，并自动选择对应的 `SqlDialect` 翻译器。
-- **参与环节**：`BusinessDataSourceRouter` 初始化与热重载（`POST /api/v1/metadata/datasources/reload`）、SQL 方言路由、执行限流与超时护栏。
+- **定位与功能**：支持单个 Open Data Agent 实例同时对接多个只读 PostgreSQL 业务库，由 `BusinessDataSourceRouter` 动态创建只读 HikariCP 连接池，统一使用 `PostgreSqlTranslator` 翻译。
+- **参与环节**：`BusinessDataSourceRouter` 初始化与热重载（`POST /api/v1/metadata/datasources/reload`）、多 PG 库路由、执行限流与超时护栏。
 - **最小接入提示**：如果只有 1 个业务库，本表可以保持为空，所有 `datasource_code = 'default'` 的实体自动走 `application.yaml` 中的默认业务数据源。
 
 | 字段名 | 类型 / 默认值 | 约束 / 索引 | 作用与填写说明 |
 |---|---|---|---|
-| `datasource_code` | `VARCHAR(64)` | `NOT NULL`, `UNIQUE` | 数据源唯一标识（如 `mes_pg`、`erp_mysql`），与 `dsl_entity.datasource_code` 对应 |
-| `datasource_name` | `VARCHAR(128)` | `NOT NULL` | 数据源展示名称（如 `MES生产执行库(PG)`、`ERP订单库(MySQL)`） |
-| `dialect` | `VARCHAR(32)` | `NOT NULL`, 默认 `'postgresql'` | SQL 方言：`postgresql`（或 `pg`） / `mysql`，直接决定使用 `PostgreSqlTranslator` 还是 `MySqlTranslator` |
-| `jdbc_url` | `VARCHAR(512)` | `NOT NULL` | JDBC 连接串，**支持 `${ENV_VAR}` 环境变量占位符**（如 `jdbc:mysql://${ERP_DB_HOST}:3306/erp_db`） |
+| `datasource_code` | `VARCHAR(64)` | `NOT NULL`, `UNIQUE` | 数据源唯一标识（如 `mes_pg`、`erp_pg`），与 `dsl_entity.datasource_code` 对应 |
+| `datasource_name` | `VARCHAR(128)` | `NOT NULL` | 数据源展示名称（如 `MES生产执行库(PG)`、`ERP订单库(PG)`） |
+| `dialect` | `VARCHAR(32)` | `NOT NULL`, 默认 `'postgresql'` | SQL 方言，当前仅支持 `postgresql`（兼容别名 `postgres` / `pg`） |
+| `jdbc_url` | `VARCHAR(512)` | `NOT NULL` | PostgreSQL JDBC 连接串，**支持 `${ENV_VAR}` 环境变量占位符**（如 `jdbc:postgresql://${ERP_DB_HOST}:5432/erp_db`） |
 | `username` | `VARCHAR(128)` | 可空 | 数据库用户名，支持 `${ENV_VAR}` 占位符（强烈建议使用只读账号） |
 | `password` | `VARCHAR(256)` | 可空 | 数据库密码，**强烈建议使用 `${ENV_VAR}` 占位符避免明文入库** |
-| `driver_class_name` | `VARCHAR(128)` | 可空 | JDBC 驱动类名；留空时按 `dialect` 自动推断（`org.postgresql.Driver` / `com.mysql.cj.jdbc.Driver`） |
+| `driver_class_name` | `VARCHAR(128)` | 可空 | JDBC 驱动类名；留空时默认使用 `org.postgresql.Driver` |
 | `read_only` | `BOOLEAN` | 默认 `TRUE` | 连接池只读模式标记（强安全护栏，默认开启） |
 | `max_pool_size` | `INT` | 默认 `10` | 该数据源 HikariCP 最大连接数 |
 | `statement_timeout_ms` | `INT` | 默认 `10000` | 单条 SQL 执行超时时间（毫秒），防止慢查询拖垮业务库 |
@@ -261,7 +261,7 @@ flowchart LR
 
 ### 11. `dsl_golden_case`（黄金范例库 / 动态 Few-Shot 表）
 
-- **定位与功能**：沉淀经过验证的 **`自然语言问题 → 标准 SemanticQueryDSL`** 范例对。因为保存的是**方言无关的语义 DSL**而非具体 SQL，同一套 Golden Case 可以同时服务 PostgreSQL 和 MySQL 业务库。每次查询时，`DslRetriever` 会召回最相似的 Top-K Golden Case 作为动态 Few-Shot 注入 Prompt，显著提升复杂口径与时间趋势查询的首次生成准确率。
+- **定位与功能**：沉淀经过验证的 **`自然语言问题 → 标准 SemanticQueryDSL`** 范例对。每次查询时，`DslRetriever` 会召回最相似的 Top-K Golden Case 作为动态 Few-Shot 注入 Prompt，显著提升复杂口径与时间趋势查询的首次生成准确率。
 - **参与环节**：检索阶段动态 Few-Shot 召回；管理接口 `GET/POST /api/v1/metadata/golden-cases` 与 Bad Case 审核晋升写入。
 
 | 字段名 | 类型 / 默认值 | 约束 / 索引 | 作用与填写说明 |
@@ -312,6 +312,6 @@ flowchart LR
 
 | 容易混淆的概念 | 正确选型原则 |
 |---|---|
-| **`dsl_metric.filter_expression` vs `dsl_filter (NAMED)`** | 仅作用于**单个指标**（需要和无条件指标同屏对比，如“总产量 vs 已完工产量”）→ 填 `dsl_metric.filter_expression`（编译为 `CASE WHEN`）；作用于**整条查询全局范围**（如“查异常工单明细/异常工单数量”）→ 填 `dsl_filter (filter_scope = 'NAMED')`（编译为全局 `WHERE`）。 |
+| **`dsl_metric.filter_expression` vs `dsl_filter (NAMED)`** | 仅作用于**单个指标**（需要和无条件指标同屏对比，如“总产量 vs 已完工产量”）→ 填 `dsl_metric.filter_expression`（编译为 PG 原生 `FILTER (WHERE ...)`）；作用于**整条查询全局范围**（如“查异常工单明细/异常工单数量”）→ 填 `dsl_filter (filter_scope = 'NAMED')`（编译为全局 `WHERE`）。 |
 | **`dsl_attribute` vs `dsl_dimension`** | 所有需要查明细、过滤、排序的列都应进 `dsl_attribute`；只有允许参与 `GROUP BY` 聚合分组、或需要关联 `dsl_dimension_value` 枚举字典的字段才进 `dsl_dimension`。 |
-| **跨库查询边界** | 同一个 `datasource_code` 下的多张表可通过 `dsl_relation` 自动多跳 JOIN；不同 `datasource_code`（例如 PG 的 MES 库与 MySQL 的 ERP 库）的实体**不允许**单条 SQL 直接 JOIN，富化器会明确报错拦截。 |
+| **跨库查询边界** | 同一个 `datasource_code` 下的多张表可通过 `dsl_relation` 自动多跳 JOIN；不同 `datasource_code`（例如 MES PG 库与 ERP PG 库）的实体**不允许**单条 SQL 直接 JOIN，富化器会明确报错拦截。 |

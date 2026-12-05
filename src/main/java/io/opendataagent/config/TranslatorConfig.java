@@ -2,7 +2,6 @@ package io.opendataagent.config;
 
 import io.opendataagent.enums.SqlDialect;
 import io.opendataagent.semantic.translator.DslTranslator;
-import io.opendataagent.semantic.translator.MySqlTranslator;
 import io.opendataagent.semantic.translator.PostgreSqlTranslator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -16,10 +15,7 @@ public class TranslatorConfig {
 
     @Bean
     public DslTranslator dslTranslator() {
-        SqlDialect sqlDialect = SqlDialect.fromValue(dialect);
-        return switch (sqlDialect) {
-            case POSTGRESQL -> new PostgreSqlTranslator();
-            case MYSQL -> new MySqlTranslator();
-        };
+        SqlDialect.fromValue(dialect);
+        return new PostgreSqlTranslator();
     }
 }

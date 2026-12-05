@@ -5,11 +5,13 @@ import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticComparison;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
@@ -42,13 +44,14 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class SemanticDslEnricher {
 
-    private static final int MAX_LIMIT = 1000;
+    public static final int MAX_LIMIT = 500;
     private static final int DEFAULT_DETAIL_COLUMNS = 10;
     private static final Pattern AGG_PATTERN = Pattern.compile(
-            "\\b(COUNT|SUM|AVG|MAX|MIN)\\s*\\(", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SIMPLE_SINGLE_AGG_PATTERN = Pattern.compile(
-            "^\\s*(COUNT|SUM|AVG|MAX|MIN)\\s*\\(\\s*(DISTINCT\\s+)?([^()]+?)\\s*\\)\\s*$",
+            "\\b(COUNT|SUM|AVG|MAX|MIN|STRING_AGG|ARRAY_AGG|BOOL_AND|BOOL_OR|JSON_AGG|JSONB_AGG)\\s*\\(",
             Pattern.CASE_INSENSITIVE);
+    private static final Set<String> PG_FILTERABLE_AGGS = Set.of(
+            "COUNT", "SUM", "AVG", "MAX", "MIN",
+            "STRING_AGG", "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "JSON_AGG", "JSONB_AGG");
     private static final Pattern COUNT_DISTINCT_PATTERN = Pattern.compile(
             "\\bCOUNT\\s*\\(\\s*DISTINCT\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern TABLE_COL_PATTERN = Pattern.compile(
@@ -195,6 +198,10 @@ public class SemanticDslEnricher {
         enrichFilters(semanticDSL, mainEntity, safeCandidate, joins,
                 joinedEntities, whereConditions, attributeCache, fanOutSensitive);
 
+        TimeRangeEnrichResult timeRangeResult = enrichTimeRange(
+                semanticDSL.getTimeRange(), mainEntity, safeCandidate,
+                joins, joinedEntities, whereConditions, attributeCache, fanOutSensitive);
+
         enrichPresetFilters(semanticDSL.getPresetFilters(), mainEntity, safeCandidate,
                 joins, joinedEntities, whereConditions, fanOutSensitive);
 
@@ -215,6 +222,10 @@ public class SemanticDslEnricher {
         appendRowPermissionFiltersForJoinedEntities(
                 joinedEntities, safeCandidate, safeUserCtx, whereConditions);
 
+        enriched.setComparison(enrichComparison(
+                semanticDSL.getComparison(), metricCodes, semanticDSL.getDimensions(),
+                timeBucket, timeRangeResult));
+
         enriched.setSelectColumns(selectColumns);
         enriched.setJoins(joins);
         enriched.setWhereConditions(whereConditions);
@@ -223,6 +234,113 @@ public class SemanticDslEnricher {
                 selectColumns.size(), joins.size(), whereConditions.size(),
                 havingConditions.size(), orderByColumns.size());
         return enriched;
+    }
+
+    private record TimeRangeEnrichResult(
+            String physicalColumn,
+            String preset,
+            SemanticTimeRange.DateBounds bounds,
+            int whereIndex) {
+    }
+
+    private TimeRangeEnrichResult enrichTimeRange(
+            SemanticTimeRange timeRange,
+            DslEntity mainEntity,
+            DslCandidate candidate,
+            List<EnrichedQueryDSL.EnrichedJoin> joins,
+            Set<String> joinedEntities,
+            List<EnrichedQueryDSL.WhereColumn> whereConditions,
+            Map<String, List<DslAttribute>> attributeCache,
+            boolean fanOutSensitive) {
+        if (timeRange == null) {
+            return null;
+        }
+        String preset = timeRange.normalizedPreset();
+        SemanticTimeRange.DateBounds bounds;
+        try {
+            bounds = timeRange.resolveBounds();
+        } catch (Exception e) {
+            throw new DataAgentException("时间范围解析失败: " + e.getMessage(), e);
+        }
+
+        String qualifiedCol;
+        if (timeRange.getField() == null || timeRange.getField().isBlank()) {
+            if (mainEntity.getDefaultTimeColumn() == null || mainEntity.getDefaultTimeColumn().isBlank()) {
+                throw new DataAgentException("timeRange.field 为空且主实体未配置 default_time_column");
+            }
+            String defCol = mainEntity.getDefaultTimeColumn().trim();
+            qualifiedCol = defCol.contains(".") ? defCol : mainEntity.getPhysicalTable() + "." + defCol;
+        } else {
+            String field = timeRange.getField().trim();
+            DslDimension dim = field.contains(".") ? null : findDimension(field, candidate);
+            if (dim != null) {
+                ensureJoinsForEntity(dim.getEntityCode(), mainEntity, candidate,
+                        joins, joinedEntities, fanOutSensitive);
+                qualifiedCol = qualifyDimensionColumn(dim, candidate);
+            } else {
+                DslAttribute attr = findAttribute(
+                        field, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
+                if (attr == null) {
+                    throw new DataAgentException("timeRange.field 不存在: " + field);
+                }
+                ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
+                        joins, joinedEntities, fanOutSensitive);
+                qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate);
+            }
+        }
+
+        int idx = whereConditions.size();
+        EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
+        where.setExpression(qualifiedCol + " >= ? AND " + qualifiedCol + " < ?");
+        where.setParameters(List.of(
+                java.sql.Date.valueOf(bounds.startInclusive()),
+                java.sql.Date.valueOf(bounds.endExclusive())));
+        where.setSystemFilter(false);
+        whereConditions.add(where);
+        return new TimeRangeEnrichResult(qualifiedCol, preset, bounds, idx);
+    }
+
+    private EnrichedQueryDSL.EnrichedComparison enrichComparison(
+            SemanticComparison comparison,
+            List<String> metricCodes,
+            List<String> dimensions,
+            EnrichedQueryDSL.TimeBucket timeBucket,
+            TimeRangeEnrichResult timeRangeResult) {
+        if (comparison == null) {
+            return null;
+        }
+        String type = comparison.normalizedType();
+        if (type == null || !SemanticComparison.SUPPORTED_TYPES.contains(type)) {
+            throw new DataAgentException("不支持的对比类型: " + comparison.getType());
+        }
+        if (metricCodes == null || metricCodes.isEmpty()) {
+            throw new DataAgentException("comparison 需要至少一个聚合指标");
+        }
+        String targetMetric = (comparison.getTargetMetric() != null && !comparison.getTargetMetric().isBlank())
+                ? comparison.getTargetMetric().trim()
+                : metricCodes.get(0);
+        if (!metricCodes.contains(targetMetric)) {
+            throw new DataAgentException("comparison.targetMetric 必须是已选指标之一: " + targetMetric);
+        }
+
+        EnrichedQueryDSL.EnrichedComparison enrichedCmp = new EnrichedQueryDSL.EnrichedComparison();
+        enrichedCmp.setType(type);
+        enrichedCmp.setTargetMetricAlias(targetMetric);
+        enrichedCmp.setDimensionAliases(dimensions == null ? List.of() : List.copyOf(dimensions));
+
+        if (("MOM".equals(type) || "YOY".equals(type)) && timeBucket == null) {
+            if (timeRangeResult == null) {
+                throw new DataAgentException("comparison(" + type + ") 需要配合 timeDimension 或 timeRange 使用");
+            }
+            SemanticTimeRange.DateBounds prevBounds =
+                    timeRangeResult.bounds().shiftPrevious(timeRangeResult.preset(), type);
+            enrichedCmp.setTimeRangeColumn(timeRangeResult.physicalColumn());
+            enrichedCmp.setTimeRangeWhereIndex(timeRangeResult.whereIndex());
+            enrichedCmp.setPreviousPeriodParams(List.of(
+                    java.sql.Date.valueOf(prevBounds.startInclusive()),
+                    java.sql.Date.valueOf(prevBounds.endExclusive())));
+        }
+        return enrichedCmp;
     }
 
     private int resolveLimit(SemanticQueryDSL dsl) {
@@ -1020,17 +1138,141 @@ public class SemanticDslEnricher {
             return new MetricBuildResult(baseExpr, null);
         }
         String trimmedFilter = filterExpr.trim();
-        Matcher simpleAgg = SIMPLE_SINGLE_AGG_PATTERN.matcher(baseExpr);
-        if (simpleAgg.matches()) {
-            String aggFn = simpleAgg.group(1).toUpperCase(Locale.ROOT);
-            String distinctPrefix = simpleAgg.group(2) != null ? simpleAgg.group(2).trim().toUpperCase(Locale.ROOT) + " " : "";
-            String inner = simpleAgg.group(3).trim();
-            String thenExpr = "*".equals(inner) ? "1" : inner;
-            String conditionalAgg = aggFn + "(" + distinctPrefix
-                    + "CASE WHEN (" + trimmedFilter + ") THEN " + thenExpr + " END)";
-            return new MetricBuildResult(conditionalAgg, null);
+        String rewritten = injectPgFilterClause(baseExpr, trimmedFilter);
+        if (rewritten != null) {
+            return new MetricBuildResult(rewritten, null);
         }
         return new MetricBuildResult(baseExpr, trimmedFilter);
+    }
+
+    /**
+     * Rewrites PostgreSQL aggregate calls (including COUNT(*), COUNT(DISTINCT ...), and compound ratio expressions
+     * like ROUND(SUM(a) / NULLIF(SUM(b), 0), 2)) to native {@code agg(...) FILTER (WHERE ...)} syntax.
+     */
+    static String injectPgFilterClause(String expr, String filterExpr) {
+        if (expr == null || expr.isBlank() || filterExpr == null || filterExpr.isBlank()) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder(expr.length() + filterExpr.length() + 32);
+        int len = expr.length();
+        int i = 0;
+        int rewrittenCount = 0;
+        boolean inQuote = false;
+
+        while (i < len) {
+            char c = expr.charAt(i);
+            if (inQuote) {
+                out.append(c);
+                if (c == '\'') {
+                    if (i + 1 < len && expr.charAt(i + 1) == '\'') {
+                        out.append(expr.charAt(i + 1));
+                        i += 2;
+                        continue;
+                    }
+                    inQuote = false;
+                }
+                i++;
+                continue;
+            }
+            if (c == '\'') {
+                inQuote = true;
+                out.append(c);
+                i++;
+                continue;
+            }
+
+            if (isIdentStart(c) && (i == 0 || !isIdentOrDot(expr.charAt(i - 1)))) {
+                int endWord = i;
+                while (endWord < len && isIdentPart(expr.charAt(endWord))) {
+                    endWord++;
+                }
+                String word = expr.substring(i, endWord).toUpperCase(Locale.ROOT);
+                if (PG_FILTERABLE_AGGS.contains(word)) {
+                    int openParen = skipSpaces(expr, endWord);
+                    if (openParen < len && expr.charAt(openParen) == '(') {
+                        int closeParen = findMatchingParen(expr, openParen);
+                        if (closeParen > openParen && !hasExistingFilterClause(expr, closeParen + 1)) {
+                            out.append(expr, i, closeParen + 1);
+                            out.append(" FILTER (WHERE ").append(filterExpr).append(")");
+                            rewrittenCount++;
+                            i = closeParen + 1;
+                            continue;
+                        }
+                    }
+                }
+                out.append(expr, i, endWord);
+                i = endWord;
+                continue;
+            }
+
+            out.append(c);
+            i++;
+        }
+        return rewrittenCount > 0 ? out.toString() : null;
+    }
+
+    private static int findMatchingParen(String expr, int openIdx) {
+        int depth = 0;
+        boolean inQuote = false;
+        for (int i = openIdx; i < expr.length(); i++) {
+            char c = expr.charAt(i);
+            if (inQuote) {
+                if (c == '\'') {
+                    if (i + 1 < expr.length() && expr.charAt(i + 1) == '\'') {
+                        i++;
+                        continue;
+                    }
+                    inQuote = false;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                inQuote = true;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean hasExistingFilterClause(String expr, int fromIdx) {
+        int pos = skipSpaces(expr, fromIdx);
+        if (pos + 6 > expr.length()) {
+            return false;
+        }
+        if (!expr.regionMatches(true, pos, "FILTER", 0, 6)) {
+            return false;
+        }
+        int afterWord = pos + 6;
+        if (afterWord < expr.length() && isIdentPart(expr.charAt(afterWord))) {
+            return false;
+        }
+        int nextNonSpace = skipSpaces(expr, afterWord);
+        return nextNonSpace < expr.length() && expr.charAt(nextNonSpace) == '(';
+    }
+
+    private static int skipSpaces(String s, int idx) {
+        while (idx < s.length() && Character.isWhitespace(s.charAt(idx))) {
+            idx++;
+        }
+        return idx;
+    }
+
+    private static boolean isIdentStart(char c) {
+        return Character.isLetter(c) || c == '_';
+    }
+
+    private static boolean isIdentPart(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    private static boolean isIdentOrDot(char c) {
+        return isIdentPart(c) || c == '.';
     }
 
     private String buildMetricExpression(DslMetric metric) {

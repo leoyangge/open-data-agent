@@ -203,13 +203,100 @@
             font-size: 11px;
             color: #cbd5e1;
         }
+        .result-card {
+            margin-top: 12px;
+            padding: 12px;
+            border-radius: 10px;
+            background: #0d1629;
+            border: 1px solid #26354f;
+        }
+        .result-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+            font-size: 12px;
+            color: var(--muted);
+        }
+        .result-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 10px;
+        }
+        .formula-pill {
+            font-size: 11px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            color: #bae6fd;
+        }
+        .filter-pill {
+            font-size: 11px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.25);
+            color: #fde68a;
+        }
+        .chart-box {
+            margin: 10px 0;
+            padding: 10px;
+            border-radius: 8px;
+            background: #0b1220;
+            border: 1px solid var(--border);
+            overflow-x: auto;
+        }
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 10px;
+        }
+        .kpi-tile {
+            padding: 12px;
+            border-radius: 8px;
+            background: #111c33;
+            border: 1px solid var(--border);
+        }
+        .kpi-label { font-size: 11px; color: var(--muted); }
+        .kpi-val { font-size: 22px; font-weight: 700; color: var(--accent); margin-top: 4px; }
+        .data-table-wrap {
+            max-height: 300px;
+            overflow: auto;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+        table.data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+        table.data-table th, table.data-table td {
+            padding: 6px 10px;
+            border-bottom: 1px solid var(--border);
+            text-align: left;
+            white-space: nowrap;
+        }
+        table.data-table th {
+            position: sticky;
+            top: 0;
+            background: #13203a;
+            color: #cbd5e1;
+            cursor: pointer;
+            user-select: none;
+        }
+        table.data-table th:hover { color: var(--accent); }
+        table.data-table tr:hover td { background: rgba(56, 189, 248, 0.05); }
     </style>
 </head>
 <body>
 <header>
     <div class="brand">
         <span>Open Data Agent</span>
-        <span class="badge">v0.2.0 · Semantic NL2SQL + A2A</span>
+        <span class="badge">v0.3.0 · Semantic NL2SQL + A2A</span>
         <span id="sessionLabel" style="font-size:12px;color:var(--muted);font-weight:400;"></span>
     </div>
     <div class="toolbar">
@@ -325,10 +412,11 @@
         activeEventSource = es;
         let fullText = '';
         let renderedConfirmIds = new Set();
+        let renderedResults = new Set();
 
         es.onmessage = (evt) => {
             fullText += evt.data;
-            renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds);
+            renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults);
         };
         es.onerror = () => {
             es.close();
@@ -342,6 +430,7 @@
     async function streamWithFetch(url, key, metaEl, bodyEl, assistantEl) {
         let fullText = '';
         let renderedConfirmIds = new Set();
+        let renderedResults = new Set();
         try {
             const resp = await fetch(url, { headers: { 'X-API-KEY': key } });
             if (!resp.ok) {
@@ -362,14 +451,14 @@
                         fullText += line.slice(5);
                     }
                 }
-                renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds);
+                renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults);
             }
         } catch (err) {
             bodyEl.textContent = 'Error: ' + err.message;
         }
     }
 
-    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds) {
+    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults) {
         const sidMatch = fullText.match(/sessionId:\s*([^\s\n]+)/);
         const tierMatch = fullText.match(/tier:\s*([^\s\n]+)/);
         const modelMatch = fullText.match(/model:\s*([^\s\n]+)/);
@@ -385,7 +474,8 @@
 
         const cleanText = fullText
             .replace(/^(sessionId:.*\n|tier:.*\n|model:.*\n)+/, '')
-            .replace(/\n*\n========== \[SQL确认待审批\] ==========[\s\S]*?========== \[请输入 yes 或 确认\] ==========(\n\n)?/g, '\n');
+            .replace(/\n*\n========== \[SQL确认待审批\] ==========[\s\S]*?========== \[请输入 yes 或 确认\] ==========(\n\n)?/g, '\n')
+            .replace(/\n?\[QUERY_RESULT_JSON\][\s\S]*?\[\/QUERY_RESULT_JSON\]\n?/g, '\n');
 
         bodyEl.textContent = cleanText;
         const container = document.getElementById('messages');
@@ -401,6 +491,209 @@
                 appendHitlCard(assistantEl, cid, sql);
             }
         }
+
+        const resultRegex = /\[QUERY_RESULT_JSON\]([\s\S]*?)\[\/QUERY_RESULT_JSON\]/g;
+        let rMatch;
+        let idx = 0;
+        while ((rMatch = resultRegex.exec(fullText)) !== null) {
+            const key = 'res-' + idx++;
+            if (!renderedResults.has(key)) {
+                renderedResults.add(key);
+                try {
+                    const payload = JSON.parse(rMatch[1]);
+                    appendStructuredResultCard(assistantEl, payload);
+                } catch (e) {
+                    console.warn('Failed to parse QUERY_RESULT_JSON', e);
+                }
+            }
+        }
+    }
+
+    function appendStructuredResultCard(parent, payload) {
+        const card = document.createElement('div');
+        card.className = 'result-card';
+
+        const explainMeta = (payload.explainCost >= 0)
+            ? ` · EXPLAIN cost=${Number(payload.explainCost).toFixed(1)}, rows=${payload.explainRows}`
+            : '';
+        const head = document.createElement('div');
+        head.className = 'result-head';
+        head.innerHTML = `
+            <span><strong style="color:var(--accent);">${escapeHtml(payload.chartHint || 'TABLE')}</strong> · ${payload.rowCount || 0} rows · ds=${escapeHtml(payload.datasourceCode || 'default')}${escapeHtml(explainMeta)}</span>
+            <div style="display:flex;gap:6px;">
+                <button class="btn" style="padding:3px 8px;font-size:11px;" data-action="sql">SQL</button>
+                <button class="btn" style="padding:3px 8px;font-size:11px;" data-action="csv">Export CSV</button>
+            </div>
+        `;
+        card.appendChild(head);
+
+        const pills = document.createElement('div');
+        pills.className = 'result-pills';
+        (payload.metricDefinitions || []).forEach(m => {
+            const el = document.createElement('span');
+            el.className = 'formula-pill';
+            const fTxt = m.filterExpression ? ` [FILTER: ${m.filterExpression}]` : '';
+            el.textContent = `${m.metricName || m.metricCode}: ${m.expression}${fTxt}`;
+            pills.appendChild(el);
+        });
+        (payload.appliedFilters || []).forEach(f => {
+            const el = document.createElement('span');
+            el.className = 'filter-pill';
+            el.textContent = f;
+            pills.appendChild(el);
+        });
+        if (pills.childNodes.length > 0) card.appendChild(pills);
+
+        if (payload.truncationNotice) {
+            const warn = document.createElement('div');
+            warn.style.cssText = 'margin-bottom:8px;padding:6px 10px;border-radius:6px;font-size:11px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fde68a;';
+            warn.textContent = '⚠ ' + payload.truncationNotice;
+            card.appendChild(warn);
+        }
+
+        const sqlPre = document.createElement('pre');
+        sqlPre.style.display = 'none';
+        sqlPre.textContent = payload.sql || '';
+        card.appendChild(sqlPre);
+        head.querySelector('[data-action="sql"]').onclick = () => {
+            sqlPre.style.display = sqlPre.style.display === 'none' ? 'block' : 'none';
+        };
+        head.querySelector('[data-action="csv"]').onclick = () => exportCsv(payload);
+
+        const chartHtml = renderAutoChart(payload);
+        if (chartHtml) {
+            const box = document.createElement('div');
+            box.className = 'chart-box';
+            box.innerHTML = chartHtml;
+            card.appendChild(box);
+        }
+
+        if (payload.columns && payload.columns.length > 0 && payload.rows && payload.rows.length > 0) {
+            const wrap = document.createElement('div');
+            wrap.className = 'data-table-wrap';
+            const table = document.createElement('table');
+            table.className = 'data-table';
+            let sortCol = null;
+            let sortAsc = true;
+            const rowsCopy = [...payload.rows];
+
+            const renderTable = () => {
+                const thead = '<thead><tr>' + payload.columns.map(c => {
+                    const arrow = sortCol === c ? (sortAsc ? ' ▲' : ' ▼') : '';
+                    return `<th data-col="${escapeHtml(c)}">${escapeHtml(c)}${arrow}</th>`;
+                }).join('') + '</tr></thead>';
+                const tbody = '<tbody>' + rowsCopy.map(r =>
+                    '<tr>' + payload.columns.map(c => `<td>${escapeHtml(r[c] ?? '')}</td>`).join('') + '</tr>'
+                ).join('') + '</tbody>';
+                table.innerHTML = thead + tbody;
+                table.querySelectorAll('th').forEach(th => {
+                    th.onclick = () => {
+                        const col = th.getAttribute('data-col');
+                        if (sortCol === col) sortAsc = !sortAsc;
+                        else { sortCol = col; sortAsc = true; }
+                        rowsCopy.sort((a, b) => {
+                            const va = a[col], vb = b[col];
+                            const na = Number(va), nb = Number(vb);
+                            if (!Number.isNaN(na) && !Number.isNaN(nb) && va !== '' && vb !== '' && va !== null && vb !== null) {
+                                return sortAsc ? na - nb : nb - na;
+                            }
+                            return sortAsc
+                                ? String(va ?? '').localeCompare(String(vb ?? ''))
+                                : String(vb ?? '').localeCompare(String(va ?? ''));
+                        });
+                        renderTable();
+                    };
+                });
+            };
+            renderTable();
+            wrap.appendChild(table);
+            card.appendChild(wrap);
+        }
+        parent.appendChild(card);
+    }
+
+    function renderAutoChart(payload) {
+        const rows = payload.rows || [];
+        const cols = payload.columns || [];
+        if (rows.length === 0 || cols.length === 0) return '';
+        const hint = payload.chartHint || 'TABLE';
+        if (hint === 'TABLE') return '';
+
+        if (hint === 'KPI') {
+            return '<div class="kpi-grid">' + cols.map(c =>
+                `<div class="kpi-tile"><div class="kpi-label">${escapeHtml(c)}</div><div class="kpi-val">${escapeHtml(rows[0][c] ?? '-')}</div></div>`
+            ).join('') + '</div>';
+        }
+
+        const labelCol = cols[0];
+        const numCols = cols.slice(1).filter(c => rows.some(r => r[c] !== null && r[c] !== '' && !Number.isNaN(Number(r[c]))));
+        if (numCols.length === 0) return '';
+
+        const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#a78bfa'];
+        if (hint === 'LINE' && rows.length >= 2) {
+            const w = 580, h = 190, padL = 48, padR = 16, padT = 18, padB = 34;
+            const plotW = w - padL - padR, plotH = h - padT - padB;
+            const allVals = numCols.flatMap(c => rows.map(r => Number(r[c]) || 0));
+            const maxV = Math.max(...allVals, 1), minV = Math.min(...allVals, 0);
+            const range = (maxV - minV) || 1;
+            const xOf = i => padL + (i / (rows.length - 1)) * plotW;
+            const yOf = v => padT + plotH - ((v - minV) / range) * plotH;
+
+            let svg = `<svg width="100%" viewBox="0 0 ${w} ${h}" style="max-width:620px;display:block;">`;
+            svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#334155"/>`;
+            svg += `<text x="${padL - 6}" y="${padT + 8}" fill="#94a3b8" font-size="10" text-anchor="end">${maxV.toFixed(0)}</text>`;
+            svg += `<text x="${padL - 6}" y="${padT + plotH}" fill="#94a3b8" font-size="10" text-anchor="end">${minV.toFixed(0)}</text>`;
+            numCols.slice(0, 3).forEach((c, si) => {
+                const color = palette[si % palette.length];
+                const pts = rows.map((r, i) => `${xOf(i).toFixed(1)},${yOf(Number(r[c]) || 0).toFixed(1)}`).join(' ');
+                svg += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}"/>`;
+                rows.forEach((r, i) => {
+                    const cx = xOf(i).toFixed(1), cy = yOf(Number(r[c]) || 0).toFixed(1);
+                    svg += `<circle cx="${cx}" cy="${cy}" r="3" fill="${color}"><title>${escapeHtml(r[labelCol])} · ${escapeHtml(c)}: ${escapeHtml(r[c])}</title></circle>`;
+                });
+            });
+            rows.forEach((r, i) => {
+                if (rows.length <= 8 || i === 0 || i === rows.length - 1 || i % Math.ceil(rows.length / 6) === 0) {
+                    svg += `<text x="${xOf(i).toFixed(1)}" y="${h - 10}" fill="#94a3b8" font-size="10" text-anchor="middle">${escapeHtml(String(r[labelCol] ?? '').slice(0, 10))}</text>`;
+                }
+            });
+            svg += '</svg>';
+            const legend = numCols.slice(0, 3).map((c, si) =>
+                `<span style="margin-right:12px;font-size:11px;color:${palette[si % palette.length]};">● ${escapeHtml(c)}</span>`
+            ).join('');
+            return `<div>${legend}</div>${svg}`;
+        }
+
+        const valCol = numCols[0];
+        const maxVal = Math.max(...rows.map(r => Math.abs(Number(r[valCol]) || 0)), 1);
+        const barRows = rows.slice(0, 15).map((r, i) => {
+            const v = Number(r[valCol]) || 0;
+            const pct = Math.max(2, Math.round((Math.abs(v) / maxVal) * 100));
+            const color = palette[i % palette.length];
+            return `
+                <div style="display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12px;">
+                    <div style="width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cbd5e1;" title="${escapeHtml(r[labelCol])}">${escapeHtml(r[labelCol])}</div>
+                    <div style="flex:1;background:#1e293b;border-radius:4px;height:16px;overflow:hidden;">
+                        <div style="width:${pct}%;height:100%;background:${color};"></div>
+                    </div>
+                    <div style="width:72px;text-align:right;color:#e2e8f0;font-variant-numeric:tabular-nums;">${escapeHtml(r[valCol])}</div>
+                </div>`;
+        }).join('');
+        return `<div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">${escapeHtml(valCol)}</div>${barRows}`;
+    }
+
+    function exportCsv(payload) {
+        const cols = payload.columns || [];
+        const rows = payload.rows || [];
+        const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+        const lines = [cols.map(esc).join(',')];
+        rows.forEach(r => lines.push(cols.map(c => esc(r[c])).join(',')));
+        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `query-result-${Date.now()}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
     }
 
     function appendHitlCard(parent, confirmId, sql) {

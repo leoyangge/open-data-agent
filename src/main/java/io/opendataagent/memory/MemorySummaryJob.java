@@ -4,13 +4,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.mapper.memory.MemorySessionArchiveMapper;
 import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.model.entity.memory.MemorySessionArchive;
 import io.opendataagent.model.entity.memory.MemorySessionSummary;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,17 +21,19 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 会话摘要任务（双触发）：
+ * 会话摘要与归档生命周期治理任务：
  * <ol>
  *   <li>定时扫描：末轮闲置超阈值且存在新增轮次的会话（{@link #summarizeIdleSessions()}）；</li>
- *   <li>窗口溢出即时异步触发：Redis {@code AgentState} 发生滑动窗口截断时立即压缩（{@link #summarizeSessionAsync}）。</li>
+ *   <li>窗口溢出即时异步触发：Redis {@code AgentState} 发生滑动窗口截断时立即压缩（{@link #summarizeSessionAsync}）；</li>
+ *   <li>归档过期清理：按 {@code memory.longterm.archive-retention-days} 清理已摘要的过期流水（{@link #cleanupExpiredArchives()}）。</li>
  * </ol>
- * 增量压缩：只读取上次摘要之后的新增轮次（含回答结论与轮次类型），与已有摘要一起用 fast 档 LLM 合并后覆盖式 upsert。
- * 单个会话失败仅告警，不影响同批其它会话；幂等（session_id UNIQUE 覆盖式）。
+ * <ul>
+ *   <li>分布式防重：经 {@link MemoryJobLock} 防止多副本重复烧 LLM Token；</li>
+ *   <li>安全红线：摘要 Prompt 严禁写入具体敏感业务数值，防权限变更后跨会话泄数；</li>
+ *   <li>摘要向量：upsert 后异步/尽力回填 {@code summary_embedding}，供跨会话语义混合召回。</li>
+ * </ul>
  */
 @Slf4j
 @Component
@@ -39,30 +43,33 @@ public class MemorySummaryJob {
     private final MemorySessionSummaryMapper summaryMapper;
     private final A2aHostModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
+    private final MemoryJobLock jobLock;
+    private final EmbeddingClient embeddingClient;
 
-    /** 单会话并发摘要防重集合 */
-    private final Set<String> summarizingSessions = ConcurrentHashMap.newKeySet();
-
-    /**
-     * @param archiveMapper    流水 Mapper
-     * @param summaryMapper    摘要 Mapper
-     * @param modelRouter      模型路由（fast 档）
-     * @param memoryProperties 记忆配置
-     */
     public MemorySummaryJob(
             MemorySessionArchiveMapper archiveMapper,
             MemorySessionSummaryMapper summaryMapper,
             A2aHostModelRouter modelRouter,
             MemoryProperties memoryProperties) {
+        this(archiveMapper, summaryMapper, modelRouter, memoryProperties, new MemoryJobLock(), null);
+    }
+
+    @Autowired
+    public MemorySummaryJob(
+            MemorySessionArchiveMapper archiveMapper,
+            MemorySessionSummaryMapper summaryMapper,
+            A2aHostModelRouter modelRouter,
+            MemoryProperties memoryProperties,
+            MemoryJobLock jobLock,
+            @Autowired(required = false) EmbeddingClient embeddingClient) {
         this.archiveMapper = archiveMapper;
         this.summaryMapper = summaryMapper;
         this.modelRouter = modelRouter;
-        this.memoryProperties = memoryProperties;
+        this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
+        this.jobLock = jobLock != null ? jobLock : new MemoryJobLock();
+        this.embeddingClient = embeddingClient;
     }
 
-    /**
-     * 周期扫描并压缩闲置会话。
-     */
     @Scheduled(fixedDelayString =
             "${memory.longterm.summary.scan-fixed-delay-ms:600000}")
     public void summarizeIdleSessions() {
@@ -82,26 +89,21 @@ public class MemorySummaryJob {
         }
         log.info("━━━ [MemorySummary] 待摘要会话 {} 个（idle>{}min）━━━",
                 candidates.size(), idleMinutes);
+        Duration lockTtl = Duration.ofSeconds(
+                Math.max(30L, memoryProperties.getLongterm().getSummary().getLockTtlSeconds()));
         for (Map<String, Object> candidate : candidates) {
-            try {
-                summarizeOne(candidate, 1);
-            } catch (Exception e) {
-                log.warn("[MemorySummary] 单会话摘要失败: sessionId={}, error={}",
-                        candidate.get("sessionId"), e.getMessage());
-            }
+            String sid = String.valueOf(candidate.get("sessionId"));
+            jobLock.executeWithLock("summary:" + sid, lockTtl, () -> {
+                try {
+                    summarizeOne(candidate, 1);
+                } catch (Exception e) {
+                    log.warn("[MemorySummary] 单会话摘要失败: sessionId={}, error={}",
+                            sid, e.getMessage());
+                }
+            });
         }
     }
 
-    /**
-     * 短期 Redis AgentState 滑动窗口截断溢出时，异步增量压缩该会话已落库的新增轮次。
-     * <p>
-     * 节流：新增轮次少于 {@code memory.longterm.summary.evict-min-new-turns} 时直接跳过（只查一次 PG，不调 LLM），
-     * 避免窗口稳态下"每轮截断即每轮摘要"。本轮问答在流结束后才异步落库，因此不会计入本次触发，
-     * 会在下一次触发或闲置扫描中被合并。
-     *
-     * @param sessionId 会话 ID
-     * @param userId    用户 ID（可为 null，为 null 时从流水记录回填）
-     */
     @Async("memoryArchiveExecutor")
     public void summarizeSessionAsync(String sessionId, String userId) {
         if (!memoryProperties.getLongterm().isJobsEnabled()) {
@@ -111,35 +113,54 @@ public class MemorySummaryJob {
             return;
         }
         String sid = sessionId.trim();
-        if (!summarizingSessions.add(sid)) {
-            log.debug("[MemorySummary] 会话正在摘要中，跳过重复触发: sessionId={}", sid);
-            return;
-        }
-        try {
-            Map<String, Object> candidate = new HashMap<>();
-            candidate.put("sessionId", sid);
-            candidate.put("userId", userId);
-            summarizeOne(candidate,
-                    memoryProperties.getLongterm().getSummary().getEvictMinNewTurns());
-        } catch (Exception e) {
-            log.warn("[MemorySummary] 窗口溢出异步摘要失败: sessionId={}, error={}",
-                    sid, e.getMessage());
-        } finally {
-            summarizingSessions.remove(sid);
-        }
+        Duration lockTtl = Duration.ofSeconds(
+                Math.max(30L, memoryProperties.getLongterm().getSummary().getLockTtlSeconds()));
+        jobLock.executeWithLock("summary:" + sid, lockTtl, () -> {
+            try {
+                Map<String, Object> candidate = new HashMap<>();
+                candidate.put("sessionId", sid);
+                candidate.put("userId", userId);
+                summarizeOne(candidate,
+                        memoryProperties.getLongterm().getSummary().getEvictMinNewTurns());
+            } catch (Exception e) {
+                log.warn("[MemorySummary] 窗口溢出异步摘要失败: sessionId={}, error={}",
+                        sid, e.getMessage());
+            }
+        });
     }
 
     /**
-     * 增量压缩单个会话：只读取上次摘要 {@code last_turn_at} 之后的新增轮次，
-     * 与已有摘要一起交给 LLM 合并，单次成本只与新增轮次数相关（避免会话越长越贵）。
-     *
-     * @param candidate   候选（sessionId / userId）
-     * @param minNewTurns 新增轮次下限，不足则跳过（不调 LLM）
+     * 定期清理超过保留天数且已被摘要覆盖的历史流水，防止 {@code memory_session_archive} 无限膨胀。
      */
-    private void summarizeOne(Map<String, Object> candidate, int minNewTurns) {
+    @Scheduled(fixedDelayString =
+            "${memory.longterm.cleanup-fixed-delay-ms:86400000}")
+    public void cleanupExpiredArchives() {
+        if (!memoryProperties.getLongterm().isJobsEnabled()) {
+            return;
+        }
+        int retentionDays = memoryProperties.getLongterm().getArchiveRetentionDays();
+        if (retentionDays <= 0) {
+            return;
+        }
+        jobLock.executeWithLock("archive-cleanup", Duration.ofMinutes(10), () -> {
+            try {
+                int deleted = archiveMapper.deleteExpiredSummarized(retentionDays);
+                if (deleted > 0) {
+                    log.info("[MemoryArchive] 定期清理已摘要过期流水完成: retentionDays={}, deleted={}",
+                            retentionDays, deleted);
+                }
+            } catch (Exception e) {
+                log.warn("[MemoryArchive] 定期清理历史流水失败: {}", e.getMessage());
+            }
+        });
+    }
+
+    void summarizeOne(Map<String, Object> candidate, int minNewTurns) {
         String sessionId = String.valueOf(candidate.get("sessionId"));
         Object userIdObj = candidate.get("userId");
         String userId = userIdObj == null ? null : String.valueOf(userIdObj);
+        Object domainObj = candidate.get("domainCode");
+        String domainCode = domainObj == null ? null : String.valueOf(domainObj);
 
         MemorySessionSummary previous = summaryMapper.selectOne(
                 new LambdaQueryWrapper<MemorySessionSummary>()
@@ -158,8 +179,16 @@ public class MemorySummaryJob {
                     sessionId, newTurns == null ? 0 : newTurns.size(), minNewTurns);
             return;
         }
+        MemorySessionArchive latestTurn = newTurns.get(newTurns.size() - 1);
         if (userId == null || userId.isBlank() || "null".equals(userId)) {
-            userId = newTurns.get(newTurns.size() - 1).getUserId();
+            userId = latestTurn.getUserId();
+        }
+        if (domainCode == null || domainCode.isBlank() || "null".equals(domainCode)) {
+            domainCode = latestTurn.getDomainCode();
+        }
+        if (domainCode == null || domainCode.isBlank()) {
+            domainCode = (previous != null && previous.getDomainCode() != null && !previous.getDomainCode().isBlank())
+                    ? previous.getDomainCode() : "default";
         }
 
         String previousSummary = previous == null ? null : previous.getSummary();
@@ -174,20 +203,32 @@ public class MemorySummaryJob {
         MemorySessionSummary record = new MemorySessionSummary();
         record.setSessionId(sessionId);
         record.setUserId(userId);
+        record.setDomainCode(domainCode.trim());
         record.setSummary(summary.trim());
         record.setTurnCount(previousCount + newTurns.size());
         record.setFirstTurnAt(previous != null && previous.getFirstTurnAt() != null
                 ? previous.getFirstTurnAt()
                 : newTurns.get(0).getCreatedAt());
-        record.setLastTurnAt(newTurns.get(newTurns.size() - 1).getCreatedAt());
+        record.setLastTurnAt(latestTurn.getCreatedAt());
         summaryMapper.upsert(record);
-        log.info("[MemorySummary] 会话摘要完成 sessionId={}, newTurns={}, totalTurns={}",
-                sessionId, newTurns.size(), record.getTurnCount());
+        updateSummaryEmbeddingQuietly(sessionId, record.getSummary());
+        log.info("[MemorySummary] 会话摘要完成 sessionId={}, domain={}, newTurns={}, totalTurns={}",
+                sessionId, record.getDomainCode(), newTurns.size(), record.getTurnCount());
     }
 
-    /**
-     * 拼会话轮次文本（压缩原料，包含轮次类型、原始问题、改写问题、回答结论）。
-     */
+    private void updateSummaryEmbeddingQuietly(String sessionId, String summaryText) {
+        if (embeddingClient == null || summaryText == null || summaryText.isBlank()) {
+            return;
+        }
+        try {
+            float[] vec = embeddingClient.embed(summaryText);
+            summaryMapper.updateEmbedding(sessionId, EmbeddingClient.toVectorStr(vec));
+        } catch (Exception e) {
+            log.debug("[MemorySummary] 摘要向量写入跳过（降级为时间召回）: sessionId={}, reason={}",
+                    sessionId, e.getMessage());
+        }
+    }
+
     String buildTurnsText(List<MemorySessionArchive> turns) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < turns.size(); i++) {
@@ -210,17 +251,15 @@ public class MemorySummaryJob {
     }
 
     /**
-     * fast 档 LLM 增量摘要；失败返回 null。测试子类覆写以脱离模型。
-     *
-     * @param previousSummary 已有摘要（首次为 null）
-     * @param turnsText       新增轮次文本
+     * 构建严格去数值泄密边界的摘要 Prompt。
      */
-    protected String callFastLlmSummary(String previousSummary, String turnsText) {
+    static String buildSummaryPrompt(String previousSummary, String turnsText) {
         String previousBlock = (previousSummary == null || previousSummary.isBlank())
                 ? "（无）" : previousSummary;
-        String prompt = """
+        return """
                 你是数据查询与知识问答会话压缩器。把【已有摘要】与【新增轮次】合并成 100 字以内的中文摘要。
-                保留：用户问了什么（指标/维度/过滤条件/外部知识主题如何演进）、关键回答结论。
+                保留：用户关注的业务主题、实体、指标、维度、过滤口径演进与定性趋势方向。
+                安全红线：严禁写入具体业务数值、金额、产量数字、百分比数值或具体明细单号（仅保留定性描述，如“对比各车间产量趋势并排查异常工单”），防止跨会话或权限变更后泄露历史敏感数据。
                 不要 SQL、不要工具过程、不要逐轮复述。
                 【已有摘要】
                 %s
@@ -228,6 +267,10 @@ public class MemorySummaryJob {
                 %s
                 【输出】直接输出摘要正文，禁止任何前缀、解释或引号。
                 """.formatted(previousBlock, turnsText);
+    }
+
+    protected String callFastLlmSummary(String previousSummary, String turnsText) {
+        String prompt = buildSummaryPrompt(previousSummary, turnsText);
         OpenAIChatModel fastModel = modelRouter.resolveTier("fast");
         StringBuilder sb = new StringBuilder();
         try {

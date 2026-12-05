@@ -12,6 +12,7 @@ import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
 import io.opendataagent.model.entity.memory.MemorySessionSummary;
 import io.opendataagent.model.entity.memory.MemoryUserProfile;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -34,22 +35,28 @@ public class MemoryProfileJob {
     private final MemoryUserProfileMapper profileMapper;
     private final A2aHostModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
+    private final MemoryJobLock jobLock;
 
-    /**
-     * @param summaryMapper    摘要 Mapper
-     * @param profileMapper    画像 Mapper
-     * @param modelRouter      模型路由（fast 档）
-     * @param memoryProperties 记忆配置
-     */
     public MemoryProfileJob(
             MemorySessionSummaryMapper summaryMapper,
             MemoryUserProfileMapper profileMapper,
             A2aHostModelRouter modelRouter,
             MemoryProperties memoryProperties) {
+        this(summaryMapper, profileMapper, modelRouter, memoryProperties, new MemoryJobLock());
+    }
+
+    @Autowired
+    public MemoryProfileJob(
+            MemorySessionSummaryMapper summaryMapper,
+            MemoryUserProfileMapper profileMapper,
+            A2aHostModelRouter modelRouter,
+            MemoryProperties memoryProperties,
+            MemoryJobLock jobLock) {
         this.summaryMapper = summaryMapper;
         this.profileMapper = profileMapper;
         this.modelRouter = modelRouter;
-        this.memoryProperties = memoryProperties;
+        this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
+        this.jobLock = jobLock != null ? jobLock : new MemoryJobLock();
     }
 
     /**
@@ -72,13 +79,17 @@ public class MemoryProfileJob {
             return;
         }
         log.info("━━━ [MemoryProfile] 待检查用户 {} 个 ━━━", userIds.size());
+        Duration lockTtl = Duration.ofSeconds(
+                Math.max(30L, memoryProperties.getLongterm().getProfile().getLockTtlSeconds()));
         for (String userId : userIds) {
-            try {
-                refreshOne(userId);
-            } catch (Exception e) {
-                log.warn("[MemoryProfile] 单用户画像失败: userId={}, error={}",
-                        userId, e.getMessage());
-            }
+            jobLock.executeWithLock("profile:" + userId, lockTtl, () -> {
+                try {
+                    refreshOne(userId);
+                } catch (Exception e) {
+                    log.warn("[MemoryProfile] 单用户画像失败: userId={}, error={}",
+                            userId, e.getMessage());
+                }
+            });
         }
     }
 
@@ -109,7 +120,7 @@ public class MemoryProfileJob {
 
         String oldProfile = profile == null ? null : profile.getProfileJson();
         String summariesText = fresh.stream()
-                .map(s -> "- " + s.getSummary())
+                .map(s -> "- [" + (s.getDomainCode() == null ? "default" : s.getDomainCode()) + "] " + s.getSummary())
                 .collect(Collectors.joining("\n"));
         String newProfileJson = callFastLlmDistill(oldProfile, summariesText);
         if (newProfileJson == null) {
@@ -141,6 +152,7 @@ public class MemoryProfileJob {
                 你是用户画像维护器。根据旧画像与新增会话摘要，输出整份新画像 JSON（覆盖式）。
                 schema：{"focusAreas":[],"preferredMetrics":[],"preferredDimensions":[],"notes":""}
                 规则：四字段均为中文短词或语义层 code；新增证据优先；无新证据的字段沿用旧值；
+                安全红线：禁止写入任何具体业务数值、金额或明细单号；
                 notes 不超过 50 字；只输出 JSON 本体，禁止 markdown 代码块。
                 【旧画像】%s
                 【新增摘要】

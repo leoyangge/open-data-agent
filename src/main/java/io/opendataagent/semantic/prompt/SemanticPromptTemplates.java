@@ -31,6 +31,16 @@ public final class SemanticPromptTemplates {
                 "granularity": "DAY|WEEK|MONTH|QUARTER|YEAR",
                 "alias": "可选输出别名，默认 time_bucket"
               },
+              "timeRange": {
+                "field": "可选日期字段（省略时自动使用主实体 defaultTime）",
+                "preset": "TODAY|YESTERDAY|LAST_7_DAYS|LAST_30_DAYS|THIS_WEEK|LAST_WEEK|THIS_MONTH|LAST_MONTH|THIS_QUARTER|LAST_QUARTER|THIS_YEAR|LAST_YEAR|YTD|CUSTOM",
+                "startDate": "YYYY-MM-DD（仅 CUSTOM 时必填）",
+                "endDate": "YYYY-MM-DD（仅 CUSTOM 时必填）"
+              },
+              "comparison": {
+                "type": "MOM(环比)|YOY(同比)|SHARE(占比)",
+                "targetMetric": "可选目标指标code，默认取第一个指标"
+              },
               "attributes": ["属性code1（DETAIL_QUERY 明细查询返回列使用；若多表同名请写 entity.attribute）"],
               "filters": [
                 {
@@ -64,7 +74,7 @@ public final class SemanticPromptTemplates {
             7. Top-N / 排名 / 「最高/最多/最低的是谁/哪个」类问题：需包含对应展示维度/属性，并设置 orderBy + limit（如第一名设 limit: 1）
             8. 聚合后过滤（如「某指标大于阈值 N 的分组」）：使用 having 条件
             9. 多个实体存在同名属性（如 status / created_at）时，必须在 attributes / filters.attribute / timeDimension.field 中写成 entity.attribute 消除歧义
-            10. 「有多少/数量/总数」类问题优先选计数指标（COUNT）；「总计/合计/总量」选求和指标（SUM）；「均值/平均」选均值指标（AVG）；涉及时间范围（如今天、近7天、本月）时结合当前日期和实体 defaultTime 字段构造日期属性过滤（BETWEEN / GTE / LTE）
+            10. 「有多少/数量/总数」类问题优先选计数指标（COUNT）；「总计/合计/总量」选求和指标（SUM）；「均值/平均」选均值指标（AVG）；涉及相对时间范围（昨天/近7天/本月/上月/本季度/今年）优先使用 timeRange.preset；涉及同比/环比/占比使用 comparison（MOM/YOY/SHARE）
             11. 若用户问法命中候选中的「命名业务过滤规则」，优先将其 filter_code 填入 presetFilters，无需手工重写复杂组合条件
             12. 若有同义词提示或维度值映射，优先按其指向的 code 选择；候选中存在可回答指标时，禁止把 metric/entity 设为 null
 

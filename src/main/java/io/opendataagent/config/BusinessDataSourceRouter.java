@@ -6,7 +6,6 @@ import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.model.entity.dsl.DslDataSource;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.semantic.translator.DslTranslator;
-import io.opendataagent.semantic.translator.MySqlTranslator;
 import io.opendataagent.semantic.translator.PostgreSqlTranslator;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -23,12 +22,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Multi-datasource router for isolated read-only business databases (PostgreSQL &amp; MySQL).
+ * Multi-datasource router for isolated read-only PostgreSQL business databases.
  * <ul>
  *   <li>{@code default} (or null/blank): routes to the default {@code businessJdbcTemplate} and {@code dslTranslator}
  *       from {@code application.yaml}.</li>
  *   <li>Any named {@code datasource_code} registered in {@code dsl_datasource}: lazily initializes an isolated
- *       read-only Hikari pool with dialect-specific init SQL and {@link DslTranslator}.</li>
+ *       read-only PostgreSQL Hikari pool with statement_timeout and {@link PostgreSqlTranslator}.</li>
  * </ul>
  */
 @Slf4j
@@ -187,10 +186,7 @@ public class BusinessDataSourceRouter {
     }
 
     static DslTranslator createTranslator(SqlDialect dialect) {
-        return switch (dialect) {
-            case POSTGRESQL -> new PostgreSqlTranslator();
-            case MYSQL -> new MySqlTranslator();
-        };
+        return new PostgreSqlTranslator();
     }
 
     private SqlDialect resolveDialect(DslDataSource cfg) {

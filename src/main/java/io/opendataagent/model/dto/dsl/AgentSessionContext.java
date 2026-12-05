@@ -59,6 +59,12 @@ public class AgentSessionContext {
     /** SQL 参数 */
     private List<Object> params;
 
+    /** PG EXPLAIN 预估总代价（未执行或解析失败时为 -1） */
+    private double explainTotalCost = -1.0;
+
+    /** PG EXPLAIN 预估行数（未执行或解析失败时为 -1） */
+    private long explainPlanRows = -1L;
+
     /** 查询结果 */
     private List<Map<String, Object>> queryResult;
 }

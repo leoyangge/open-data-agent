@@ -1,5 +1,6 @@
 package io.opendataagent.agent;
 
+import com.alibaba.fastjson2.JSON;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -18,7 +19,9 @@ import io.agentscope.core.message.UserMessage;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.agent.trace.AgentEventToolTracer;
 import io.opendataagent.agent.trace.HostTraceRecorder;
+import io.opendataagent.config.A2aHostConfirmProperties;
 import io.opendataagent.model.dto.dsl.AgentSessionContext;
+import io.opendataagent.model.dto.dsl.QueryResultPayload;
 import io.opendataagent.semantic.feedback.BadCaseService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -49,13 +52,14 @@ public class A2aSqlHitlRunner {
     private final HostTraceRecorder traceRecorder;
     private final io.opendataagent.memory.QueryPreprocessor queryPreprocessor;
     private final BadCaseService badCaseService;
+    private final A2aHostConfirmProperties confirmProperties;
 
     public A2aSqlHitlRunner(
             SqlQueryHitlAgentFactory hitlFactory,
             A2aSqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
             io.opendataagent.memory.QueryPreprocessor queryPreprocessor) {
-        this(hitlFactory, confirmRegistry, traceRecorder, queryPreprocessor, null);
+        this(hitlFactory, confirmRegistry, traceRecorder, queryPreprocessor, null, null);
     }
 
     @Autowired
@@ -64,12 +68,14 @@ public class A2aSqlHitlRunner {
             A2aSqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
             io.opendataagent.memory.QueryPreprocessor queryPreprocessor,
-            BadCaseService badCaseService) {
+            BadCaseService badCaseService,
+            A2aHostConfirmProperties confirmProperties) {
         this.hitlFactory = hitlFactory;
         this.confirmRegistry = confirmRegistry;
         this.traceRecorder = traceRecorder;
         this.queryPreprocessor = queryPreprocessor;
         this.badCaseService = badCaseService;
+        this.confirmProperties = confirmProperties;
     }
 
     /**
@@ -156,6 +162,14 @@ public class A2aSqlHitlRunner {
         // 记录 SQL 轮次轨迹；生成了 DSL 时立即更新 Redis snapshot（供同轮第二个 SQL 子问题或下一轮追问继承），
         // 完整问答归档由 Host 在 ON_COMPLETE 时统一汇总写入 turns 与 memory_session_archive
         hostCtx.recordSqlTurn(effectiveQuery, sqlSession.getDsl());
+        if (sqlSession.getQueryResult() != null) {
+            QueryResultPayload payload = QueryResultPayload.fromSession(sqlSession);
+            if (payload != null) {
+                hostCtx.emit("\n" + QueryResultPayload.START_MARKER
+                        + JSON.toJSONString(payload)
+                        + QueryResultPayload.END_MARKER + "\n");
+            }
+        }
         if (sqlSession.getDsl() != null) {
             queryPreprocessor.rememberSnapshotOnly(
                     sid, query.trim(), effectiveQuery, sqlSession.getDsl());
@@ -201,19 +215,37 @@ public class A2aSqlHitlRunner {
         String sql = extractSql(toolCalls);
         String toolCallId = toolCalls.get(0).getId();
         String toolName = toolCalls.get(0).getName();
-        String confirmId = toolCallId != null && !toolCallId.isBlank()
-                ? toolCallId
-                : hostCtx.getSessionId() + "-" + System.nanoTime();
         traceRecorder.sql(hostCtx.getSessionId(), sql);
-        hostCtx.emit(A2aSqlConfirmTexts.formatPending(
-                hostCtx.getSessionId(), confirmId, sql));
 
-        PendingSqlConfirm pending = new PendingSqlConfirm(
-                hostCtx.getSessionId(), confirmId, agent, toolCalls);
-        confirmRegistry.put(pending);
+        AgentSessionContext sqlSession = sqlCtx.get(AgentSessionContext.class);
+        A2aHostConfirmProperties.SmartHitlDecision decision = confirmProperties != null
+                ? confirmProperties.evaluate(
+                        sqlSession != null ? sqlSession.getEnrichedDsl() : null,
+                        sqlSession != null ? sqlSession.getExplainTotalCost() : -1.0,
+                        sqlSession != null ? sqlSession.getExplainPlanRows() : -1L)
+                : new A2aHostConfirmProperties.SmartHitlDecision(true, "默认人工确认");
 
-        boolean approved = waitDecision(pending, hostCtx);
-        confirmRegistry.remove(confirmId);
+        boolean approved;
+        if (!decision.requireConfirm()) {
+            log.info("[HITL-Smart] 自动放行 sessionId={}, reason={}",
+                    hostCtx.getSessionId(), decision.reason());
+            traceRecorder.step(hostCtx.getSessionId(), "hitl-smart-pass", decision.reason());
+            hostCtx.emit("\n========== [SQL智能放行] " + decision.reason() + " ==========\n");
+            approved = true;
+        } else {
+            String confirmId = toolCallId != null && !toolCallId.isBlank()
+                    ? toolCallId
+                    : hostCtx.getSessionId() + "-" + System.nanoTime();
+            hostCtx.emit(A2aSqlConfirmTexts.formatPending(
+                    hostCtx.getSessionId(), confirmId, sql));
+
+            PendingSqlConfirm pending = new PendingSqlConfirm(
+                    hostCtx.getSessionId(), confirmId, agent, toolCalls);
+            confirmRegistry.put(pending);
+
+            approved = waitDecision(pending, hostCtx);
+            confirmRegistry.remove(confirmId);
+        }
 
         if (!approved) {
             finishDenied(

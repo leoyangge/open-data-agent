@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 /**
- * Multi-datasource registration for isolated read-only business databases (PostgreSQL / MySQL).
+ * Multi-datasource registration for isolated read-only PostgreSQL business databases.
  */
 @Data
 @TableName("dsl_datasource")

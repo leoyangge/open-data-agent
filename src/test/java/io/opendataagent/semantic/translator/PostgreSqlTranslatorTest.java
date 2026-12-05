@@ -138,8 +138,5 @@ class PostgreSqlTranslatorTest {
 
         DslTranslator.TranslatedSql pg = translator.translate(dsl);
         assertTrue(pg.sql().contains("LEFT JOIN \"users\" AS \"approver\" ON work_orders.approver_id = approver.id"));
-
-        DslTranslator.TranslatedSql mysql = new MySqlTranslator().translate(dsl);
-        assertTrue(mysql.sql().contains("LEFT JOIN `users` AS `approver` ON work_orders.approver_id = approver.id"));
     }
 }

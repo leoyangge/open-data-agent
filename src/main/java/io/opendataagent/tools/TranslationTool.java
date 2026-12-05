@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * 多 Agent 工具：SQL 翻译（EnrichedQueryDSL → 参数化 SQL，支持按 datasourceCode 动态切换 PG / MySQL 方言）。
+ * 多 Agent 工具：SQL 翻译（EnrichedQueryDSL → PostgreSQL 参数化 SQL）。
  */
 @Slf4j
 @Component
@@ -31,7 +31,7 @@ public class TranslationTool {
     }
 
     /**
-     * 将富化后的 DSL 翻译为参数化 SQL（根据 datasourceCode 自动匹配对应方言翻译器）。
+     * 将富化后的 DSL 翻译为 PostgreSQL 参数化 SQL。
      */
     public DslTranslator.TranslatedSql translate(EnrichedQueryDSL enrichedDSL) {
         log.info("━━━ [Multi-Agent] TranslationTool 启动 ━━━");

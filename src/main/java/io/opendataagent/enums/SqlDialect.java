@@ -4,12 +4,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Supported business database SQL dialects.
- * Encapsulates dialect-specific display names, read-only session init SQL, and forbidden functions.
+ * Supported business database SQL dialect (PostgreSQL-only).
+ * Encapsulates display name, read-only session init SQL, and forbidden functions.
  */
 public enum SqlDialect {
-    POSTGRESQL("postgresql", "PostgreSQL"),
-    MYSQL("mysql", "MySQL");
+    POSTGRESQL("postgresql", "PostgreSQL");
 
     private final String value;
     private final String displayName;
@@ -28,41 +27,33 @@ public enum SqlDialect {
     }
 
     /**
-     * Builds dialect-specific Hikari connectionInitSql enforcing read-only mode and statement timeout.
+     * Builds PostgreSQL Hikari connectionInitSql enforcing read-only mode and statement timeout.
      */
     public String buildConnectionInitSql(boolean readOnly, int timeoutMs) {
         int safeTimeout = Math.max(1000, timeoutMs);
-        return switch (this) {
-            case POSTGRESQL -> readOnly
-                    ? "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = " + safeTimeout
-                    : "SET statement_timeout = " + safeTimeout;
-            case MYSQL -> readOnly
-                    ? "SET SESSION TRANSACTION READ ONLY; SET SESSION max_execution_time = " + safeTimeout
-                    : "SET SESSION max_execution_time = " + safeTimeout;
-        };
+        return readOnly
+                ? "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = " + safeTimeout
+                : "SET statement_timeout = " + safeTimeout;
     }
 
     /**
-     * Dialect-specific dangerous functions/keywords blocked in read-only SQL execution.
+     * PostgreSQL dangerous functions/keywords blocked in read-only SQL execution.
      */
     public List<String> extraForbiddenKeywords() {
-        return switch (this) {
-            case POSTGRESQL -> List.of("pg_sleep", "pg_terminate_backend", "copy", "lo_import", "lo_export");
-            case MYSQL -> List.of("sleep", "benchmark", "load_file", "outfile", "dumpfile");
-        };
+        return List.of("pg_sleep", "pg_terminate_backend", "copy", "lo_import", "lo_export");
     }
 
     /**
-     * Detect dialect from JDBC URL prefix, falling back to configured dialect when unrecognized.
+     * Validate JDBC URL dialect. Rejects non-PostgreSQL URLs loudly.
      */
     public static SqlDialect detectFromJdbcUrl(String jdbcUrl, SqlDialect fallback) {
         if (jdbcUrl != null) {
             String lower = jdbcUrl.trim().toLowerCase(Locale.ROOT);
-            if (lower.startsWith("jdbc:mysql:") || lower.startsWith("jdbc:mariadb:")) {
-                return MYSQL;
-            }
             if (lower.startsWith("jdbc:postgresql:")) {
                 return POSTGRESQL;
+            }
+            if (lower.startsWith("jdbc:") && !lower.startsWith("jdbc:postgresql:")) {
+                throw new IllegalArgumentException("Only PostgreSQL JDBC URLs are supported, got: " + jdbcUrl);
             }
         }
         return fallback != null ? fallback : POSTGRESQL;
@@ -72,14 +63,14 @@ public enum SqlDialect {
      * Resolve configured SQL dialect. Fail fast on unsupported values.
      */
     public static SqlDialect fromValue(String value) {
-        if (value != null) {
-            for (SqlDialect dialect : values()) {
-                if (dialect.value.equalsIgnoreCase(value.trim())) {
-                    return dialect;
-                }
-            }
+        if (value == null || value.isBlank()) {
+            return POSTGRESQL;
+        }
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        if ("postgresql".equals(normalized) || "postgres".equals(normalized) || "pg".equals(normalized)) {
+            return POSTGRESQL;
         }
         throw new IllegalArgumentException("Unsupported SQL dialect: " + value
-                + " (supported: postgresql, mysql)");
+                + " (only postgresql is supported)");
     }
 }

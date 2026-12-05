@@ -1,15 +1,19 @@
 package io.opendataagent.memory;
 
-import lombok.extern.slf4j.Slf4j;
+import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
 import io.opendataagent.model.entity.memory.MemorySessionSummary;
 import io.opendataagent.model.entity.memory.MemoryUserProfile;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用户长期记忆读取服务：长期记忆（画像 + 会话压缩摘要）读写一律 PG（短期才走 Redis）。
@@ -17,7 +21,8 @@ import java.util.List;
  * 消费端：
  * <ol>
  *   <li>{@link QueryContextRewriter}：追问消歧改写时注入用户画像；</li>
- *   <li>{@link io.opendataagent.service.impl.DataAgentServiceImpl}：Host 启动时将用户画像与近期会话摘要注入系统提示词尾部。</li>
+ *   <li>{@link io.opendataagent.service.impl.DataAgentServiceImpl}：Host 启动时按业务域隔离注入用户画像 +
+ *       「最近 1 条 + 语义最相关 Top-K」混合召回的历史会话摘要（无 Embedding 服务时自动降级为最近 N 条）。</li>
  * </ol>
  * 无记录或存储异常一律静默降级返回 null / 空串，绝不阻断主流程。
  */
@@ -28,37 +33,31 @@ public class MemoryProfileService {
     private final MemoryUserProfileMapper profileMapper;
     private final MemorySessionSummaryMapper summaryMapper;
     private final MemoryProperties memoryProperties;
+    private final EmbeddingClient embeddingClient;
 
-    /**
-     * 兼容单参构造（仅供单测便捷构造）。
-     *
-     * @param profileMapper 画像 Mapper
-     */
     public MemoryProfileService(MemoryUserProfileMapper profileMapper) {
-        this(profileMapper, null, new MemoryProperties());
+        this(profileMapper, null, new MemoryProperties(), null);
     }
 
-    /**
-     * @param profileMapper    画像 Mapper
-     * @param summaryMapper    会话摘要 Mapper
-     * @param memoryProperties 记忆配置
-     */
-    @Autowired
     public MemoryProfileService(
             MemoryUserProfileMapper profileMapper,
             MemorySessionSummaryMapper summaryMapper,
             MemoryProperties memoryProperties) {
+        this(profileMapper, summaryMapper, memoryProperties, null);
+    }
+
+    @Autowired
+    public MemoryProfileService(
+            MemoryUserProfileMapper profileMapper,
+            MemorySessionSummaryMapper summaryMapper,
+            MemoryProperties memoryProperties,
+            @Autowired(required = false) EmbeddingClient embeddingClient) {
         this.profileMapper = profileMapper;
         this.summaryMapper = summaryMapper;
         this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
+        this.embeddingClient = embeddingClient;
     }
 
-    /**
-     * 读取画像 JSON（PG 直读）。
-     *
-     * @param userId 用户 ID
-     * @return 画像 JSON 字符串；无画像或存储异常返回 null
-     */
     public String getProfile(String userId) {
         if (userId == null || userId.isBlank() || profileMapper == null) {
             return null;
@@ -76,42 +75,99 @@ public class MemoryProfileService {
         }
     }
 
-    /**
-     * 读取指定用户最近 N 条会话压缩摘要（PG 直读）。
-     *
-     * @param userId 用户 ID
-     * @param limit  最大条数
-     * @return 摘要列表；无记录或异常返回空列表
-     */
     public List<MemorySessionSummary> getRecentSummaries(String userId, int limit) {
+        return getRecentSummaries(userId, null, limit);
+    }
+
+    public List<MemorySessionSummary> getRecentSummaries(String userId, String domainCode, int limit) {
         if (userId == null || userId.isBlank() || summaryMapper == null || limit <= 0) {
             return List.of();
         }
+        String resolvedDomain = resolveDomain(domainCode);
         try {
-            List<MemorySessionSummary> list = summaryMapper.selectRecentByUserId(userId.trim(), limit);
+            List<MemorySessionSummary> list = summaryMapper.selectRecentByUserAndDomain(
+                    userId.trim(), resolvedDomain, limit);
             return list == null ? List.of() : list;
         } catch (Exception e) {
-            log.warn("[MemoryProfile] 近期会话摘要读取 PG 失败: userId={}, error={}",
-                    userId, e.getMessage());
+            log.warn("[MemoryProfile] 近期会话摘要读取 PG 失败: userId={}, domain={}, error={}",
+                    userId, resolvedDomain, e.getMessage());
             return List.of();
         }
     }
 
     /**
-     * 组装注入 A2A Host 系统提示词尾部的跨会话长期记忆段落（用户画像 + 最近 K 条历史会话摘要）。
-     * <p>
-     * 若画像与摘要均为空，返回空字符串 {@code ""}。
-     *
-     * @param userId 用户 ID
-     * @return 格式化的长期记忆 Markdown 段落，或空串
+     * 混合召回历史会话摘要：按 user_id + domain_code 隔离，
+     * Embedding 可用时取「最近 1 条 + 语义最相关 Top-K（去重）」；不可用时平滑退化为「最近 N 条」。
      */
+    public List<MemorySessionSummary> recallSummaries(
+            String userId, String domainCode, String currentQuestion) {
+        int totalBudget = memoryProperties.getLongterm().getSummary().getInjectRecentCount();
+        if (userId == null || userId.isBlank() || summaryMapper == null || totalBudget <= 0) {
+            return List.of();
+        }
+        String resolvedDomain = resolveDomain(domainCode);
+        List<MemorySessionSummary> recent = getRecentSummaries(userId, resolvedDomain, totalBudget);
+        if (recent.size() <= 1 || embeddingClient == null
+                || currentQuestion == null || currentQuestion.isBlank()) {
+            return recent;
+        }
+
+        int semanticBudget = memoryProperties.getLongterm().getSummary().getInjectSemanticCount();
+        if (semanticBudget <= 0) {
+            return recent;
+        }
+
+        List<MemorySessionSummary> semantic = List.of();
+        try {
+            float[] vec = embeddingClient.embed(currentQuestion.trim());
+            String vectorLiteral = EmbeddingClient.toVectorStr(vec);
+            List<MemorySessionSummary> hits = summaryMapper.selectSemanticByUserAndDomain(
+                    userId.trim(), resolvedDomain, vectorLiteral, semanticBudget + 1);
+            if (hits != null) {
+                semantic = hits;
+            }
+        } catch (Exception e) {
+            log.debug("[MemoryProfile] 摘要语义召回降级为时间倒序: userId={}, domain={}, reason={}",
+                    userId, resolvedDomain, e.getMessage());
+            return recent;
+        }
+
+        if (semantic.isEmpty()) {
+            return recent;
+        }
+
+        // Keep #1 most recent summary + up to semanticBudget semantically closest summaries, fill remainder from recent
+        Map<String, MemorySessionSummary> merged = new LinkedHashMap<>();
+        putIfValid(merged, recent.get(0));
+        int semanticAdded = 0;
+        for (MemorySessionSummary s : semantic) {
+            if (merged.size() >= totalBudget || semanticAdded >= semanticBudget) {
+                break;
+            }
+            if (putIfValid(merged, s)) {
+                semanticAdded++;
+            }
+        }
+        for (int i = 1; i < recent.size() && merged.size() < totalBudget; i++) {
+            putIfValid(merged, recent.get(i));
+        }
+        return new ArrayList<>(merged.values());
+    }
+
     public String buildHostLongTermMemoryContext(String userId) {
+        return buildHostLongTermMemoryContext(userId, null, null);
+    }
+
+    /**
+     * 组装注入 A2A Host 系统提示词尾部的跨会话长期记忆段落（用户画像 + 业务域隔离混合召回摘要）。
+     */
+    public String buildHostLongTermMemoryContext(
+            String userId, String domainCode, String currentQuestion) {
         if (userId == null || userId.isBlank()) {
             return "";
         }
         String profileJson = getProfile(userId);
-        int recentCount = memoryProperties.getLongterm().getSummary().getInjectRecentCount();
-        List<MemorySessionSummary> summaries = getRecentSummaries(userId, recentCount);
+        List<MemorySessionSummary> summaries = recallSummaries(userId, domainCode, currentQuestion);
 
         boolean hasProfile = profileJson != null && !profileJson.isBlank();
         StringBuilder sumBuf = new StringBuilder();
@@ -147,8 +203,23 @@ public class MemoryProfileService {
             sb.append("- 用户画像: ").append(truncatedProfile).append("\n");
         }
         if (hasSummaries) {
-            sb.append("- 近期会话摘要:\n").append(sumBuf);
+            sb.append("- 相关历史会话摘要:\n").append(sumBuf);
         }
-        return sb.toString().trim();
+        return sb.toString();
+    }
+
+    private static boolean putIfValid(Map<String, MemorySessionSummary> target, MemorySessionSummary item) {
+        if (item == null || item.getSessionId() == null || item.getSessionId().isBlank()) {
+            return false;
+        }
+        if (target.containsKey(item.getSessionId())) {
+            return false;
+        }
+        target.put(item.getSessionId(), item);
+        return true;
+    }
+
+    private static String resolveDomain(String domainCode) {
+        return (domainCode == null || domainCode.isBlank()) ? "default" : domainCode.trim();
     }
 }

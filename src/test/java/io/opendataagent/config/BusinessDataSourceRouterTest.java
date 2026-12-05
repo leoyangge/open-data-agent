@@ -4,7 +4,6 @@ import io.opendataagent.enums.SqlDialect;
 import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.model.entity.dsl.DslDataSource;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
-import io.opendataagent.semantic.translator.MySqlTranslator;
 import io.opendataagent.semantic.translator.PostgreSqlTranslator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,22 +32,22 @@ class BusinessDataSourceRouterTest {
     private IDslMetaDataService metaDataService;
 
     @Test
-    void routesDefaultAndDynamicMysqlMetadataWithoutExposingSecrets() {
+    void routesDefaultAndDynamicPostgresMetadataWithoutExposingSecrets() {
         PostgreSqlTranslator defaultTranslator = new PostgreSqlTranslator();
-        MockEnvironment env = new MockEnvironment().withProperty("ERP_MYSQL_PWD", "s3cr3t");
+        MockEnvironment env = new MockEnvironment().withProperty("ERP_PG_PWD", "s3cr3t");
 
-        DslDataSource mysqlDs = new DslDataSource();
-        mysqlDs.setDatasourceCode("erp_mysql");
-        mysqlDs.setDatasourceName("ERP MySQL ReadOnly");
-        mysqlDs.setDialect("mysql");
-        mysqlDs.setJdbcUrl("jdbc:mysql://127.0.0.1:3306/erp_db");
-        mysqlDs.setUsername("erp_reader");
-        mysqlDs.setPassword("${ERP_MYSQL_PWD}");
-        mysqlDs.setReadOnly(true);
-        mysqlDs.setMaxRows(300);
+        DslDataSource erpPgDs = new DslDataSource();
+        erpPgDs.setDatasourceCode("erp_pg");
+        erpPgDs.setDatasourceName("ERP PostgreSQL ReadOnly");
+        erpPgDs.setDialect("postgresql");
+        erpPgDs.setJdbcUrl("jdbc:postgresql://127.0.0.1:5432/erp_db");
+        erpPgDs.setUsername("erp_reader");
+        erpPgDs.setPassword("${ERP_PG_PWD}");
+        erpPgDs.setReadOnly(true);
+        erpPgDs.setMaxRows(300);
 
-        when(metaDataService.getDataSourceByCode("erp_mysql")).thenReturn(mysqlDs);
-        when(metaDataService.getAllEnabledDataSources()).thenReturn(List.of(mysqlDs));
+        when(metaDataService.getDataSourceByCode("erp_pg")).thenReturn(erpPgDs);
+        when(metaDataService.getAllEnabledDataSources()).thenReturn(List.of(erpPgDs));
 
         BusinessDataSourceRouter router = new BusinessDataSourceRouter(
                 defaultBizJdbc, defaultTranslator, metaDataService, env);
@@ -57,15 +56,15 @@ class BusinessDataSourceRouterTest {
         assertSame(defaultBizJdbc, router.resolveJdbcTemplate("default"));
         assertSame(defaultTranslator, router.resolveTranslator("default"));
         assertEquals(SqlDialect.POSTGRESQL, router.resolveDialect("default"));
-        assertEquals(SqlDialect.MYSQL, router.resolveDialect("erp_mysql"));
-        assertEquals("s3cr3t", router.resolvePlaceholder("${ERP_MYSQL_PWD}"));
-        assertInstanceOf(MySqlTranslator.class, BusinessDataSourceRouter.createTranslator(SqlDialect.MYSQL));
+        assertEquals(SqlDialect.POSTGRESQL, router.resolveDialect("erp_pg"));
+        assertEquals("s3cr3t", router.resolvePlaceholder("${ERP_PG_PWD}"));
+        assertInstanceOf(PostgreSqlTranslator.class, BusinessDataSourceRouter.createTranslator(SqlDialect.POSTGRESQL));
 
         List<Map<String, Object>> listed = router.listConfiguredDataSources();
         assertEquals(2, listed.size());
         assertEquals("default", listed.get(0).get("datasourceCode"));
-        assertEquals("erp_mysql", listed.get(1).get("datasourceCode"));
-        assertEquals("mysql", listed.get(1).get("dialect"));
+        assertEquals("erp_pg", listed.get(1).get("datasourceCode"));
+        assertEquals("postgresql", listed.get(1).get("dialect"));
         assertFalse(listed.get(1).containsKey("password"));
 
         assertThrows(DataAgentException.class, () -> router.resolveDialect("non_existent_ds"));

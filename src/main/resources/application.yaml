@@ -77,7 +77,12 @@ a2a:
       flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
     confirm:
       enabled: ${A2A_CONFIRM_ENABLED:true}
+      mode: ${A2A_CONFIRM_MODE:smart}
       timeout-ms: ${A2A_CONFIRM_TIMEOUT_MS:300000}
+      smart-cost-threshold: ${A2A_CONFIRM_SMART_COST_THRESHOLD:500.0}
+      smart-plan-rows-threshold: ${A2A_CONFIRM_SMART_ROWS_THRESHOLD:5000}
+      smart-max-auto-joins: ${A2A_CONFIRM_SMART_MAX_JOINS:2}
+      smart-detail-auto-limit: ${A2A_CONFIRM_SMART_DETAIL_LIMIT:50}
 
 embedding:
   base-url: ${EMBEDDING_BASE_URL:http://localhost:8082}
@@ -95,19 +100,25 @@ rerank:
 memory:
   session-ttl: 24h
   max-state-messages: 30
+  snapshot-max-turns: 3
   answer-max-chars: 500
   longterm:
     archive-enabled: true
     jobs-enabled: true
+    archive-retention-days: 90
+    cleanup-fixed-delay-ms: 86400000
     summary:
       idle-minutes: 30
       scan-fixed-delay-ms: 600000
       evict-min-new-turns: 5
       inject-recent-count: 3
+      inject-semantic-count: 2
       inject-max-chars: 400
+      lock-ttl-seconds: 180
     profile:
       refresh-fixed-delay-ms: 3600000
       max-chars: 300
+      lock-ttl-seconds: 300
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://localhost:63342,http://127.0.0.1:63342}
@@ -122,6 +133,10 @@ dsl:
     strict-metric-dimension: ${DSL_VALIDATOR_STRICT_METRIC_DIMENSION:false}
   explain:
     enabled: true
+  clarification:
+    enabled: ${DSL_CLARIFICATION_ENABLED:true}
+  result:
+    llm-max-rows: ${DSL_RESULT_LLM_MAX_ROWS:30}
   retriever:
     recall-top-n: ${DSL_RETRIEVER_RECALL_TOP_N:15}
     metric-top-k: ${DSL_RETRIEVER_METRIC_TOP_K:5}

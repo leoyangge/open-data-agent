@@ -7,8 +7,10 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import io.opendataagent.agent.trace.HostTraceRecorder;
 import io.opendataagent.config.A2aClientProperties;
+import io.opendataagent.semantic.analysis.RootCauseAnalysisService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +29,7 @@ public class A2aRemoteAgentTools {
     private final A2aClientProperties clientProperties;
     private final A2aSqlHitlRunner sqlHitlRunner;
     private final HostTraceRecorder traceRecorder;
+    private final RootCauseAnalysisService rootCauseAnalysisService;
 
     public A2aRemoteAgentTools(
             @Qualifier("sqlQueryA2aAgent") A2aAgent sqlAgent,
@@ -34,11 +37,23 @@ public class A2aRemoteAgentTools {
             A2aClientProperties clientProperties,
             A2aSqlHitlRunner sqlHitlRunner,
             HostTraceRecorder traceRecorder) {
+        this(sqlAgent, externalAgentProvider, clientProperties, sqlHitlRunner, traceRecorder, null);
+    }
+
+    @Autowired
+    public A2aRemoteAgentTools(
+            @Qualifier("sqlQueryA2aAgent") A2aAgent sqlAgent,
+            @Qualifier("externalA2aAgent") ObjectProvider<A2aAgent> externalAgentProvider,
+            A2aClientProperties clientProperties,
+            A2aSqlHitlRunner sqlHitlRunner,
+            HostTraceRecorder traceRecorder,
+            @Autowired(required = false) RootCauseAnalysisService rootCauseAnalysisService) {
         this.sqlAgent = sqlAgent;
         this.externalAgentProvider = externalAgentProvider;
         this.clientProperties = clientProperties;
         this.sqlHitlRunner = sqlHitlRunner;
         this.traceRecorder = traceRecorder;
+        this.rootCauseAnalysisService = rootCauseAnalysisService;
     }
 
     @Tool(name = "call_sql_agent", description = """
@@ -62,6 +77,39 @@ public class A2aRemoteAgentTools {
             }
         }
         return callRemote("SQL", sqlAgent, query, timeoutMs);
+    }
+
+    @Tool(name = "analyze_root_cause", description = """
+            对指定业务指标执行确定性多维自动下钻归因分析（例如「为什么良品率偏低」「停机时长异常的原因是什么」「产量下降由哪个车间/产线引起」）。
+            自动按兼容业务维度拆解基线偏差并定位 Top 异常源头，全程复用只读数据源与行级权限。
+            """)
+    public String analyzeRootCause(
+            @ToolParam(name = "metric", description = "目标指标名称或编码，如 yield_rate / 良品率 / total_downtime / 停机时长")
+            String metric,
+            @ToolParam(name = "direction", required = false,
+                    description = "异常方向：DROP(偏低/下降) 或 SPIKE(偏高/飙升)，可留空自动推断")
+            String direction,
+            @ToolParam(name = "timeRangePreset", required = false,
+                    description = "可选相对时间范围：YESTERDAY/LAST_7_DAYS/LAST_30_DAYS/THIS_MONTH/LAST_MONTH")
+            String timeRangePreset,
+            A2aHostChatContext hostCtx) {
+        if (rootCauseAnalysisService == null) {
+            return "归因分析服务未启用";
+        }
+        String domainCode = hostCtx != null ? hostCtx.getDomainCode() : null;
+        var userCtx = hostCtx != null ? hostCtx.getUserContext() : java.util.Map.<String, String>of();
+        try {
+            if (hostCtx != null) {
+                traceRecorder.step(hostCtx.getSessionId(), "analyze_root_cause",
+                        "metric=" + metric + ", direction=" + direction + ", range=" + timeRangePreset);
+            }
+            RootCauseAnalysisService.RootCauseReport report = rootCauseAnalysisService.analyze(
+                    metric, direction, timeRangePreset, domainCode, userCtx);
+            return report.toMarkdownSummary();
+        } catch (Exception e) {
+            log.warn("[RootCause] 归因下钻失败: metric={}, error={}", metric, e.getMessage());
+            return "归因下钻失败: " + e.getMessage() + "，可改用 call_sql_agent 手动分维度查询。";
+        }
     }
 
     @Tool(name = "call_external_agent", description = """

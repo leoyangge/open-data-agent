@@ -3,17 +3,21 @@ package io.opendataagent.tools;
 import com.alibaba.fastjson2.JSON;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
+import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.config.BusinessDataSourceRouter;
 import io.opendataagent.enums.SqlDialect;
 import io.opendataagent.model.dto.dsl.*;
 import io.opendataagent.model.entity.ReviewResult;
+import io.opendataagent.semantic.clarify.QueryClarificationService;
 import io.opendataagent.semantic.feedback.BadCaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * SQL Agent tool registry: intent classification, metadata retrieval, DSL generation,
@@ -35,6 +39,11 @@ public class AgentToolRegistry {
     private final ReviewTool reviewTool;
     private final BadCaseService badCaseService;
     private final BusinessDataSourceRouter dataSourceRouter;
+    private final BusinessDataSourceProperties businessDataSourceProperties;
+    private final QueryClarificationService clarificationService;
+
+    @Value("${dsl.result.llm-max-rows:30}")
+    private int llmMaxRows = 30;
 
     @Tool(name = "classify_intent",
             description = """
@@ -76,7 +85,16 @@ public class AgentToolRegistry {
             session.setCandidateContext(contextText);
         }
 
-        return "检索完成。候选元数据如下：\n" + contextText;
+        String clarificationHint = "";
+        if (clarificationService != null) {
+            QueryClarificationService.ClarificationResult clarify =
+                    clarificationService.analyze(question, candidate);
+            if (clarify.needsClarification()) {
+                clarificationHint = "\n" + clarify.formatPromptHint();
+            }
+        }
+
+        return "检索完成。候选元数据如下：\n" + contextText + clarificationHint;
     }
 
     @Tool(name = "generate_dsl",
@@ -255,6 +273,10 @@ public class AgentToolRegistry {
                 return "SQL EXPLAIN预检未通过: " + explain.detail()
                         + "。请修正DSL后重新调用 translate_sql 与 review_sql。";
             }
+            if (session != null) {
+                session.setExplainTotalCost(explain.totalCost());
+                session.setExplainPlanRows(explain.planRows());
+            }
 
             String schema = translationTool.buildReviewSchema(enriched);
             SqlDialect dialect = dataSourceRouter != null
@@ -298,8 +320,10 @@ public class AgentToolRegistry {
             if (session != null) {
                 session.setQueryResult(result);
             }
-            return "SQL执行完成，返回 " + result.size() + " 行数据。\n查询结果: "
-                    + JSON.toJSONString(result);
+            int dbMaxRows = businessDataSourceProperties != null && businessDataSourceProperties.getMaxRows() > 0
+                    ? businessDataSourceProperties.getMaxRows()
+                    : 500;
+            return formatToolResultForLlm(result, llmMaxRows, dbMaxRows);
         } catch (Exception e) {
             recordBadCase(session, null, null, sql, "SQL_EXEC_FAILED", e.getMessage());
             return "SQL执行失败: " + e.getMessage();
@@ -323,5 +347,37 @@ public class AgentToolRegistry {
                 sql != null ? sql : session.getSql(),
                 stage,
                 reason);
+    }
+
+    /**
+     * Bounds the rows serialized back to the LLM to prevent wide-table token explosion
+     * while surfacing an explicit truncation warning when hitting the safety row cap.
+     */
+    public static String formatToolResultForLlm(
+            List<Map<String, Object>> result, int llmMaxRows, int dbMaxRows) {
+        if (result == null || result.isEmpty()) {
+            return "SQL执行完成，返回 0 行数据。\n查询结果: []";
+        }
+        int safeLlmLimit = llmMaxRows > 0 ? llmMaxRows : 30;
+        int safeDbLimit = dbMaxRows > 0 ? dbMaxRows : 500;
+        boolean sampleTruncated = result.size() > safeLlmLimit;
+        boolean hitSafetyCap = result.size() >= safeDbLimit;
+
+        List<Map<String, Object>> sample = sampleTruncated
+                ? result.subList(0, safeLlmLimit)
+                : result;
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("SQL执行完成，返回 ").append(result.size()).append(" 行数据。");
+        if (hitSafetyCap) {
+            sb.append("\n【注意】本次查询已触达安全返回行数上限（").append(safeDbLimit)
+                    .append(" 行），实际满足条件的数据可能更多。请在回答中明确告知用户结果已截断，并建议缩小时间范围、补充筛选条件或改用聚合统计。");
+        }
+        if (sampleTruncated) {
+            sb.append("\n（为控制上下文开销，仅向模型展示前 ").append(safeLlmLimit)
+                    .append(" 行样本；前端已直出完整结果表格并支持一键导出 CSV）");
+        }
+        sb.append("\n查询结果: ").append(JSON.toJSONString(sample));
+        return sb.toString();
     }
 }

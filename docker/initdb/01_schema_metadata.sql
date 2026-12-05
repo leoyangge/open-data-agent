@@ -110,7 +110,7 @@ CREATE INDEX IF NOT EXISTS ix_dsl_metric_entity_code ON data_agent.dsl_metric (e
 -- Tier 2: Precision, Routing & Enterprise Governance (Optional / On-Demand)
 -- =====================================================================
 
--- 5. Business DataSources (Multi-DB PG / MySQL routing; single-DB setups can leave empty and use application.yaml default)
+-- 5. Business DataSources (Multi-DB PostgreSQL routing; single-DB setups can leave empty and use application.yaml default)
 CREATE TABLE IF NOT EXISTS data_agent.dsl_datasource (
     id                   SERIAL PRIMARY KEY,
     datasource_code      VARCHAR(64) NOT NULL,

@@ -14,6 +14,8 @@ public class SemanticQueryDSL {
     private String entity;
     private List<String> dimensions;
     private SemanticTimeDimension timeDimension;
+    private SemanticTimeRange timeRange;
+    private SemanticComparison comparison;
     private List<String> attributes;
     private List<SemanticFilter> filters;
     /** Optional list of named business filter codes from dsl_filter (filter_scope = NAMED) */

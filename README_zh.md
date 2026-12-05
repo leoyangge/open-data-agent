@@ -100,13 +100,12 @@ Open Data Agent 将控制面元数据与数据面查询执行彻底分离：
 
 ---
 
-## 接入你自己的业务数据库（支持 PostgreSQL & MySQL 多库共存路由）
+## 接入你自己的业务数据库（PostgreSQL 单库 / 多库共存路由）
 
-1. 元数据与向量检索统一存放在 PostgreSQL (pgvector) 中；业务查询数据源支持 **单库配置**（`application.yaml`）与 **多库动态路由**（`dsl_datasource` 表，同一实例可同时接入 PG MES 库 + MySQL ERP 库，按实体的 `datasource_code` 自动切换只读连接池与 SQL 方言）：
+1. 元数据（pgvector）与业务只读查询均原生面向 **PostgreSQL**，支持 **单库配置**（`application.yaml`）与 **多 PG 业务库动态路由**（`dsl_datasource` 表，同一实例可同时接入 MES PG 库 + ERP PG 库，按实体的 `datasource_code` 自动切换只读连接池）：
    - 单库 PostgreSQL：保持 `DSL_DIALECT=postgresql`，配置 `BIZ_DB_URL`、`BIZ_DB_USERNAME`、`BIZ_DB_PASSWORD`。
-   - 单库 MySQL：设置 `DSL_DIALECT=mysql`，配置 `BIZ_DB_URL=jdbc:mysql://host:3306/your_db`。
-   - 多库共存：在 `data_agent.dsl_datasource` 注册多个业务库（支持 `${ENV_VAR}` 环境变量占位符避免明文密码），并在 `dsl_entity.datasource_code` 绑定对应编码；支持 `dsl_entity.domain_code` 业务域隔离与 `dsl_filter(filter_scope='ROW_PERMISSION')` 动态行级权限（`:user.<key>` 通过 `X-User-Context` / `X-User-Tenant` / `X-User-Plant-Area` 请求头绑定）。
-2. 在 `data_agent.dsl_*` 中注册你的实体（可配 `default_time_column`）、属性、关联关系（可选 `table_alias`）、指标（支持 `filter_expression` 指标级口径过滤与 `dependent_entities`）、维度、命名过滤规则（`dsl_filter`）、同义词及 `dsl_golden_case`。
+   - 多库共存：在 `data_agent.dsl_datasource` 注册多个只读 PostgreSQL 业务库（支持 `${ENV_VAR}` 环境变量占位符避免明文密码），并在 `dsl_entity.datasource_code` 绑定对应编码；支持 `dsl_entity.domain_code` 业务域隔离与 `dsl_filter(filter_scope='ROW_PERMISSION')` 动态行级权限（`:user.<key>` 通过 `X-User-Context` / `X-User-Tenant` / `X-User-Plant-Area` 请求头绑定）。
+2. 在 `data_agent.dsl_*` 中注册你的实体（可配 `default_time_column`）、属性、关联关系（可选 `table_alias`）、指标（支持 `filter_expression` 自动重写为 PG 原生 `FILTER (WHERE ...)` 与 `dependent_entities`）、维度、命名过滤规则（`dsl_filter`）、同义词及 `dsl_golden_case`。
 3. 重启应用（或调用 `POST /api/v1/metadata/reindex`）填充 pgvector 向量索引。
 
 ---
@@ -132,8 +131,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/chat/confirm` | `POST` (JSON) | 批准或拒绝待确认的 HITL SQL 执行 |
 | `/api/v1/traces` | `GET` (JSON) | 获取最近的执行链路列表 |
 | `/api/v1/traces/{sessionId}` | `GET` (JSON) | 查看详细执行链路（步骤、SQL、LLM/工具耗时） |
-| `/api/v1/memory/session/{sessionId}` | `GET` (JSON) | 查看 Redis 状态计数、快照、PG 对话轮次及摘要 |
-| `/api/v1/memory/user/{userId}` | `GET` (JSON) | 查看用户长期画像 |
+| `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | 查看或重置 Redis 状态计数、3 轮快照栈、PG 对话轮次及摘要 |
+| `/api/v1/memory/user/{userId}` | `GET` / `DELETE` | 查看或重置用户长期画像与历史会话摘要 |
 | `/api/v1/metadata/overview` | `GET` (JSON) | 查看已加载的语义元数据概览及动态推荐问句（支持 `?domain=` 过滤） |
 | `/api/v1/metadata/datasources` | `GET` (JSON) | 查看默认及 `dsl_datasource` 中注册的多业务数据源（密码自动脱敏） |
 | `/api/v1/metadata/datasources/reload` | `POST` (JSON) | 热重载多业务数据源连接池缓存 |
@@ -141,6 +140,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/metadata/golden-cases` | `GET` / `POST` | 查看或新增校验通过的标准 Golden Case（动态 Few-Shot 范例库） |
 | `/api/v1/metadata/bad-cases` | `GET` (JSON) | 查看自动捕获或用户点踩的待审 Bad Case 列表 |
 | `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | 人工修正 DSL 并校验通过后晋升为 Golden Case |
+| `/api/v1/metadata/bootstrap` | `POST` (JSON) | 扫描 PG `information_schema` 与外键约束自动生成语义元数据草案 |
+| `/api/v1/metadata/bootstrap/apply` | `POST` (JSON) | 幂等写入审阅后的自动建模草案并可选触发向量 `reindex` |
 | `/.well-known/agent-card.json` | `GET` (JSON) | A2A Server AgentCard 描述文件 |
 
 ---
@@ -148,8 +149,8 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 ## 路线图
 
 - **v0.1.0**：行业无关语义引擎、A2A Host 架构、双数据源只读隔离、智能制造示例库、可选 Rerank / HITL 开关 / 外部 A2A、统一的 Redis + PG 记忆体系。
-- **v0.2.0（当前版本）**：PG + MySQL 双方言与 `dsl_datasource` 多库共存路由、时间粒度趋势查询（`DATE_TRUNC` / `DATE_FORMAT`）、`dsl_metric_attribute` 退场与指标级 `filter_expression` / 实体 `default_time_column`、`dsl_filter` 命名业务规则 + `:user.<key>` 参数化行级权限（RLS）、Golden Case 动态 Few-Shot + Bad Case 审核晋升闭环、离线 Base Case 双库回归评测套件。
-- **v0.3.0**：`information_schema` 自动建模 CLI/UI、结构化图表 SSE 事件、基于 EXPLAIN Cost 的分级智能 HITL、更多方言（ClickHouse / Doris / StarRocks）。
+- **v0.2.0**：纯 PostgreSQL 原生语义引擎 + `dsl_datasource` 多 PG 库路由、时间粒度趋势查询（`DATE_TRUNC`）、`dsl_metric_attribute` 退场、指标级 `filter_expression` 原生重写为 PG `FILTER (WHERE ...)`、实体 `default_time_column`、`dsl_filter` 命名业务规则 + `:user.<key>` 参数化行级权限（RLS）、Golden Case 动态 Few-Shot + Bad Case 审核晋升闭环、Redis 3 轮快照栈 + PG 业务域隔离混合记忆、离线 Base Case 回归评测套件。
+- **v0.3.0（当前版本）**：确定性相对时间 `timeRange` + PG CTE/窗口函数同环比与占比 `comparison`（`MOM`/`YOY`/`SHARE`）、`information_schema` 元数据冷启动自动建模（`/metadata/bootstrap`）、基于 PG `EXPLAIN (FORMAT JSON)` 的分级智能 HITL + 模糊问数主动澄清、SSE 结构化结果直出与口径透明卡片 / 离线 SVG 自动图表 / 可排序表格 / CSV 导出、以及 `analyze_root_cause` 异常归因多维自动下钻 Host 工具。
 
 ## 开源协议
 

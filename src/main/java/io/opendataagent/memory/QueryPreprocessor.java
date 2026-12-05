@@ -94,14 +94,14 @@ public class QueryPreprocessor {
         if (sessionId == null || sessionId.isBlank()) {
             return trimmed;
         }
-        SemanticSessionSnapshot previous = store.get(sessionId);
-        if (previous == null) {
-            // 无上一轮快照时改写器必然不改写，直接透传（也免去一次画像 PG 查询）
+        java.util.List<SemanticSessionSnapshot> history = store.getHistory(sessionId);
+        if (history == null || history.isEmpty()) {
+            // 无前序快照时改写器必然不改写，直接透传（也免去一次画像 PG 查询）
             return trimmed;
         }
         String profileJson = loadProfileQuietly(
                 userKeyResolver.resolve(sessionId, userId));
-        String effective = rewriter.rewriteIfNeeded(trimmed, previous, profileJson);
+        String effective = rewriter.rewriteIfNeeded(trimmed, history, profileJson);
         if (!effective.equals(trimmed)) {
             log.info("[Multi-Turn] 追问补全: '{}' -> '{}'", trimmed, effective);
         }
@@ -159,12 +159,21 @@ public class QueryPreprocessor {
             String sessionId, String userId,
             String rawQuestion, String effectiveQuestion,
             SemanticQueryDSL dsl, String answer, String turnType) {
+        rememberTurn(sessionId, userId, null, rawQuestion, effectiveQuestion, dsl, answer, turnType);
+    }
+
+    public void rememberTurn(
+            String sessionId, String userId, String domainCode,
+            String rawQuestion, String effectiveQuestion,
+            SemanticQueryDSL dsl, String answer, String turnType) {
         if (sessionId == null || sessionId.isBlank()
                 || rawQuestion == null || rawQuestion.isBlank()) {
             return;
         }
         String sid = sessionId.trim();
         String resolvedUserId = userKeyResolver.resolve(sid, userId);
+        String resolvedDomain = (domainCode == null || domainCode.isBlank())
+                ? "default" : domainCode.trim();
         String truncatedAnswer = truncateAnswer(answer);
         String resolvedTurnType = (turnType == null || turnType.isBlank())
                 ? (dsl != null ? "SQL" : "CHITCHAT")
@@ -186,7 +195,7 @@ public class QueryPreprocessor {
             store.putSnapshot(sid, turn);
         }
         archiveWriter.writeAsync(
-                sid, resolvedUserId, rawQuestion, effQ,
+                sid, resolvedUserId, resolvedDomain, rawQuestion, effQ,
                 dsl, truncatedAnswer, resolvedTurnType);
     }
 

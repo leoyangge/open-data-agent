@@ -22,7 +22,6 @@ import io.opendataagent.model.entity.dsl.DslSynonym;
 import io.opendataagent.semantic.enricher.SemanticDslEnricher;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.semantic.translator.DslTranslator;
-import io.opendataagent.semantic.translator.MySqlTranslator;
 import io.opendataagent.semantic.translator.PostgreSqlTranslator;
 import io.opendataagent.semantic.validator.SemanticDslValidator;
 import org.junit.jupiter.api.DynamicTest;
@@ -45,18 +44,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Offline Base Case regression evaluation suite.
+ * Offline Base Case regression evaluation suite (PostgreSQL).
  * Runs all canonical smart manufacturing cases through:
- * SemanticDslValidator -> SemanticDslEnricher -> PostgreSqlTranslator &amp; MySqlTranslator.
+ * SemanticDslValidator -> SemanticDslEnricher -> PostgreSqlTranslator.
  */
 class BaseCaseRegressionSuiteTest {
 
     private final InMemoryManufacturingMetadata metadata = new InMemoryManufacturingMetadata();
     private final PostgreSqlTranslator pgTranslator = new PostgreSqlTranslator();
-    private final MySqlTranslator mysqlTranslator = new MySqlTranslator();
 
     @TestFactory
-    Stream<DynamicTest> executesAllManufacturingBaseCasesAcrossPostgresAndMysql() throws Exception {
+    Stream<DynamicTest> executesAllManufacturingBaseCasesOnPostgres() throws Exception {
         InputStream in = getClass().getClassLoader()
                 .getResourceAsStream("eval/base_cases_manufacturing.json");
         assertNotNull(in, "Missing eval/base_cases_manufacturing.json");
@@ -114,7 +112,6 @@ class BaseCaseRegressionSuiteTest {
 
         EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate, userContext);
         DslTranslator.TranslatedSql pg = pgTranslator.translate(enriched);
-        DslTranslator.TranslatedSql mysql = mysqlTranslator.translate(enriched);
 
         JSONArray pgExpects = tc.getJSONArray("expectedPgContains");
         if (pgExpects != null) {
@@ -124,19 +121,10 @@ class BaseCaseRegressionSuiteTest {
                         "[PG] Missing fragment: " + frag + "\nActual SQL: " + pg.sql());
             }
         }
-        JSONArray mysqlExpects = tc.getJSONArray("expectedMysqlContains");
-        if (mysqlExpects != null) {
-            for (int j = 0; j < mysqlExpects.size(); j++) {
-                String frag = mysqlExpects.getString(j);
-                assertTrue(mysql.sql().contains(frag),
-                        "[MySQL] Missing fragment: " + frag + "\nActual SQL: " + mysql.sql());
-            }
-        }
 
         JSONArray expectedParams = tc.getJSONArray("expectedParams");
         if (expectedParams != null) {
             assertParamsMatch(expectedParams, pg.parameters(), "[PG]");
-            assertParamsMatch(expectedParams, mysql.parameters(), "[MySQL]");
         }
     }
 
@@ -148,6 +136,9 @@ class BaseCaseRegressionSuiteTest {
             if (act instanceof BigDecimal bd && exp instanceof Number num) {
                 assertEquals(0, bd.compareTo(new BigDecimal(num.toString())),
                         label + " numeric param mismatch at index " + i);
+            } else if (act instanceof java.sql.Date dt && exp instanceof String s) {
+                assertEquals(s, dt.toLocalDate().toString(),
+                        label + " date param mismatch at index " + i);
             } else {
                 assertEquals(exp, act, label + " param mismatch at index " + i);
             }

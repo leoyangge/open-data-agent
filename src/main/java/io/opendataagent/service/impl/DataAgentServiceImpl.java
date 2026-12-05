@@ -118,7 +118,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
         traceRecorder.recordModel(sid, route.tier(), model.getModelName());
         dynamicModel.bindSessionModel(sid, model);
 
-        String sysPrompt = buildHostSystemPrompt(uid);
+        String sysPrompt = buildHostSystemPrompt(uid, domainCode, trimmed);
         ReActAgent hostAgent = hostAgentFactory.create(model, sysPrompt);
 
         RuntimeContext ctx = RuntimeContext.builder()
@@ -180,6 +180,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
                         queryPreprocessor.rememberTurn(
                                 sid,
                                 uid,
+                                domainCode,
                                 trimmed,
                                 hostCtx.getLastEffectiveQueryOrDefault(trimmed),
                                 hostCtx.getLastDsl(),
@@ -233,7 +234,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
         return traceRecorder.get(sessionId);
     }
 
-    private String buildHostSystemPrompt(String userId) {
+    private String buildHostSystemPrompt(String userId, String domainCode, String currentQuestion) {
         String basePrompt = A2aHostPrompt.SYSTEM;
         if (a2aClientProperties != null
                 && a2aClientProperties.getExternalAgent() != null
@@ -245,7 +246,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
         if (memoryProfileService == null) {
             return basePrompt;
         }
-        String longTermContext = memoryProfileService.buildHostLongTermMemoryContext(userId);
+        String longTermContext = memoryProfileService.buildHostLongTermMemoryContext(
+                userId, domainCode, currentQuestion);
         if (longTermContext == null || longTermContext.isBlank()) {
             return basePrompt;
         }

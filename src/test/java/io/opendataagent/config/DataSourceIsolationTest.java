@@ -41,24 +41,24 @@ class DataSourceIsolationTest {
         assertThrows(IllegalArgumentException.class,
                 () -> tool.executeSql("SELECT pg_sleep(5)", List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> tool.executeSql("SELECT SLEEP(5)", List.of()));
+                () -> tool.executeSql("SELECT pg_terminate_backend(123)", List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> tool.executeSql("SELECT * FROM work_orders INTO OUTFILE '/tmp/x'", List.of()));
+                () -> tool.executeSql("WITH d AS (DELETE FROM work_orders RETURNING *) SELECT * FROM d", List.of()));
 
         verifyNoInteractions(businessJdbcTemplate);
     }
 
     @Test
-    void detectsDialectAndGeneratesDialectSpecificReadOnlyInitSql() {
-        assertEquals(SqlDialect.MYSQL,
-                SqlDialect.detectFromJdbcUrl("jdbc:mysql://127.0.0.1:3306/mes_db", SqlDialect.POSTGRESQL));
+    void enforcesPostgresqlDialectAndGeneratesReadOnlyInitSql() {
         assertEquals(SqlDialect.POSTGRESQL,
-                SqlDialect.detectFromJdbcUrl("jdbc:postgresql://127.0.0.1:5432/mes_db", SqlDialect.MYSQL));
-        assertTrue(SqlDialect.MYSQL.buildConnectionInitSql(true, 8000)
-                .contains("SET SESSION TRANSACTION READ ONLY"));
-        assertTrue(SqlDialect.MYSQL.buildConnectionInitSql(true, 8000)
-                .contains("max_execution_time = 8000"));
+                SqlDialect.detectFromJdbcUrl("jdbc:postgresql://127.0.0.1:5432/mes_db", SqlDialect.POSTGRESQL));
+        assertEquals(SqlDialect.POSTGRESQL, SqlDialect.fromValue("pg"));
+        assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("mysql"));
+        assertThrows(IllegalArgumentException.class,
+                () -> SqlDialect.detectFromJdbcUrl("jdbc:mysql://127.0.0.1:3306/mes_db", SqlDialect.POSTGRESQL));
         assertTrue(SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000)
                 .contains("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"));
+        assertTrue(SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000)
+                .contains("SET statement_timeout = 8000"));
     }
 }

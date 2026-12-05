@@ -7,10 +7,12 @@ import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
 import io.opendataagent.memory.SessionSnapshotStore;
 import io.opendataagent.memory.impl.SpringRedisAgentStateStore;
+import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
 import io.opendataagent.model.entity.memory.MemorySessionArchive;
 import io.opendataagent.model.entity.memory.MemorySessionSummary;
 import io.opendataagent.model.entity.memory.MemoryUserProfile;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Read-only inspection endpoints for tiered Redis + PostgreSQL session memory.
+ * Inspection and reset endpoints for tiered Redis + PostgreSQL session memory.
  */
 @RestController
 @RequestMapping("/api/v1/memory")
@@ -62,21 +64,59 @@ public class MemoryController {
         stateCounts.put(A2aHostAgentFactory.AGENT_NAME,
                 stateStore.getContextMessageCount(sessionId, A2aHostAgentFactory.AGENT_NAME));
 
+        List<SemanticSessionSnapshot> snapshots = snapshotStore.getHistory(sessionId);
+        SemanticSessionSnapshot latestSnapshot = snapshots.isEmpty()
+                ? null : snapshots.get(snapshots.size() - 1);
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sessionId", sessionId);
         result.put("stateMessageCount", stateCounts);
-        result.put("snapshot", snapshotStore.get(sessionId));
+        result.put("snapshot", latestSnapshot);
+        result.put("snapshots", snapshots);
         result.put("recentTurns", recentTurns);
         result.put("summary", summary);
+        return result;
+    }
+
+    /**
+     * Clear short-term Redis conversation state and semantic snapshot stack for a session.
+     */
+    @DeleteMapping(value = "/session/{sessionId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Map<String, Object> resetSessionMemory(@PathVariable String sessionId) {
+        stateStore.forAgent(A2aHostAgentFactory.AGENT_NAME).delete(null, sessionId);
+        snapshotStore.delete(sessionId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("sessionId", sessionId);
+        result.put("cleared", List.of("redis_agent_state", "redis_snapshot_stack"));
         return result;
     }
 
     @GetMapping(value = "/user/{userId}", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, Object> userMemory(@PathVariable String userId) {
         MemoryUserProfile profile = profileMapper.selectById(userId);
+        List<MemorySessionSummary> summaries = summaryMapper.selectRecentByUserId(userId, 20);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("userId", userId);
         result.put("profile", profile);
+        result.put("summaries", summaries);
+        return result;
+    }
+
+    /**
+     * Clear long-term profile and session summaries for a user (forget / reset).
+     */
+    @DeleteMapping(value = "/user/{userId}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Map<String, Object> resetUserMemory(@PathVariable String userId) {
+        int deletedProfile = profileMapper.deleteById(userId);
+        int deletedSummaries = summaryMapper.delete(
+                new LambdaQueryWrapper<MemorySessionSummary>()
+                        .eq(MemorySessionSummary::getUserId, userId));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("userId", userId);
+        result.put("deletedProfile", deletedProfile);
+        result.put("deletedSummaries", deletedSummaries);
         return result;
     }
 }

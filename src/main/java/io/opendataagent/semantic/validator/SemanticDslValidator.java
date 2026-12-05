@@ -3,11 +3,13 @@ package io.opendataagent.semantic.validator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.model.dto.dsl.IntentResult;
+import io.opendataagent.model.dto.dsl.SemanticComparison;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
@@ -66,6 +68,8 @@ public class SemanticDslValidator {
         String resolvedEntity = validateMetricAndEntity(dsl, metricCodes, errors);
         validateDimensions(dsl, errors);
         validateTimeDimension(dsl, resolvedEntity, errors);
+        validateTimeRange(dsl, resolvedEntity, errors);
+        validateComparison(dsl, metricCodes, errors);
         validateAttributes(dsl, resolvedEntity, errors);
         validateRequiredMetricDimensions(dsl, metricCodes, errors);
         validateMetricDimensionCompat(dsl, metricCodes, errors);
@@ -186,6 +190,75 @@ public class SemanticDslValidator {
             errors.add("timeDimension.field 不存在: " + field);
         } else if (Boolean.FALSE.equals(lookup.attribute().getIsQueryable())) {
             errors.add("时间属性不允许用于查询: " + field);
+        }
+    }
+
+    private void validateTimeRange(SemanticQueryDSL dsl,
+                                   String resolvedEntity,
+                                   List<String> errors) {
+        SemanticTimeRange tr = dsl.getTimeRange();
+        if (tr == null) {
+            return;
+        }
+        String preset = tr.normalizedPreset();
+        if (preset == null || !SemanticTimeRange.SUPPORTED_PRESETS.contains(preset)) {
+            errors.add("timeRange.preset 不支持: " + tr.getPreset());
+        } else {
+            try {
+                tr.resolveBounds();
+            } catch (Exception e) {
+                errors.add("timeRange 日期参数非法: " + e.getMessage());
+            }
+        }
+        if (isBlank(tr.getField())) {
+            DslEntity entity = isBlank(resolvedEntity) ? null : metaDataService.getEntityByCode(resolvedEntity);
+            if (entity != null && !isBlank(entity.getDefaultTimeColumn())) {
+                return;
+            }
+            errors.add("timeRange.field 不能为空（主实体也未配置 default_time_column）");
+            return;
+        }
+        String field = tr.getField().trim();
+        DslDimension dim = field.contains(".") ? null : metaDataService.getDimensionByCode(field);
+        if (dim != null) {
+            if (Boolean.FALSE.equals(dim.getIsQueryable())) {
+                errors.add("时间范围维度不允许用于查询: " + field);
+            }
+            return;
+        }
+        AttributeLookup lookup = resolveAttribute(field, resolvedEntity);
+        if (lookup.ambiguous()) {
+            errors.add(lookup.ambiguityMessage(field));
+        } else if (lookup.attribute() == null) {
+            errors.add("timeRange.field 不存在: " + field);
+        } else if (Boolean.FALSE.equals(lookup.attribute().getIsQueryable())) {
+            errors.add("时间范围属性不允许用于查询: " + field);
+        }
+    }
+
+    private void validateComparison(SemanticQueryDSL dsl,
+                                    List<String> metricCodes,
+                                    List<String> errors) {
+        SemanticComparison cmp = dsl.getComparison();
+        if (cmp == null) {
+            return;
+        }
+        String type = cmp.normalizedType();
+        if (type == null || !SemanticComparison.SUPPORTED_TYPES.contains(type)) {
+            errors.add("comparison.type 仅支持 MOM/YOY/SHARE: " + cmp.getType());
+            return;
+        }
+        if (metricCodes.isEmpty()) {
+            errors.add("comparison 对比分析必须指定至少一个聚合指标");
+            return;
+        }
+        if (!isBlank(cmp.getTargetMetric()) && !metricCodes.contains(cmp.getTargetMetric().trim())) {
+            errors.add("comparison.targetMetric 必须是已选指标之一: " + cmp.getTargetMetric());
+        }
+        if (("MOM".equals(type) || "YOY".equals(type))
+                && dsl.getTimeDimension() == null
+                && dsl.getTimeRange() == null) {
+            errors.add("comparison(" + type + ") 必须配合 timeDimension 或 timeRange 使用");
         }
     }
 

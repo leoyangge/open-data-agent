@@ -9,6 +9,8 @@ import io.opendataagent.model.entity.dsl.DslGoldenCase;
 import io.opendataagent.model.entity.dsl.DslMetric;
 import io.opendataagent.model.entity.dsl.DslRelation;
 import io.opendataagent.model.entity.dsl.DslSynonym;
+import io.opendataagent.semantic.bootstrap.MetadataBootstrapModels;
+import io.opendataagent.semantic.bootstrap.MetadataBootstrapService;
 import io.opendataagent.semantic.feedback.BadCaseService;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.semantic.seed.DslEmbeddingSeedService;
@@ -42,6 +44,7 @@ public class MetadataController {
     private final DslEmbeddingSeedService embeddingSeedService;
     private final BadCaseService badCaseService;
     private final BusinessDataSourceRouter dataSourceRouter;
+    private final MetadataBootstrapService bootstrapService;
 
     @GetMapping(value = "/overview", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, Object> overview(
@@ -213,6 +216,31 @@ public class MetadataController {
             @RequestParam(name = "reviewer", defaultValue = "reviewer") String reviewer) {
         badCaseService.dismiss(id, reviewer);
         return Map.of("ok", true, "id", id, "status", DslBadCase.STATUS_DISMISSED);
+    }
+
+    /**
+     * Scan PostgreSQL information_schema + pg_constraint + low-cardinality enums to generate a reviewable DSL draft.
+     */
+    @PostMapping(value = "/bootstrap",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public MetadataBootstrapModels.BootstrapDraft generateBootstrapDraft(
+            @RequestBody(required = false) MetadataBootstrapModels.BootstrapRequest request) {
+        return bootstrapService.generateDraft(
+                request == null ? new MetadataBootstrapModels.BootstrapRequest() : request);
+    }
+
+    /**
+     * Idempotently persist a reviewed bootstrap draft into dsl_* tables and optionally rebuild pgvector embeddings.
+     */
+    @PostMapping(value = "/bootstrap/apply",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public MetadataBootstrapModels.BootstrapApplyResult applyBootstrapDraft(
+            @RequestBody MetadataBootstrapModels.BootstrapApplyRequest request) {
+        return bootstrapService.applyDraft(
+                request != null ? request.getDraft() : null,
+                request != null && request.isReindex());
     }
 
     private List<String> buildSuggestedQuestions(

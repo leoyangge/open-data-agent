@@ -23,6 +23,9 @@ public class MemorySessionSummary {
     /** 归属用户 ID（可空） */
     private String userId;
 
+    /** 所属业务域编码（默认 default） */
+    private String domainCode;
+
     /** LLM 压缩摘要 */
     private String summary;
 

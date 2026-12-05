@@ -273,7 +273,7 @@ class SemanticDslEnricherTest {
                 enriched.getHavingConditions().get(0).getParameters().get(0));
         assertEquals("avg_score", enriched.getOrderBy().get(0).getExpression());
         assertEquals("DESC", enriched.getOrderBy().get(0).getDirection());
-        assertEquals(1000, enriched.getLimit());
+        assertEquals(500, enriched.getLimit());
     }
 
     @Test
@@ -441,7 +441,7 @@ class SemanticDslEnricherTest {
         wo.setDatasourceCode("mes_pg");
         wo.setDefaultTimeColumn("order_date");
         DslEntity erpOrder = entity("erp_order", "erp_orders");
-        erpOrder.setDatasourceCode("erp_mysql");
+        erpOrder.setDatasourceCode("erp_pg");
 
         DslRelation crossDsRel = relation(
                 "rel_wo_erp", "work_order", "erp_order",
@@ -487,12 +487,12 @@ class SemanticDslEnricherTest {
                 DataAgentException.class, () -> enricher.enrich(dsl, candidate, Map.of()));
         assertTrue(missingRls.getMessage().contains("user.tenantId"));
 
-        // 2. Succeeds when RLS context provided; rewrites metric filter as CASE WHEN so both metrics coexist
+        // 2. Succeeds when RLS context provided; rewrites metric filter as PG native FILTER (WHERE ...)
         EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate, Map.of("tenantId", "T-001"));
         assertEquals("mes_pg", enriched.getDatasourceCode());
         assertEquals("work_orders.order_date", enriched.getTimeBucket().getPhysicalColumn());
         assertEquals("SUM(work_orders.actual_qty)", enriched.getSelectColumns().get(0).getExpression());
-        assertEquals("SUM(CASE WHEN (work_orders.status = 'COMPLETED') THEN work_orders.actual_qty END)",
+        assertEquals("SUM(work_orders.actual_qty) FILTER (WHERE work_orders.status = 'COMPLETED')",
                 enriched.getSelectColumns().get(1).getExpression());
         assertTrue(enriched.getWhereConditions().stream()
                 .anyMatch(w -> w.getExpression().contains("downtime_minutes >= 60")));
@@ -508,6 +508,23 @@ class SemanticDslEnricherTest {
         DataAgentException crossDsEx = assertThrows(
                 DataAgentException.class, () -> enricher.enrich(crossDsDsl, candidate, Map.of("tenantId", "T-001")));
         assertTrue(crossDsEx.getMessage().contains("不同数据源"));
+    }
+
+    @Test
+    void injectsPostgresNativeFilterClauseForCountStarDistinctAndCompoundRatios() {
+        assertEquals(
+                "COUNT(*) FILTER (WHERE work_orders.status = 'DELAYED')",
+                SemanticDslEnricher.injectPgFilterClause("COUNT(*)", "work_orders.status = 'DELAYED'"));
+        assertEquals(
+                "COUNT(DISTINCT work_orders.line_id) FILTER (WHERE work_orders.status = 'COMPLETED')",
+                SemanticDslEnricher.injectPgFilterClause(
+                        "COUNT(DISTINCT work_orders.line_id)", "work_orders.status = 'COMPLETED'"));
+        assertEquals(
+                "ROUND(SUM(work_orders.good_qty) FILTER (WHERE work_orders.shift = 'DAY') * 100.0"
+                        + " / NULLIF(SUM(work_orders.actual_qty) FILTER (WHERE work_orders.shift = 'DAY'), 0), 2)",
+                SemanticDslEnricher.injectPgFilterClause(
+                        "ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)",
+                        "work_orders.shift = 'DAY'"));
     }
 
     private static DslAttribute attribute(
