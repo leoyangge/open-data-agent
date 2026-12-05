@@ -1,4 +1,4 @@
-# Open Data Agent (`v0.1.0`)
+# Open Data Agent (`v0.2.0`)
 
 [English](README.md) | **简体中文**
 
@@ -27,7 +27,7 @@ flowchart TB
 
     Host <--> Redis["Redis（滑动 AgentState + 语义快照）"]
     Host --> PG["PostgreSQL (data_agent: dsl_* & memory_*)"]
-    Executor --> BizDB["业务 PostgreSQL (demo_shop / 你的数据库，只读)"]
+    Executor --> BizDB["业务 PostgreSQL (demo_factory / 你的数据库，只读)"]
 ```
 
 ---
@@ -55,9 +55,9 @@ docker compose up -d
 ```
 
 该步骤会自动初始化：
-- `data_agent` schema：10 张语义元数据表（`dsl_*`）+ 3 张长期记忆表（`memory_*`）
-- `demo_shop` schema：示例电商数据集（`customers`、`products`、`orders`、`order_items`）
-- `data_agent_reader` 角色：严格的只读 PostgreSQL 用户，仅对 `demo_shop` 拥有 `SELECT` 权限
+- `data_agent` schema：三层语义元数据表（核心 4 表 + 路由/治理 6 表 + Golden/Bad Case 飞轮 2 表）+ 3 张长期记忆表（`memory_*`）
+- `demo_factory` schema：示例智能制造 MES 数据集（`workshops` 车间、`production_lines` 产线、`equipments` 设备、`work_orders` 生产工单）
+- `data_agent_reader` 角色：严格的只读 PostgreSQL 用户，仅对 `demo_factory` 拥有 `SELECT` 权限
 
 ### 2. 配置 API Key
 
@@ -79,12 +79,12 @@ export EMBEDDING_MODEL=BAAI/bge-m3
 mvn spring-boot:run
 ```
 
-打开 `http://localhost:8080/index.html` 并尝试提问：
-- `总成交额是多少？`
-- `各地区销售额对比`
-- `哪个品类销量最高？`
-- `列出VIP客户金额大于1500的订单明细`
-- 多轮追问：`那华北地区呢？`
+打开 `http://localhost:8080/index.html`（快捷提问会自动从当前 `dsl_*` 元数据动态生成），例如：
+- `总产量是多少？`
+- `按车间对比总产量和良品率`
+- `哪个产线的停机时长最高？`
+- `列出已延期的生产工单明细`
+- 多轮追问：`那焊装车间呢？`
 
 ---
 
@@ -100,11 +100,14 @@ Open Data Agent 将控制面元数据与数据面查询执行彻底分离：
 
 ---
 
-## 接入你自己的 PostgreSQL 数据库
+## 接入你自己的业务数据库（支持 PostgreSQL & MySQL 多库共存路由）
 
-1. 将 `BIZ_DB_URL`、`BIZ_DB_USERNAME` 和 `BIZ_DB_PASSWORD` 指向你 PostgreSQL 数据库中的只读账号。
-2. 在 `data_agent.dsl_*` 中注册你的实体（entities）、属性（attributes）、关联关系（relations）、指标（metrics）、维度（dimensions）和同义词（synonyms）。
-3. 重启应用（或保持 `EMBEDDING_SEED_ON_STARTUP=true`），让 `DslEmbeddingSeedService` 自动填充 pgvector 向量索引。
+1. 元数据与向量检索统一存放在 PostgreSQL (pgvector) 中；业务查询数据源支持 **单库配置**（`application.yaml`）与 **多库动态路由**（`dsl_datasource` 表，同一实例可同时接入 PG MES 库 + MySQL ERP 库，按实体的 `datasource_code` 自动切换只读连接池与 SQL 方言）：
+   - 单库 PostgreSQL：保持 `DSL_DIALECT=postgresql`，配置 `BIZ_DB_URL`、`BIZ_DB_USERNAME`、`BIZ_DB_PASSWORD`。
+   - 单库 MySQL：设置 `DSL_DIALECT=mysql`，配置 `BIZ_DB_URL=jdbc:mysql://host:3306/your_db`。
+   - 多库共存：在 `data_agent.dsl_datasource` 注册多个业务库（支持 `${ENV_VAR}` 环境变量占位符避免明文密码），并在 `dsl_entity.datasource_code` 绑定对应编码；支持 `dsl_entity.domain_code` 业务域隔离与 `dsl_filter(filter_scope='ROW_PERMISSION')` 动态行级权限（`:user.<key>` 通过 `X-User-Context` / `X-User-Tenant` / `X-User-Plant-Area` 请求头绑定）。
+2. 在 `data_agent.dsl_*` 中注册你的实体（可配 `default_time_column`）、属性、关联关系（可选 `table_alias`）、指标（支持 `filter_expression` 指标级口径过滤与 `dependent_entities`）、维度、命名过滤规则（`dsl_filter`）、同义词及 `dsl_golden_case`。
+3. 重启应用（或调用 `POST /api/v1/metadata/reindex`）填充 pgvector 向量索引。
 
 ---
 
@@ -131,14 +134,22 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/traces/{sessionId}` | `GET` (JSON) | 查看详细执行链路（步骤、SQL、LLM/工具耗时） |
 | `/api/v1/memory/session/{sessionId}` | `GET` (JSON) | 查看 Redis 状态计数、快照、PG 对话轮次及摘要 |
 | `/api/v1/memory/user/{userId}` | `GET` (JSON) | 查看用户长期画像 |
+| `/api/v1/metadata/overview` | `GET` (JSON) | 查看已加载的语义元数据概览及动态推荐问句（支持 `?domain=` 过滤） |
+| `/api/v1/metadata/datasources` | `GET` (JSON) | 查看默认及 `dsl_datasource` 中注册的多业务数据源（密码自动脱敏） |
+| `/api/v1/metadata/datasources/reload` | `POST` (JSON) | 热重载多业务数据源连接池缓存 |
+| `/api/v1/metadata/reindex` | `POST` (JSON) | 增量补全或全量重建 pgvector 元数据向量（`?force=true`） |
+| `/api/v1/metadata/golden-cases` | `GET` / `POST` | 查看或新增校验通过的标准 Golden Case（动态 Few-Shot 范例库） |
+| `/api/v1/metadata/bad-cases` | `GET` (JSON) | 查看自动捕获或用户点踩的待审 Bad Case 列表 |
+| `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | 人工修正 DSL 并校验通过后晋升为 Golden Case |
 | `/.well-known/agent-card.json` | `GET` (JSON) | A2A Server AgentCard 描述文件 |
 
 ---
 
 ## 路线图
 
-- **v0.1.0（当前版本）**：清晰的 A2A Host 架构、双数据源只读隔离、含电商示例的 Docker 快速开始、可选 Rerank / 外部 A2A、统一的 Redis + PG 记忆体系。
-- **v0.2.0**：`information_schema` 自动建模 CLI/API、MySQL 方言翻译器、相对时间与 `DATE_TRUNC` 趋势查询、动态 Few-Shot、结构化图表 SSE 事件及评测基准套件。
+- **v0.1.0**：行业无关语义引擎、A2A Host 架构、双数据源只读隔离、智能制造示例库、可选 Rerank / HITL 开关 / 外部 A2A、统一的 Redis + PG 记忆体系。
+- **v0.2.0（当前版本）**：PG + MySQL 双方言与 `dsl_datasource` 多库共存路由、时间粒度趋势查询（`DATE_TRUNC` / `DATE_FORMAT`）、`dsl_metric_attribute` 退场与指标级 `filter_expression` / 实体 `default_time_column`、`dsl_filter` 命名业务规则 + `:user.<key>` 参数化行级权限（RLS）、Golden Case 动态 Few-Shot + Bad Case 审核晋升闭环、离线 Base Case 双库回归评测套件。
+- **v0.3.0**：`information_schema` 自动建模 CLI/UI、结构化图表 SSE 事件、基于 EXPLAIN Cost 的分级智能 HITL、更多方言（ClickHouse / Doris / StarRocks）。
 
 ## 开源协议
 

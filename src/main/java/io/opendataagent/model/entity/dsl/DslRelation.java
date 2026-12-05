@@ -16,6 +16,8 @@ public class DslRelation {
     private String relationType;
     private String joinType;
     private String joinCondition;
+    /** Optional SQL table alias for role-playing/self-join relations */
+    private String tableAlias;
     private Integer priority;
     private String description;
     private Boolean isDeleted;

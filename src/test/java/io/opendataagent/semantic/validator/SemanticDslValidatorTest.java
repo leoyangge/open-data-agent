@@ -5,9 +5,11 @@ import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
+import io.opendataagent.model.entity.dsl.DslEntity;
 import io.opendataagent.model.entity.dsl.DslMetric;
 import io.opendataagent.model.entity.dsl.DslMetricDimension;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
@@ -213,5 +215,123 @@ class SemanticDslValidatorTest {
         assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("排序方向")));
         assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("排序字段不存在")));
         assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("limit")));
+    }
+
+    @Test
+    void rejectsAmbiguousBareAttributeAndAcceptsEntityQualifiedAttribute() {
+        DslEntity wo = new DslEntity();
+        wo.setEntityCode("work_order");
+        DslEntity eq = new DslEntity();
+        eq.setEntityCode("equipment");
+        when(metaDataService.getAllEntities()).thenReturn(List.of(wo, eq));
+
+        DslAttribute woStatus = new DslAttribute();
+        woStatus.setEntityCode("work_order");
+        woStatus.setAttributeCode("status");
+        woStatus.setIsQueryable(true);
+        DslAttribute eqStatus = new DslAttribute();
+        eqStatus.setEntityCode("equipment");
+        eqStatus.setAttributeCode("status");
+        eqStatus.setIsQueryable(true);
+        when(metaDataService.getAttributesByEntityCode("work_order")).thenReturn(List.of(woStatus));
+        when(metaDataService.getAttributesByEntityCode("equipment")).thenReturn(List.of(eqStatus));
+
+        SemanticQueryDSL ambiguous = new SemanticQueryDSL();
+        ambiguous.setEntity("work_order");
+        ambiguous.setAttributes(List.of("status"));
+
+        var fail = validator.validate(ambiguous, IntentResult.IntentType.DETAIL_QUERY);
+        assertFalse(fail.valid());
+        assertTrue(fail.errors().stream().anyMatch(e -> e.contains("跨表歧义")));
+
+        SemanticQueryDSL qualified = new SemanticQueryDSL();
+        qualified.setEntity("work_order");
+        qualified.setAttributes(List.of("equipment.status"));
+
+        var ok = validator.validate(qualified, IntentResult.IntentType.DETAIL_QUERY);
+        assertTrue(ok.valid());
+    }
+
+    @Test
+    void enforcesStrictMetricDimensionToggleHavingEntityAndAggregateOrderBy() {
+        DslMetric totalOutput = new DslMetric();
+        totalOutput.setMetricCode("total_output");
+        totalOutput.setEntityCode("work_order");
+        DslMetric equipCount = new DslMetric();
+        equipCount.setMetricCode("equipment_count");
+        equipCount.setEntityCode("equipment");
+        when(metaDataService.getMetricByCode("total_output")).thenReturn(totalOutput);
+        when(metaDataService.getMetricByCode("equipment_count")).thenReturn(equipCount);
+
+        DslDimension workshop = new DslDimension();
+        workshop.setDimensionCode("workshop_name");
+        workshop.setIsQueryable(true);
+        DslDimension shift = new DslDimension();
+        shift.setDimensionCode("shift");
+        shift.setIsQueryable(true);
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(workshop, shift));
+        when(metaDataService.getDimensionByCode("shift")).thenReturn(shift);
+
+        SemanticHaving crossEntityHaving = new SemanticHaving();
+        crossEntityHaving.setMetric("equipment_count");
+        crossEntityHaving.setOperator("GT");
+        crossEntityHaving.setValue("2");
+
+        SemanticOrderBy ungroupedOrder = new SemanticOrderBy();
+        ungroupedOrder.setField("shift");
+        ungroupedOrder.setDirection("ASC");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetric("total_output");
+        dsl.setEntity("work_order");
+        dsl.setDimensions(List.of("workshop_name"));
+        dsl.setHaving(List.of(crossEntityHaving));
+        dsl.setOrderBy(List.of(ungroupedOrder));
+
+        validator.setStrictMetricDimension(true);
+        var result = validator.validate(dsl, IntentResult.IntentType.DIMENSION_ANALYSIS);
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream().anyMatch(e -> e.contains("严格模式已拦截")));
+        assertTrue(result.errors().stream().anyMatch(e -> e.contains("HAVING 指标")));
+        assertTrue(result.errors().stream().anyMatch(e -> e.contains("ORDER BY 字段")));
+    }
+
+    @Test
+    void validatesTimeDimensionTrendQueries() {
+        DslMetric totalOutput = new DslMetric();
+        totalOutput.setMetricCode("total_output");
+        totalOutput.setEntityCode("work_order");
+        when(metaDataService.getMetricByCode("total_output")).thenReturn(totalOutput);
+
+        DslAttribute orderDate = new DslAttribute();
+        orderDate.setEntityCode("work_order");
+        orderDate.setAttributeCode("order_date");
+        orderDate.setIsQueryable(true);
+        when(metaDataService.getAttributesByEntityCode("work_order")).thenReturn(List.of(orderDate));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setField("order_date");
+        td.setGranularity("MONTH");
+
+        SemanticOrderBy orderBy = new SemanticOrderBy();
+        orderBy.setField("time_bucket");
+        orderBy.setDirection("ASC");
+
+        SemanticQueryDSL validTrend = new SemanticQueryDSL();
+        validTrend.setMetric("total_output");
+        validTrend.setEntity("work_order");
+        validTrend.setTimeDimension(td);
+        validTrend.setOrderBy(List.of(orderBy));
+
+        assertTrue(validator.validate(validTrend, IntentResult.IntentType.DIMENSION_ANALYSIS).valid());
+
+        SemanticTimeDimension badTd = new SemanticTimeDimension();
+        badTd.setField("order_date");
+        badTd.setGranularity("CENTURY");
+        validTrend.setTimeDimension(badTd);
+
+        var bad = validator.validate(validTrend, IntentResult.IntentType.DIMENSION_ANALYSIS);
+        assertFalse(bad.valid());
+        assertTrue(bad.errors().stream().anyMatch(e -> e.contains("granularity")));
     }
 }

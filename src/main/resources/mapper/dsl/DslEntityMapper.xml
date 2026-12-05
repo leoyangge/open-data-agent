@@ -2,28 +2,37 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.opendataagent.mapper.dsl.DslEntityMapper">
     <select id="selectAll" resultType="io.opendataagent.model.entity.dsl.DslEntity">
-        SELECT id, entity_code, entity_name, entity_type, physical_table, primary_key, description,
+        SELECT id, entity_code, entity_name, entity_type, datasource_code, domain_code,
+               physical_table, primary_key, default_time_column, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_entity WHERE is_deleted = false
+        FROM dsl_entity WHERE is_deleted = false
     </select>
     <select id="selectByEntityCode" resultType="io.opendataagent.model.entity.dsl.DslEntity">
-        SELECT id, entity_code, entity_name, entity_type, physical_table, primary_key, description,
+        SELECT id, entity_code, entity_name, entity_type, datasource_code, domain_code,
+               physical_table, primary_key, default_time_column, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_entity WHERE entity_code = #{entityCode} AND is_deleted = false
+        FROM dsl_entity WHERE entity_code = #{entityCode} AND is_deleted = false
     </select>
     <select id="selectByEntityCodes" resultType="io.opendataagent.model.entity.dsl.DslEntity">
-        SELECT id, entity_code, entity_name, entity_type, physical_table, primary_key, description,
+        SELECT id, entity_code, entity_name, entity_type, datasource_code, domain_code,
+               physical_table, primary_key, default_time_column, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_entity WHERE is_deleted = false AND entity_code IN
+        FROM dsl_entity WHERE is_deleted = false AND entity_code IN
         <foreach collection="list" item="code" open="(" separator="," close=")">#{code}</foreach>
+    </select>
+    <select id="selectVectorSearch" resultType="string">
+        SELECT entity_code FROM dsl_entity
+        WHERE is_deleted = false AND embedding IS NOT NULL
+        ORDER BY embedding &lt;=&gt; #{vector}::public.vector
+        LIMIT #{limit}
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslEntity">
         SELECT id, entity_code, entity_name, description
-        FROM data_agent.dsl_entity
+        FROM dsl_entity
         WHERE is_deleted = false AND embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_entity
+        UPDATE dsl_entity
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

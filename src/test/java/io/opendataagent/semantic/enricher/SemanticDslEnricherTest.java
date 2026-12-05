@@ -7,13 +7,13 @@ import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
 import io.opendataagent.model.entity.dsl.DslEntity;
 import io.opendataagent.model.entity.dsl.DslFilter;
 import io.opendataagent.model.entity.dsl.DslMetric;
-import io.opendataagent.model.entity.dsl.DslMetricAttribute;
 import io.opendataagent.model.entity.dsl.DslRelation;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -214,13 +215,7 @@ class SemanticDslEnricherTest {
         DslMetric rate = metric(
                 "avg_per_stu", "score", "RATE",
                 "SUM(t_score.score) * 1.0 / NULLIF(COUNT(DISTINCT t_student.id), 0)");
-
-        DslMetricAttribute dep = new DslMetricAttribute();
-        dep.setMetricCode("avg_per_stu");
-        dep.setEntityCode("student");
-        dep.setAttributeCode("student_id");
-        when(metaDataService.getMetricAttributesByMetricCode("avg_per_stu"))
-                .thenReturn(List.of(dep));
+        rate.setDependentEntities("student");
 
         DslCandidate candidate = new DslCandidate();
         candidate.setEntities(List.of(score, student));
@@ -333,6 +328,186 @@ class SemanticDslEnricherTest {
                 enriched.getWhereConditions().get(2).getExpression());
         assertEquals("t_score.remark IS NULL",
                 enriched.getWhereConditions().get(3).getExpression());
+    }
+
+    @Test
+    void enforcesEntityQualificationOnDuplicateAttributesAndSupportsTimeBucketTrend() {
+        DslEntity wo = entity("work_order", "work_orders");
+        DslEntity line = entity("production_line", "production_lines");
+        DslRelation rel = relation(
+                "rel_wo_line", "work_order", "production_line",
+                "MANY_TO_ONE", "LEFT JOIN", "work_orders.line_id = production_lines.id", 10);
+
+        DslAttribute woStatus = attribute("work_order", "status", "status", "varchar", true);
+        DslAttribute lineStatus = attribute("production_line", "status", "status", "varchar", true);
+        DslAttribute orderDate = attribute("work_order", "order_date", "order_date", "date", true);
+        DslMetric totalOutput = metric("total_output", "work_order", "SUM", "work_orders.actual_qty");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(wo, line));
+        candidate.setAttributes(List.of(woStatus, lineStatus, orderDate));
+        candidate.setMetrics(List.of(totalOutput));
+        candidate.setRelations(List.of(rel));
+
+        SemanticFilter ambiguousFilter = new SemanticFilter();
+        ambiguousFilter.setAttribute("status");
+        ambiguousFilter.setValue("ACTIVE");
+
+        SemanticQueryDSL ambiguousDsl = new SemanticQueryDSL();
+        ambiguousDsl.setMetric("total_output");
+        ambiguousDsl.setEntity("work_order");
+        ambiguousDsl.setFilters(List.of(ambiguousFilter));
+
+        DataAgentException ambiguousEx = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(ambiguousDsl, candidate));
+        assertTrue(ambiguousEx.getMessage().contains("跨表歧义"));
+
+        SemanticFilter qualifiedFilter = new SemanticFilter();
+        qualifiedFilter.setAttribute("production_line.status");
+        qualifiedFilter.setValue("ACTIVE");
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setField("work_order.order_date");
+        td.setGranularity("MONTH");
+
+        SemanticOrderBy orderBy = new SemanticOrderBy();
+        orderBy.setField("time_bucket");
+        orderBy.setDirection("ASC");
+
+        SemanticQueryDSL trendDsl = new SemanticQueryDSL();
+        trendDsl.setMetric("total_output");
+        trendDsl.setEntity("work_order");
+        trendDsl.setTimeDimension(td);
+        trendDsl.setFilters(List.of(qualifiedFilter));
+        trendDsl.setOrderBy(List.of(orderBy));
+
+        EnrichedQueryDSL enriched = enricher.enrich(trendDsl, candidate);
+        assertEquals("work_orders.order_date", enriched.getTimeBucket().getPhysicalColumn());
+        assertEquals("MONTH", enriched.getTimeBucket().getGranularity());
+        assertEquals("time_bucket", enriched.getTimeBucket().getAlias());
+        assertEquals(1, enriched.getJoins().size());
+        assertEquals("production_lines", enriched.getJoins().get(0).getPhysicalTable());
+        assertEquals("production_lines.status = ?", enriched.getWhereConditions().get(0).getExpression());
+        assertEquals("time_bucket", enriched.getOrderBy().get(0).getExpression());
+        assertEquals("ASC", enriched.getOrderBy().get(0).getDirection());
+    }
+
+    @Test
+    void ensuresHavingMetricJoinsAndRejectsUngroupedAggregateOrderBy() {
+        DslEntity wo = entity("work_order", "work_orders");
+        DslEntity line = entity("production_line", "production_lines");
+        DslRelation rel = relation(
+                "rel_wo_line", "work_order", "production_line",
+                "MANY_TO_ONE", "LEFT JOIN", "work_orders.line_id = production_lines.id", 10);
+
+        DslMetric totalOutput = metric("total_output", "work_order", "SUM", "work_orders.actual_qty");
+        DslMetric lineAwareMetric = metric("line_ratio", "work_order", "RATIO",
+                "SUM(work_orders.actual_qty) * 1.0 / NULLIF(COUNT(DISTINCT production_lines.id), 0)");
+        DslDimension lineName = dimension("line_name", "production_line", "line_name");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(wo, line));
+        candidate.setMetrics(List.of(totalOutput, lineAwareMetric));
+        candidate.setDimensions(List.of(lineName));
+        candidate.setRelations(List.of(rel));
+
+        SemanticHaving having = new SemanticHaving();
+        having.setMetric("line_ratio");
+        having.setOperator("GT");
+        having.setValue("100");
+
+        SemanticQueryDSL havingDsl = new SemanticQueryDSL();
+        havingDsl.setMetric("total_output");
+        havingDsl.setEntity("work_order");
+        havingDsl.setHaving(List.of(having));
+
+        EnrichedQueryDSL enriched = enricher.enrich(havingDsl, candidate);
+        assertEquals(1, enriched.getJoins().size());
+        assertEquals("production_lines", enriched.getJoins().get(0).getPhysicalTable());
+
+        SemanticOrderBy ungrouped = new SemanticOrderBy();
+        ungrouped.setField("line_name");
+        ungrouped.setDirection("ASC");
+        havingDsl.setOrderBy(List.of(ungrouped));
+
+        DataAgentException ex = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(havingDsl, candidate));
+        assertTrue(ex.getMessage().contains("GROUP BY"));
+    }
+
+    @Test
+    void supportsMetricFilterExpressionDefaultTimeColumnNamedFilterRlsAndBlocksCrossDatasourceJoin() {
+        DslEntity wo = entity("work_order", "work_orders");
+        wo.setDatasourceCode("mes_pg");
+        wo.setDefaultTimeColumn("order_date");
+        DslEntity erpOrder = entity("erp_order", "erp_orders");
+        erpOrder.setDatasourceCode("erp_mysql");
+
+        DslRelation crossDsRel = relation(
+                "rel_wo_erp", "work_order", "erp_order",
+                "MANY_TO_ONE", "LEFT JOIN", "work_orders.order_no = erp_orders.order_no", 10);
+
+        DslMetric totalOutput = metric("total_output", "work_order", "SUM", "SUM(work_orders.actual_qty)");
+        DslMetric completedOutput = metric("completed_output", "work_order", "SUM", "SUM(work_orders.actual_qty)");
+        completedOutput.setFilterExpression("work_orders.status = 'COMPLETED'");
+
+        DslFilter abnormalRule = new DslFilter();
+        abnormalRule.setFilterCode("abnormal_work_order");
+        abnormalRule.setEntityCode("work_order");
+        abnormalRule.setFilterScope(DslFilter.SCOPE_NAMED);
+        abnormalRule.setExpression("work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60");
+
+        DslFilter rlsFilter = new DslFilter();
+        rlsFilter.setFilterCode("rls_tenant");
+        rlsFilter.setEntityCode("work_order");
+        rlsFilter.setFilterScope(DslFilter.SCOPE_ROW_PERMISSION);
+        rlsFilter.setExpression("work_orders.tenant_id = :user.tenantId");
+
+        DslDimension erpDim = dimension("erp_customer", "erp_order", "customer_name");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(wo, erpOrder));
+        candidate.setMetrics(List.of(totalOutput, completedOutput));
+        candidate.setDimensions(List.of(erpDim));
+        candidate.setRelations(List.of(crossDsRel));
+        candidate.setNamedFilters(List.of(abnormalRule));
+        candidate.setRowPermissionFilters(List.of(rlsFilter));
+
+        SemanticTimeDimension defaultTd = new SemanticTimeDimension();
+        defaultTd.setGranularity("MONTH"); // field omitted -> falls back to default_time_column
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetrics(List.of("total_output", "completed_output"));
+        dsl.setEntity("work_order");
+        dsl.setTimeDimension(defaultTd);
+        dsl.setPresetFilters(List.of("abnormal_work_order"));
+
+        // 1. Fail-closed when RLS user context is missing
+        DataAgentException missingRls = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(dsl, candidate, Map.of()));
+        assertTrue(missingRls.getMessage().contains("user.tenantId"));
+
+        // 2. Succeeds when RLS context provided; rewrites metric filter as CASE WHEN so both metrics coexist
+        EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate, Map.of("tenantId", "T-001"));
+        assertEquals("mes_pg", enriched.getDatasourceCode());
+        assertEquals("work_orders.order_date", enriched.getTimeBucket().getPhysicalColumn());
+        assertEquals("SUM(work_orders.actual_qty)", enriched.getSelectColumns().get(0).getExpression());
+        assertEquals("SUM(CASE WHEN (work_orders.status = 'COMPLETED') THEN work_orders.actual_qty END)",
+                enriched.getSelectColumns().get(1).getExpression());
+        assertTrue(enriched.getWhereConditions().stream()
+                .anyMatch(w -> w.getExpression().contains("downtime_minutes >= 60")));
+        assertTrue(enriched.getWhereConditions().stream()
+                .anyMatch(w -> "(work_orders.tenant_id = ?)".equals(w.getExpression())
+                        && List.of("T-001").equals(w.getParameters())));
+
+        // 3. Cross-datasource JOIN blocked upfront
+        SemanticQueryDSL crossDsDsl = new SemanticQueryDSL();
+        crossDsDsl.setMetric("total_output");
+        crossDsDsl.setEntity("work_order");
+        crossDsDsl.setDimensions(List.of("erp_customer"));
+        DataAgentException crossDsEx = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(crossDsDsl, candidate, Map.of("tenantId", "T-001")));
+        assertTrue(crossDsEx.getMessage().contains("不同数据源"));
     }
 
     private static DslAttribute attribute(

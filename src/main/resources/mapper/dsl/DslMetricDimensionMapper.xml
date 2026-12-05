@@ -4,11 +4,11 @@
     <select id="selectByMetricAndDimension" resultType="io.opendataagent.model.entity.dsl.DslMetricDimension">
         SELECT id, metric_code, dimension_code, relation_type, description, is_required,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_metric_dimension WHERE metric_code = #{metricCode} AND dimension_code = #{dimensionCode} AND is_deleted = false
+        FROM dsl_metric_dimension WHERE metric_code = #{metricCode} AND dimension_code = #{dimensionCode} AND is_deleted = false
     </select>
     <select id="selectByMetricCode" resultType="io.opendataagent.model.entity.dsl.DslMetricDimension">
         SELECT id, metric_code, dimension_code, relation_type, description, is_required,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_metric_dimension WHERE metric_code = #{metricCode} AND is_deleted = false
+        FROM dsl_metric_dimension WHERE metric_code = #{metricCode} AND is_deleted = false
     </select>
 </mapper>

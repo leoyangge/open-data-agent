@@ -86,4 +86,60 @@ class PostgreSqlTranslatorTest {
                 IllegalArgumentException.class, () -> translator.translate(badDir));
         assertTrue(ex.getMessage().contains("direction"));
     }
+
+    @Test
+    void translatesTimeBucketTrendQueryWithDateTrunc() {
+        EnrichedQueryDSL dsl = new EnrichedQueryDSL();
+        dsl.setMainPhysicalTable("work_orders");
+
+        EnrichedQueryDSL.TimeBucket tb = new EnrichedQueryDSL.TimeBucket();
+        tb.setPhysicalColumn("work_orders.order_date");
+        tb.setGranularity("MONTH");
+        tb.setAlias("time_bucket");
+        dsl.setTimeBucket(tb);
+
+        EnrichedQueryDSL.SelectColumn metricCol = new EnrichedQueryDSL.SelectColumn();
+        metricCol.setExpression("SUM(work_orders.actual_qty)");
+        metricCol.setAlias("total_output");
+        dsl.setSelectColumns(List.of(metricCol));
+
+        EnrichedQueryDSL.OrderByColumn orderBy = new EnrichedQueryDSL.OrderByColumn();
+        orderBy.setExpression("time_bucket");
+        orderBy.setDirection("ASC");
+        dsl.setOrderBy(List.of(orderBy));
+        dsl.setLimit(12);
+
+        DslTranslator.TranslatedSql result = translator.translate(dsl);
+        assertEquals(
+                "SELECT CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\", "
+                        + "SUM(work_orders.actual_qty) AS \"total_output\" "
+                        + "FROM \"work_orders\" "
+                        + "GROUP BY CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE) "
+                        + "ORDER BY \"time_bucket\" ASC LIMIT 12",
+                result.sql());
+    }
+
+    @Test
+    void translatesJoinWithOptionalTableAlias() {
+        EnrichedQueryDSL dsl = new EnrichedQueryDSL();
+        dsl.setMainPhysicalTable("work_orders");
+
+        EnrichedQueryDSL.SelectColumn col = new EnrichedQueryDSL.SelectColumn();
+        col.setExpression("approver.user_name");
+        col.setAlias("approver_name");
+        dsl.setSelectColumns(List.of(col));
+
+        EnrichedQueryDSL.EnrichedJoin join = new EnrichedQueryDSL.EnrichedJoin();
+        join.setJoinType("LEFT JOIN");
+        join.setPhysicalTable("users");
+        join.setTableAlias("approver");
+        join.setOnCondition("work_orders.approver_id = approver.id");
+        dsl.setJoins(List.of(join));
+
+        DslTranslator.TranslatedSql pg = translator.translate(dsl);
+        assertTrue(pg.sql().contains("LEFT JOIN \"users\" AS \"approver\" ON work_orders.approver_id = approver.id"));
+
+        DslTranslator.TranslatedSql mysql = new MySqlTranslator().translate(dsl);
+        assertTrue(mysql.sql().contains("LEFT JOIN `users` AS `approver` ON work_orders.approver_id = approver.id"));
+    }
 }

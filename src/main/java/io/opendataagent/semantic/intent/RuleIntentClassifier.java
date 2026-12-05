@@ -5,11 +5,12 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * Domain-agnostic rule-based intent classifier.
+ * Domain-agnostic rule-based intent classifier (Chinese &amp; English).
  * Falls back to LLM when rules miss or when DIMENSION_ANALYSIS and DETAIL_QUERY conflict.
  */
 @Component
@@ -18,28 +19,35 @@ public class RuleIntentClassifier {
     private static final double RULE_CONFIDENCE = 0.9;
 
     private static final Set<String> CHITCHAT = Set.of(
-            "你好", "您好", "你是谁", "谢谢", "天气", "hello", "hi");
+            "你好", "您好", "你是谁", "谢谢", "天气", "hello", "hi", "hey", "thanks");
     private static final Set<String> DIMENSION = Set.of(
-            "对比", "比较", "分别", "各个", "各地区", "各品类", "同比", "环比", "分组", "趋势");
+            "对比", "比较", "分别", "各个", "分组", "趋势", "占比", "同比", "环比", "排名",
+            "compare", "comparison", "group by", "breakdown", "by each", "trend", "ranking");
     private static final Set<String> DETAIL = Set.of(
-            "列出", "明细", "清单", "详细列表", "逐条", "详情");
+            "列出", "明细", "清单", "详细列表", "逐条", "详情", "记录列表",
+            "list all", "show records", "details", "detail list");
     private static final Set<String> METRIC = Set.of(
-            "是多少", "有多少", "数量", "总数", "总计", "均值", "平均", "最高", "最低", "总额", "销量");
+            "是多少", "有多少", "数量", "总数", "总计", "合计", "总量", "均值", "平均",
+            "最高", "最低", "最大", "最小", "比率", "合格率", "良品率", "不良率",
+            "how many", "total", "average", "avg", "sum", "count", "max", "min", "rate");
     private static final Set<String> BUSINESS = Set.of(
             "多少", "对比", "比较", "列出", "明细", "清单", "统计", "查询", "分析",
-            "总额", "销量", "订单", "客户", "商品", "金额", "人数", "均值", "最高", "最低");
+            "总数", "总计", "合计", "总量", "数量", "均值", "平均", "最高", "最低", "最大", "最小",
+            "趋势", "分布", "排名", "占比", "率", "记录", "数据", "指标",
+            "how many", "total", "count", "sum", "avg", "average", "compare", "list", "show", "query", "trend", "top");
 
     public Optional<IntentResult> tryMatch(String question) {
         if (question == null || question.isBlank()) {
             return Optional.empty();
         }
         String text = question.trim();
+        String lower = text.toLowerCase(Locale.ROOT);
 
         List<Hit> hits = new ArrayList<>();
-        if (matchChitchat(text)) {
+        if (matchChitchat(lower)) {
             hits.add(hit(IntentResult.IntentType.NON_BUSINESS, "闲聊关键词"));
         }
-        String dimKw = firstKeyword(text, DIMENSION);
+        String dimKw = firstKeyword(lower, DIMENSION);
         if (dimKw != null) {
             hits.add(hit(IntentResult.IntentType.DIMENSION_ANALYSIS, dimKw));
         }
@@ -47,18 +55,18 @@ public class RuleIntentClassifier {
         if (distributionKw != null) {
             hits.add(hit(IntentResult.IntentType.DIMENSION_ANALYSIS, distributionKw));
         }
-        String detKw = firstKeyword(text, DETAIL);
+        String detKw = firstKeyword(lower, DETAIL);
         if (detKw != null) {
             hits.add(hit(IntentResult.IntentType.DETAIL_QUERY, detKw));
         }
-        String metKw = firstKeyword(text, METRIC);
+        String metKw = firstKeyword(lower, METRIC);
         if (metKw != null) {
             hits.add(hit(IntentResult.IntentType.METRIC_QUERY, metKw));
         }
 
         hits.removeIf(h ->
                 h.type == IntentResult.IntentType.NON_BUSINESS
-                        && containsAny(text, BUSINESS));
+                        && containsAny(lower, BUSINESS));
 
         List<Hit> businessHits = hits.stream()
                 .filter(h -> h.type != IntentResult.IntentType.NON_BUSINESS)

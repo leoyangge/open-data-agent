@@ -16,7 +16,7 @@ spring:
 
 data-agent:
   business-datasource:
-    url: ${BIZ_DB_URL:jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddemo_shop%2Cpublic}
+    url: ${BIZ_DB_URL:jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddemo_factory%2Cpublic}
     username: ${BIZ_DB_USERNAME:data_agent_reader}
     password: ${BIZ_DB_PASSWORD:data_agent_reader}
     read-only: true
@@ -76,6 +76,7 @@ a2a:
       ttl-ms: 3600000
       flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
     confirm:
+      enabled: ${A2A_CONFIRM_ENABLED:true}
       timeout-ms: ${A2A_CONFIRM_TIMEOUT_MS:300000}
 
 embedding:
@@ -116,9 +117,18 @@ mybatis-plus:
 
 dsl:
   translator:
-    dialect: postgresql
+    dialect: ${DSL_DIALECT:postgresql}
+  validator:
+    strict-metric-dimension: ${DSL_VALIDATOR_STRICT_METRIC_DIMENSION:false}
   explain:
     enabled: true
+  retriever:
+    recall-top-n: ${DSL_RETRIEVER_RECALL_TOP_N:15}
+    metric-top-k: ${DSL_RETRIEVER_METRIC_TOP_K:5}
+    dimension-top-k: ${DSL_RETRIEVER_DIMENSION_TOP_K:8}
+    entity-top-k: ${DSL_RETRIEVER_ENTITY_TOP_K:5}
+    golden-case-top-k: ${DSL_RETRIEVER_GOLDEN_CASE_TOP_K:3}
+    named-filter-top-k: ${DSL_RETRIEVER_NAMED_FILTER_TOP_K:5}
 
 logging:
   level:

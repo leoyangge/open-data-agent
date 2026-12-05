@@ -24,12 +24,17 @@ public class RetrievalTool {
      * @return 候选元数据 JSON（包含 metrics / dimensions / entities / dimensionValues / synonyms）
      */
     public DslCandidate retrieve(String question) {
-        log.info("━━━ [Multi-Agent] RetrievalTool 启动 ━━━");
-        DslCandidate candidate = dslRetriever.retrieve(question);
-        log.info("━━━ [Multi-Agent] RetrievalTool 完成: metrics={}, dimensions={}, entities={} ━━━",
+        return retrieve(question, null);
+    }
+
+    public DslCandidate retrieve(String question, String domainCode) {
+        log.info("━━━ [Multi-Agent] RetrievalTool 启动 (domain={}) ━━━", domainCode);
+        DslCandidate candidate = dslRetriever.retrieve(question, domainCode);
+        log.info("━━━ [Multi-Agent] RetrievalTool 完成: metrics={}, dimensions={}, entities={}, namedFilters={} ━━━",
                 candidate.getMetrics() != null ? candidate.getMetrics().size() : 0,
                 candidate.getDimensions() != null ? candidate.getDimensions().size() : 0,
-                candidate.getEntities() != null ? candidate.getEntities().size() : 0);
+                candidate.getEntities() != null ? candidate.getEntities().size() : 0,
+                candidate.getNamedFilters() != null ? candidate.getNamedFilters().size() : 0);
         return candidate;
     }
 }

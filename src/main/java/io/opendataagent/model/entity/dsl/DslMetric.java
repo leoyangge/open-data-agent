@@ -16,6 +16,10 @@ public class DslMetric {
     private String entityCode;
     private String aggregationType;
     private String expression;
+    /** Optional metric-scoped ANSI SQL filter predicate (e.g. work_orders.status = 'COMPLETED') */
+    private String filterExpression;
+    /** Optional comma-separated dependent entity codes for cross-table metric expressions */
+    private String dependentEntities;
     private String unit;
     private Integer precisionValue;
     private String resultType;

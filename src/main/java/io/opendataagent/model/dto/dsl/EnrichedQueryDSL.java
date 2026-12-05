@@ -7,10 +7,12 @@ import java.util.List;
 
 @Data
 public class EnrichedQueryDSL {
+    private String datasourceCode;
     private String mainEntity;
     private String mainPhysicalTable;
     private String mainPrimaryKey;
     private List<SelectColumn> selectColumns;
+    private TimeBucket timeBucket;
     private List<EnrichedJoin> joins;
     private List<WhereColumn> whereConditions;
     private List<String> groupBy;
@@ -26,9 +28,17 @@ public class EnrichedQueryDSL {
     }
 
     @Data
+    public static class TimeBucket {
+        private String physicalColumn;
+        private String granularity;
+        private String alias;
+    }
+
+    @Data
     public static class EnrichedJoin {
         private String joinType;
         private String physicalTable;
+        private String tableAlias;
         private String onCondition;
         private DslRelation sourceRelation;
     }

@@ -4,23 +4,23 @@
     <select id="selectByDimensionCode" resultType="io.opendataagent.model.entity.dsl.DslDimensionValue">
         SELECT id, dimension_code, value_code, value_name, physical_value, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_dimension_value WHERE dimension_code = #{dimensionCode} AND is_deleted = false
+        FROM dsl_dimension_value WHERE dimension_code = #{dimensionCode} AND is_deleted = false
     </select>
     <select id="selectByDimensionCodes" resultType="io.opendataagent.model.entity.dsl.DslDimensionValue">
         SELECT id, dimension_code, value_code, value_name, physical_value, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_dimension_value WHERE is_deleted = false AND dimension_code IN
+        FROM dsl_dimension_value WHERE is_deleted = false AND dimension_code IN
         <foreach collection="dimensionCodes" item="code" open="(" separator="," close=")">#{code}</foreach>
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslDimensionValue">
         SELECT v.id, v.value_name, v.description, d.dimension_name AS dimension_name
-        FROM data_agent.dsl_dimension_value v
-        LEFT JOIN agent.dsl_dimension d
+        FROM dsl_dimension_value v
+        LEFT JOIN dsl_dimension d
             ON v.dimension_code = d.dimension_code AND d.is_deleted = false
         WHERE v.is_deleted = false AND v.embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_dimension_value
+        UPDATE dsl_dimension_value
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

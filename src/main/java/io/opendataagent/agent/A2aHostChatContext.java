@@ -4,6 +4,8 @@ import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import lombok.Getter;
 import reactor.core.publisher.Sinks;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -14,6 +16,8 @@ public class A2aHostChatContext {
 
     private final String sessionId;
     private final String userId;
+    private final String domainCode;
+    private final Map<String, String> userContext;
     private final Sinks.Many<String> sseSink;
 
     private final AtomicBoolean sqlCalled = new AtomicBoolean(false);
@@ -23,12 +27,21 @@ public class A2aHostChatContext {
     private final StringBuffer hostAnswerBuffer = new StringBuffer();
 
     public A2aHostChatContext(String sessionId) {
-        this(sessionId, null);
+        this(sessionId, null, null, Map.of());
     }
 
     public A2aHostChatContext(String sessionId, String userId) {
+        this(sessionId, userId, null, Map.of());
+    }
+
+    public A2aHostChatContext(String sessionId,
+                              String userId,
+                              String domainCode,
+                              Map<String, String> userContext) {
         this.sessionId = sessionId;
         this.userId = userId;
+        this.domainCode = (domainCode == null || domainCode.isBlank()) ? null : domainCode.trim();
+        this.userContext = userContext == null ? Map.of() : Collections.unmodifiableMap(userContext);
         this.sseSink = Sinks.many().multicast().onBackpressureBuffer();
     }
 

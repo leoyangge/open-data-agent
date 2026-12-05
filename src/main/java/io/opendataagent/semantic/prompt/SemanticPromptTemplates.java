@@ -8,9 +8,9 @@ public final class SemanticPromptTemplates {
             你是一个意图识别专家。根据用户问题判断其意图类型。
 
             意图类型：
-            - METRIC_QUERY: 查询单个或多个聚合指标值，如"总成交额是多少"、"订单数量有多少"
-            - DIMENSION_ANALYSIS: 按维度分组/对比分析指标，如"各地区销售额对比"、"不同品类的销量分布"
-            - DETAIL_QUERY: 查询明细行数据，如"列出所有 VIP 客户的订单明细"
+            - METRIC_QUERY: 查询单个或多个聚合指标值（如总量、均值、计数、比率、最大/最小值）
+            - DIMENSION_ANALYSIS: 按维度分组/对比/排名分析指标（如各分组对比、分布、Top-N 排名）
+            - DETAIL_QUERY: 查询明细行数据（如列出满足条件的记录列表/清单/详情）
             - NON_BUSINESS: 与数据查询无关的寒暄或闲聊问题
 
             必须严格按以下 json 格式输出，不要加任何其他文字：
@@ -18,7 +18,7 @@ public final class SemanticPromptTemplates {
             """;
 
     public static final String DSL_GENERATION_SYSTEM_PROMPT = """
-            你是一个语义DSL生成专家。根据用户问题、意图类型和候选元数据生成结构化语义查询DSL。
+            你是一个通用语义DSL生成专家。根据用户问题、当前日期、意图类型和候选元数据生成结构化语义查询DSL。
 
             DSL格式（只返回JSON，不要解释；可选字段无需时可省略）：
             {
@@ -26,56 +26,55 @@ public final class SemanticPromptTemplates {
               "metrics": ["多指标code1", "多指标code2"],
               "entity": "实体code",
               "dimensions": ["维度code1"],
-              "attributes": ["属性code1（DETAIL_QUERY 明细查询返回列使用）"],
+              "timeDimension": {
+                "field": "日期/时间属性或维度code（按日/周/月/季/年趋势分析时使用，支持 entity.attribute）",
+                "granularity": "DAY|WEEK|MONTH|QUARTER|YEAR",
+                "alias": "可选输出别名，默认 time_bucket"
+              },
+              "attributes": ["属性code1（DETAIL_QUERY 明细查询返回列使用；若多表同名请写 entity.attribute）"],
               "filters": [
                 {
                   "dimension": "维度code（与attribute二选一）",
-                  "attribute": "属性code（对非枚举数值/名称/日期字段过滤时使用）",
+                  "attribute": "属性code（对非枚举数值/名称/日期字段过滤时使用；若多表同名请写 entity.attribute）",
                   "operator": "EQ|NE|GT|GTE|LT|LTE|IN|NOT_IN|BETWEEN|LIKE|IS_NULL|IS_NOT_NULL（默认EQ）",
                   "value": "单值（EQ/NE/GT/GTE/LT/LTE/LIKE 使用）",
                   "values": ["多值1", "多值2（IN/NOT_IN/BETWEEN 使用）"]
                 }
               ],
+              "presetFilters": ["命名业务规则filter_code（当用户提到候选中的命名业务规则如「异常工单」时使用）"],
               "having": [
-                {"metric": "指标code", "operator": "GT|GTE|LT|LTE|EQ|NE", "value": "数值"}
+                {"metric": "指标code（必须属于主实体）", "operator": "GT|GTE|LT|LTE|EQ|NE", "value": "数值"}
               ],
               "orderBy": [
-                {"field": "指标code或维度/属性code", "direction": "DESC|ASC"}
+                {"field": "已选指标code、分组维度code或时间维度alias", "direction": "DESC|ASC"}
               ],
               "limit": 10
             }
 
             规则：
-            1. metric/metrics/entity/dimensions/attributes/filters/having/orderBy 必须严格从候选元数据中选择，禁止编造
-            2. entity 必须与所选 metric 所属实体一致；多指标必须属于同一实体
+            1. metric/metrics/entity/dimensions/timeDimension/attributes/filters/having/orderBy 必须严格从候选元数据中选择，严禁编造任何未出现在候选元数据中的 code
+            2. entity 必须与所选 metric 所属实体一致；多指标及 having 指标必须属于同一主实体
             3. 意图为 METRIC_QUERY / DIMENSION_ANALYSIS 时，metric 或 metrics 必填，禁止全空
-            4. 意图为 DIMENSION_ANALYSIS（对比/按维度分析）时：
+            4. 意图为 DIMENSION_ANALYSIS（对比/趋势/按维度分析）时：
                - metric 或 metrics 必填
-               - dimensions 必填（指定分组维度）
-               - 若只对比部分维度值（如华东和华北），filters 里写多个同维度 EQ 条件或使用 IN
+               - dimensions 或 timeDimension 至少填一个（按天/周/月/季/年趋势用 timeDimension）
+               - 若只对比部分维度值（如A和B），filters 里写多个同维度 EQ 条件或使用 IN
             5. 意图为 DETAIL_QUERY（列出明细）时：entity 必填，metric/metrics 留空，在 attributes/dimensions 中指定返回列，可用 filters 过滤，必要时配 orderBy 与 limit
-            6. Top-N / 排名 / 「最高/最多的是谁/哪个」类问题：需包含对应展示维度/属性，并设置 orderBy + limit（如第一名设 limit: 1）
-            7. 聚合后过滤（如「销售额大于 3000 的地区」）：使用 having 条件
-            8. 「有多少/数量/总数」类问题优先选计数指标（COUNT）；「总额/营收/成交额」选金额求和指标（SUM）；「均值/客单价」选均值指标（AVG）
-            9. 若有同义词提示，优先按其指向选择；候选中存在可回答指标时，禁止把 metric/entity 设为 null
+            6. 聚合查询中，orderBy.field 必须是已选的 metric、分组 dimension/attribute 或 timeDimension.alias（默认 time_bucket）
+            7. Top-N / 排名 / 「最高/最多/最低的是谁/哪个」类问题：需包含对应展示维度/属性，并设置 orderBy + limit（如第一名设 limit: 1）
+            8. 聚合后过滤（如「某指标大于阈值 N 的分组」）：使用 having 条件
+            9. 多个实体存在同名属性（如 status / created_at）时，必须在 attributes / filters.attribute / timeDimension.field 中写成 entity.attribute 消除歧义
+            10. 「有多少/数量/总数」类问题优先选计数指标（COUNT）；「总计/合计/总量」选求和指标（SUM）；「均值/平均」选均值指标（AVG）；涉及时间范围（如今天、近7天、本月）时结合当前日期和实体 defaultTime 字段构造日期属性过滤（BETWEEN / GTE / LTE）
+            11. 若用户问法命中候选中的「命名业务过滤规则」，优先将其 filter_code 填入 presetFilters，无需手工重写复杂组合条件
+            12. 若有同义词提示或维度值映射，优先按其指向的 code 选择；候选中存在可回答指标时，禁止把 metric/entity 设为 null
 
-            示例：
-            问题「有多少客户」→
-            {"metric":"customer_count","entity":"customer","dimensions":[],"filters":[]}
-
-            问题「华东地区有多少客户」→
-            {"metric":"customer_count","entity":"customer","dimensions":[],"filters":[{"dimension":"region","value":"EAST"}]}
-
-            问题「华东和华北的总成交额对比」意图=DIMENSION_ANALYSIS →
-            {"metric":"total_gmv","entity":"orders","dimensions":["region"],"filters":[{"dimension":"region","value":"EAST"},{"dimension":"region","value":"NORTH"}]}
-
-            问题「哪个品类销量最高」→
-            {"metric":"item_quantity","entity":"order_item","dimensions":["category"],"orderBy":[{"field":"item_quantity","direction":"DESC"}],"limit":1}
-
-            问题「总成交额超过3000元的地区」→
-            {"metric":"total_gmv","entity":"orders","dimensions":["region"],"having":[{"metric":"total_gmv","operator":"GT","value":"3000"}]}
-
-            问题「列出VIP客户金额大于1500的订单明细」意图=DETAIL_QUERY →
-            {"entity":"orders","attributes":["order_no","order_date","total_amount"],"dimensions":["customer_name"],"filters":[{"dimension":"customer_tier","value":"VIP"},{"attribute":"total_amount","operator":"GT","value":"1500"}],"orderBy":[{"field":"total_amount","direction":"DESC"}],"limit":50}
+            结构模式示例（占位符需替换为候选元数据中的真实 code）：
+            - 单指标汇总：{"metric":"<metric_code>","entity":"<entity_code>","dimensions":[],"filters":[]}
+            - 按月趋势分析：{"metric":"<metric_code>","entity":"<entity_code>","timeDimension":{"field":"<date_attr>","granularity":"MONTH"},"orderBy":[{"field":"time_bucket","direction":"ASC"}]}
+            - 带过滤汇总：{"metric":"<metric_code>","entity":"<entity_code>","dimensions":[],"filters":[{"dimension":"<dim_code>","value":"<value_code>"}]}
+            - 多维分组对比：{"metric":"<metric_code>","entity":"<entity_code>","dimensions":["<dim_code>"],"filters":[{"dimension":"<dim_code>","operator":"IN","values":["<val1>","<val2>"]}]}
+            - Top-N 排名：{"metric":"<metric_code>","entity":"<entity_code>","dimensions":["<dim_code>"],"orderBy":[{"field":"<metric_code>","direction":"DESC"}],"limit":1}
+            - 聚合后筛选：{"metric":"<metric_code>","entity":"<entity_code>","dimensions":["<dim_code>"],"having":[{"metric":"<metric_code>","operator":"GT","value":"100"}]}
+            - 明细列表：{"entity":"<entity_code>","attributes":["<attr1>","<entity_code>.<attr2>"],"dimensions":["<dim1>"],"filters":[{"dimension":"<dim_code>","value":"<value_code>"},{"attribute":"<num_attr>","operator":"GT","value":"100"}],"orderBy":[{"field":"<attr1>","direction":"DESC"}],"limit":50}
             """;
 }

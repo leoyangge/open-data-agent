@@ -14,5 +14,8 @@ public class DslCandidate {
     private List<DslSynonym> synonyms;
     private List<DslRelation> relations;
     private List<DslFilter> systemFilters;
+    private List<DslFilter> namedFilters;
+    private List<DslFilter> rowPermissionFilters;
     private List<DslAttribute> attributes;
+    private List<DslGoldenCase> goldenCases;
 }

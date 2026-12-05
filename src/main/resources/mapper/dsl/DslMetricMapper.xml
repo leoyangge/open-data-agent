@@ -3,38 +3,41 @@
 <mapper namespace="io.opendataagent.mapper.dsl.DslMetricMapper">
     <select id="selectAll" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
-               aggregation_type, expression, unit, precision_value, result_type, description,
+               aggregation_type, expression, filter_expression, dependent_entities,
+               unit, precision_value, result_type, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_metric WHERE is_deleted = false
+        FROM dsl_metric WHERE is_deleted = false
     </select>
     <select id="selectByMetricCode" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
-               aggregation_type, expression, unit, precision_value, result_type, description,
+               aggregation_type, expression, filter_expression, dependent_entities,
+               unit, precision_value, result_type, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_metric WHERE metric_code = #{metricCode} AND is_deleted = false
+        FROM dsl_metric WHERE metric_code = #{metricCode} AND is_deleted = false
     </select>
     <select id="selectByMetricCodes" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
-        aggregation_type, expression, unit, precision_value, result_type, description,
-        is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_metric WHERE is_deleted = false AND metric_code IN
+               aggregation_type, expression, filter_expression, dependent_entities,
+               unit, precision_value, result_type, description,
+               is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_metric WHERE is_deleted = false AND metric_code IN
         <foreach collection="metricCodes" item="code" open="(" separator="," close=")">
             #{code}
         </foreach>
     </select>
     <select id="selectVectorSearch" resultType="string">
-        SELECT metric_code FROM data_agent.dsl_metric
+        SELECT metric_code FROM dsl_metric
         WHERE is_deleted = false AND embedding IS NOT NULL
         ORDER BY embedding &lt;=&gt; #{vector}::vector
         LIMIT #{limit}
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, expression, description
-        FROM data_agent.dsl_metric
+        FROM dsl_metric
         WHERE is_deleted = false AND embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_metric
+        UPDATE dsl_metric
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

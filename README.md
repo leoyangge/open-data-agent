@@ -1,4 +1,4 @@
-# Open Data Agent (`v0.1.0`)
+# Open Data Agent (`v0.2.0`)
 
 **English** | [简体中文](README_zh.md)
 
@@ -27,7 +27,7 @@ flowchart TB
 
     Host <--> Redis["Redis (Sliding AgentState + Semantic Snapshot)"]
     Host --> PG["PostgreSQL (data_agent: dsl_* & memory_*)"]
-    Executor --> BizDB["Business PostgreSQL (demo_shop / your DB, Read-Only)"]
+    Executor --> BizDB["Business PostgreSQL (demo_factory / your DB, Read-Only)"]
 ```
 
 ---
@@ -56,8 +56,8 @@ docker compose up -d
 
 This automatically initializes:
 - `data_agent` schema: 10 semantic metadata tables (`dsl_*`) + 3 long-term memory tables (`memory_*`)
-- `demo_shop` schema: sample e-commerce dataset (`customers`, `products`, `orders`, `order_items`)
-- `data_agent_reader` role: strict read-only PostgreSQL user granted `SELECT` only on `demo_shop`
+- `demo_factory` schema: sample smart manufacturing (MES) dataset (`workshops`, `production_lines`, `equipments`, `work_orders`)
+- `data_agent_reader` role: strict read-only PostgreSQL user granted `SELECT` only on `demo_factory`
 
 ### 2. Configure API Keys
 
@@ -79,12 +79,12 @@ export EMBEDDING_MODEL=BAAI/bge-m3
 mvn spring-boot:run
 ```
 
-Open `http://localhost:8080/index.html` and try:
-- `总成交额是多少？`
-- `各地区销售额对比`
-- `哪个品类销量最高？`
-- `列出VIP客户金额大于1500的订单明细`
-- Follow-up: `那华北地区呢？`
+Open `http://localhost:8080/index.html` (quick-query chips are auto-generated from your live `dsl_*` metadata) and try:
+- `总产量是多少？`
+- `按车间对比总产量和良品率`
+- `哪个产线的停机时长最高？`
+- `列出已延期的生产工单明细`
+- Follow-up: `那焊装车间呢？`
 
 ---
 
@@ -100,11 +100,13 @@ Open Data Agent separates control-plane metadata from data-plane query execution
 
 ---
 
-## Connecting Your Own PostgreSQL Database
+## Connecting Your Own Business Database (PostgreSQL & MySQL)
 
-1. Point `BIZ_DB_URL`, `BIZ_DB_USERNAME`, and `BIZ_DB_PASSWORD` to a read-only account on your PostgreSQL database.
-2. Register your entities, attributes, relations, metrics, dimensions, and synonyms in `data_agent.dsl_*`.
-3. Restart (or leave `EMBEDDING_SEED_ON_STARTUP=true`) so `DslEmbeddingSeedService` populates pgvector embeddings automatically.
+1. Metadata and pgvector retrieval run on PostgreSQL; the isolated read-only business datasource supports both **PostgreSQL** and **MySQL 8+**:
+   - PostgreSQL business DB: keep `DSL_DIALECT=postgresql` and point `BIZ_DB_URL`, `BIZ_DB_USERNAME`, `BIZ_DB_PASSWORD` to your read-only role.
+   - MySQL business DB: set `DSL_DIALECT=mysql` and point `BIZ_DB_URL=jdbc:mysql://host:3306/your_db` (the pool automatically switches to MySQL `READ ONLY` session & `max_execution_time`).
+2. Register your entities, attributes, relations, metrics, dimensions, synonyms, and optional `dsl_golden_case` rows (dialect-agnostic `Question -> SemanticQueryDSL` few-shots) in `data_agent.dsl_*`.
+3. Restart (or call `POST /api/v1/metadata/reindex`) to populate pgvector embeddings.
 
 ---
 
@@ -131,14 +133,22 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 | `/api/v1/traces/{sessionId}` | `GET` (JSON) | Detailed trace (steps, SQL, LLM/tool timings) |
 | `/api/v1/memory/session/{sessionId}` | `GET` (JSON) | Inspect Redis state count, snapshot, PG turns, summary |
 | `/api/v1/memory/user/{userId}` | `GET` (JSON) | Inspect long-term user profile |
+| `/api/v1/metadata/overview` | `GET` (JSON) | Inspect loaded DSL metadata &amp; dynamic suggested questions (supports `?domain=`) |
+| `/api/v1/metadata/datasources` | `GET` (JSON) | List default &amp; registered `dsl_datasource` business DBs (passwords masked) |
+| `/api/v1/metadata/datasources/reload` | `POST` (JSON) | Hot-reload cached dynamic business datasource pools |
+| `/api/v1/metadata/reindex` | `POST` (JSON) | Seed missing or rebuild (`?force=true`) pgvector embeddings |
+| `/api/v1/metadata/golden-cases` | `GET` / `POST` | List or create validated Golden Cases (dynamic Few-Shot library) |
+| `/api/v1/metadata/bad-cases` | `GET` (JSON) | List captured failed/denied/flagged Bad Cases pending review |
+| `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | Validate human-corrected DSL and promote into Golden Cases |
 | `/.well-known/agent-card.json` | `GET` (JSON) | A2A Server AgentCard |
 
 ---
 
 ## Roadmap
 
-- **v0.1.0 (Current)**: Clean A2A Host architecture, dual-datasource read-only isolation, Docker Quickstart with e-commerce demo, optional Rerank/External A2A, unified Redis+PG memory.
-- **v0.2.0**: `information_schema` auto-modeling CLI/API, MySQL dialect translator, relative time & `DATE_TRUNC` trend queries, dynamic Few-Shot, structured chart SSE events & evaluation benchmark suite.
+- **v0.1.0**: Domain-agnostic semantic engine, clean A2A Host architecture, dual-datasource read-only isolation, smart manufacturing demo, optional Rerank/HITL toggle/External A2A, unified Redis+PG memory.
+- **v0.2.0 (Current)**: PostgreSQL + MySQL multi-dialect & `dsl_datasource` multi-DB routing, time-bucket trend queries (`DATE_TRUNC` / `DATE_FORMAT`), retired `dsl_metric_attribute` with metric-level `filter_expression` & entity `default_time_column`, `dsl_filter` named business rules + parameterized `:user.<key>` Row-Level Security (RLS), Golden Case dynamic Few-Shot + Bad Case review/promotion flywheel, offline Base Case dual-dialect regression suite.
+- **v0.3.0**: `information_schema` auto-modeling CLI/UI, structured chart SSE events, EXPLAIN-cost smart HITL, additional dialects (ClickHouse / Doris / StarRocks).
 
 ## License
 

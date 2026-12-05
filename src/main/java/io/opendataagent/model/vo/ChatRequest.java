@@ -16,4 +16,7 @@ public class ChatRequest {
 
     /** User ID (optional; derived from sessionId when absent) */
     private String userId;
+
+    /** Business domain code (optional; scopes metadata retrieval to entities in this domain) */
+    private String domain;
 }

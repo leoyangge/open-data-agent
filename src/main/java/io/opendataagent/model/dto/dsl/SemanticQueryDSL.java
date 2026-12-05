@@ -13,8 +13,11 @@ public class SemanticQueryDSL {
     private List<String> metrics;
     private String entity;
     private List<String> dimensions;
+    private SemanticTimeDimension timeDimension;
     private List<String> attributes;
     private List<SemanticFilter> filters;
+    /** Optional list of named business filter codes from dsl_filter (filter_scope = NAMED) */
+    private List<String> presetFilters;
     private List<SemanticHaving> having;
     private List<SemanticOrderBy> orderBy;
     private Integer limit;

@@ -7,19 +7,23 @@ import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
 import io.opendataagent.model.entity.dsl.DslEntity;
+import io.opendataagent.model.entity.dsl.DslFilter;
 import io.opendataagent.model.entity.dsl.DslMetric;
 import io.opendataagent.model.entity.dsl.DslMetricDimension;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,8 +40,16 @@ public class SemanticDslValidator {
     private static final Set<String> ENUM_CHECK_OPERATORS = Set.of(
             "EQ", "NE", "IN", "NOT_IN"
     );
+    private static final String SAFE_ALIAS_REGEX = "^[a-zA-Z_][a-zA-Z0-9_]*$";
 
     private final IDslMetaDataService metaDataService;
+
+    @Value("${dsl.validator.strict-metric-dimension:false}")
+    private boolean strictMetricDimension = false;
+
+    public void setStrictMetricDimension(boolean strictMetricDimension) {
+        this.strictMetricDimension = strictMetricDimension;
+    }
 
     public ValidationResult validate(SemanticQueryDSL dsl, IntentResult.IntentType intent) {
         List<String> errors = new ArrayList<>();
@@ -53,11 +65,13 @@ public class SemanticDslValidator {
         validateByIntent(dsl, metricCodes, intent, errors);
         String resolvedEntity = validateMetricAndEntity(dsl, metricCodes, errors);
         validateDimensions(dsl, errors);
+        validateTimeDimension(dsl, resolvedEntity, errors);
         validateAttributes(dsl, resolvedEntity, errors);
         validateRequiredMetricDimensions(dsl, metricCodes, errors);
-        warnMetricDimensionCompat(dsl, metricCodes);
+        validateMetricDimensionCompat(dsl, metricCodes, errors);
         validateFilters(dsl, resolvedEntity, errors);
-        validateHaving(dsl, metricCodes, errors);
+        validatePresetFilters(dsl, errors);
+        validateHaving(dsl, metricCodes, resolvedEntity, errors);
         validateOrderBy(dsl, metricCodes, resolvedEntity, errors);
         validateLimit(dsl, errors);
 
@@ -80,8 +94,10 @@ public class SemanticDslValidator {
                 if (metricCodes.isEmpty()) {
                     errors.add("DIMENSION_ANALYSIS意图必须指定metric");
                 }
-                if (dsl.getDimensions() == null || dsl.getDimensions().isEmpty()) {
-                    errors.add("DIMENSION_ANALYSIS意图必须指定至少一个dimension");
+                boolean hasDims = dsl.getDimensions() != null && !dsl.getDimensions().isEmpty();
+                boolean hasTimeDim = dsl.getTimeDimension() != null;
+                if (!hasDims && !hasTimeDim) {
+                    errors.add("DIMENSION_ANALYSIS意图必须指定至少一个dimension或timeDimension");
                 }
             }
             case DETAIL_QUERY -> {
@@ -132,6 +148,47 @@ public class SemanticDslValidator {
         }
     }
 
+    private void validateTimeDimension(SemanticQueryDSL dsl,
+                                       String resolvedEntity,
+                                       List<String> errors) {
+        SemanticTimeDimension td = dsl.getTimeDimension();
+        if (td == null) {
+            return;
+        }
+        String gran = td.resolvedGranularity();
+        if (gran == null || !SemanticTimeDimension.VALID_GRANULARITIES.contains(gran)) {
+            errors.add("timeDimension.granularity 仅支持 DAY/WEEK/MONTH/QUARTER/YEAR: " + td.getGranularity());
+        }
+        String alias = td.resolvedAlias();
+        if (!alias.matches(SAFE_ALIAS_REGEX)) {
+            errors.add("timeDimension.alias 非法标识符: " + alias);
+        }
+        if (isBlank(td.getField())) {
+            DslEntity entity = isBlank(resolvedEntity) ? null : metaDataService.getEntityByCode(resolvedEntity);
+            if (entity != null && !isBlank(entity.getDefaultTimeColumn())) {
+                return;
+            }
+            errors.add("timeDimension.field 不能为空（主实体也未配置 default_time_column）");
+            return;
+        }
+        String field = td.getField().trim();
+        DslDimension dim = field.contains(".") ? null : metaDataService.getDimensionByCode(field);
+        if (dim != null) {
+            if (Boolean.FALSE.equals(dim.getIsQueryable())) {
+                errors.add("时间维度不允许用于查询: " + field);
+            }
+            return;
+        }
+        AttributeLookup lookup = resolveAttribute(field, resolvedEntity);
+        if (lookup.ambiguous()) {
+            errors.add(lookup.ambiguityMessage(field));
+        } else if (lookup.attribute() == null) {
+            errors.add("timeDimension.field 不存在: " + field);
+        } else if (Boolean.FALSE.equals(lookup.attribute().getIsQueryable())) {
+            errors.add("时间属性不允许用于查询: " + field);
+        }
+    }
+
     private void validateAttributes(SemanticQueryDSL dsl,
                                     String resolvedEntity,
                                     List<String> errors) {
@@ -143,10 +200,12 @@ public class SemanticDslValidator {
                 errors.add("属性编码不能为空");
                 continue;
             }
-            DslAttribute attr = findAttribute(attrCode.trim(), resolvedEntity);
-            if (attr == null) {
+            AttributeLookup lookup = resolveAttribute(attrCode.trim(), resolvedEntity);
+            if (lookup.ambiguous()) {
+                errors.add(lookup.ambiguityMessage(attrCode.trim()));
+            } else if (lookup.attribute() == null) {
                 errors.add("属性不存在: " + attrCode);
-            } else if (Boolean.FALSE.equals(attr.getIsQueryable())) {
+            } else if (Boolean.FALSE.equals(lookup.attribute().getIsQueryable())) {
                 errors.add("属性不允许用于查询: " + attrCode);
             }
         }
@@ -185,7 +244,9 @@ public class SemanticDslValidator {
         }
     }
 
-    private void warnMetricDimensionCompat(SemanticQueryDSL dsl, List<String> metricCodes) {
+    private void validateMetricDimensionCompat(SemanticQueryDSL dsl,
+                                               List<String> metricCodes,
+                                               List<String> errors) {
         if (metricCodes.isEmpty() || dsl.getDimensions() == null) {
             return;
         }
@@ -194,8 +255,13 @@ public class SemanticDslValidator {
                 DslMetricDimension relation =
                         metaDataService.getMetricDimension(metricCode, dimCode);
                 if (relation == null) {
-                    log.warn("指标与维度可能不兼容或未配置: metric={}, dimension={}",
-                            metricCode, dimCode);
+                    if (strictMetricDimension) {
+                        errors.add("指标[" + metricCode + "]与维度[" + dimCode
+                                + "]未在 dsl_metric_dimension 中声明兼容关系（严格模式已拦截）");
+                    } else {
+                        log.warn("指标与维度可能不兼容或未配置: metric={}, dimension={}",
+                                metricCode, dimCode);
+                    }
                 }
             }
         }
@@ -225,14 +291,19 @@ public class SemanticDslValidator {
 
             DslDimension dim = null;
             DslAttribute attr = null;
-            if (!filter.isAttributeFilter()) {
+            if (!filter.isAttributeFilter() && !targetCode.contains(".")) {
                 dim = metaDataService.getDimensionByCode(targetCode);
             }
             if (dim == null) {
                 String attrCode = !isBlank(filter.getAttribute())
                         ? filter.getAttribute().trim()
                         : targetCode;
-                attr = findAttribute(attrCode, resolvedEntity);
+                AttributeLookup lookup = resolveAttribute(attrCode, resolvedEntity);
+                if (lookup.ambiguous()) {
+                    errors.add(lookup.ambiguityMessage(attrCode));
+                    continue;
+                }
+                attr = lookup.attribute();
                 if (attr != null && Boolean.FALSE.equals(attr.getIsQueryable())) {
                     errors.add("属性不允许用于过滤: " + attrCode);
                     continue;
@@ -309,8 +380,26 @@ public class SemanticDslValidator {
         return List.of(filter.getValue().trim());
     }
 
+    private void validatePresetFilters(SemanticQueryDSL dsl, List<String> errors) {
+        if (dsl.getPresetFilters() == null || dsl.getPresetFilters().isEmpty()) {
+            return;
+        }
+        for (String filterCode : dsl.getPresetFilters()) {
+            if (isBlank(filterCode)) {
+                continue;
+            }
+            DslFilter f = metaDataService.getFilterByCode(filterCode.trim());
+            if (f == null) {
+                errors.add("命名业务过滤规则不存在: " + filterCode);
+            } else if (f.isRowPermissionScope()) {
+                errors.add("行级权限过滤规则由系统自动注入，禁止在 presetFilters 中手动指定: " + filterCode);
+            }
+        }
+    }
+
     private void validateHaving(SemanticQueryDSL dsl,
                                 List<String> metricCodes,
+                                String resolvedEntity,
                                 List<String> errors) {
         if (dsl.getHaving() == null || dsl.getHaving().isEmpty()) {
             return;
@@ -323,9 +412,16 @@ public class SemanticDslValidator {
             if (h == null) {
                 continue;
             }
-            if (isBlank(h.getMetric())
-                    || metaDataService.getMetricByCode(h.getMetric().trim()) == null) {
+            DslMetric havingMetric = isBlank(h.getMetric())
+                    ? null
+                    : metaDataService.getMetricByCode(h.getMetric().trim());
+            if (havingMetric == null) {
                 errors.add("HAVING 指标不存在: " + h.getMetric());
+            } else if (resolvedEntity != null
+                    && !isBlank(havingMetric.getEntityCode())
+                    && !resolvedEntity.equals(havingMetric.getEntityCode())) {
+                errors.add("HAVING 指标[" + h.getMetric().trim() + "]属于实体["
+                        + havingMetric.getEntityCode() + "]，与主实体[" + resolvedEntity + "]不一致");
             }
             String op = h.getOperator() == null
                     ? ""
@@ -352,6 +448,27 @@ public class SemanticDslValidator {
         if (dsl.getOrderBy() == null || dsl.getOrderBy().isEmpty()) {
             return;
         }
+        boolean isAggregateQuery = !metricCodes.isEmpty();
+        Set<String> allowedAggregateOrderFields = new HashSet<>(metricCodes);
+        if (dsl.getDimensions() != null) {
+            dsl.getDimensions().stream()
+                    .filter(d -> !isBlank(d))
+                    .map(String::trim)
+                    .forEach(allowedAggregateOrderFields::add);
+        }
+        if (dsl.getAttributes() != null) {
+            dsl.getAttributes().stream()
+                    .filter(a -> !isBlank(a))
+                    .map(String::trim)
+                    .forEach(allowedAggregateOrderFields::add);
+        }
+        if (dsl.getTimeDimension() != null) {
+            allowedAggregateOrderFields.add(dsl.getTimeDimension().resolvedAlias());
+            if (!isBlank(dsl.getTimeDimension().getField())) {
+                allowedAggregateOrderFields.add(dsl.getTimeDimension().getField().trim());
+            }
+        }
+
         for (SemanticOrderBy orderBy : dsl.getOrderBy()) {
             if (orderBy == null) {
                 continue;
@@ -367,11 +484,33 @@ public class SemanticDslValidator {
                 continue;
             }
             String field = orderBy.getField().trim();
-            boolean validField = metricCodes.contains(field)
-                    || metaDataService.getMetricByCode(field) != null
-                    || metaDataService.getDimensionByCode(field) != null
-                    || findAttribute(field, resolvedEntity) != null;
-            if (!validField) {
+            if (isAggregateQuery) {
+                if (allowedAggregateOrderFields.contains(field)) {
+                    continue;
+                }
+                boolean knownMetadata = metaDataService.getMetricByCode(field) != null
+                        || metaDataService.getDimensionByCode(field) != null
+                        || resolveAttribute(field, resolvedEntity).attribute() != null;
+                if (knownMetadata) {
+                    errors.add("聚合查询的 ORDER BY 字段[" + field + "]必须在已选指标、分组维度或时间维度中");
+                } else {
+                    errors.add("排序字段不存在: " + field);
+                }
+                continue;
+            }
+
+            if (dsl.getTimeDimension() != null
+                    && (field.equals(dsl.getTimeDimension().resolvedAlias())
+                    || field.equals(dsl.getTimeDimension().getField()))) {
+                continue;
+            }
+            if (!field.contains(".") && metaDataService.getDimensionByCode(field) != null) {
+                continue;
+            }
+            AttributeLookup lookup = resolveAttribute(field, resolvedEntity);
+            if (lookup.ambiguous()) {
+                errors.add(lookup.ambiguityMessage(field));
+            } else if (lookup.attribute() == null) {
                 errors.add("排序字段不存在: " + field);
             }
         }
@@ -396,36 +535,87 @@ public class SemanticDslValidator {
         return dimMap;
     }
 
-    private DslAttribute findAttribute(String attrCode, String preferredEntity) {
-        if (!isBlank(preferredEntity)) {
-            List<DslAttribute> attrs = metaDataService.getAttributesByEntityCode(preferredEntity);
+    /**
+     * Resolves an attribute reference supporting both {@code entity.attribute} and bare {@code attribute}.
+     * Detects cross-table duplicate attribute codes when unqualified.
+     */
+    private AttributeLookup resolveAttribute(String attrRef, String preferredEntity) {
+        if (isBlank(attrRef)) {
+            return new AttributeLookup(null, List.of());
+        }
+        String trimmed = attrRef.trim();
+        int dot = trimmed.indexOf('.');
+        if (dot > 0 && dot < trimmed.length() - 1) {
+            String explicitEntity = trimmed.substring(0, dot).trim();
+            String bareCode = trimmed.substring(dot + 1).trim();
+            List<DslAttribute> attrs = metaDataService.getAttributesByEntityCode(explicitEntity);
             if (attrs != null) {
                 for (DslAttribute a : attrs) {
-                    if (a != null && attrCode.equals(a.getAttributeCode())) {
-                        return a;
+                    if (a != null && bareCode.equals(a.getAttributeCode())) {
+                        return new AttributeLookup(a, List.of(explicitEntity));
                     }
                 }
             }
+            return new AttributeLookup(null, List.of());
+        }
+
+        List<DslAttribute> matches = new ArrayList<>();
+        Set<String> visitedEntities = new LinkedHashSet<>();
+        if (!isBlank(preferredEntity)) {
+            visitedEntities.add(preferredEntity);
+            collectMatchingAttributes(preferredEntity, trimmed, matches);
         }
         List<DslEntity> allEntities = metaDataService.getAllEntities();
         if (allEntities != null) {
             for (DslEntity entity : allEntities) {
                 if (entity == null || isBlank(entity.getEntityCode())
-                        || entity.getEntityCode().equals(preferredEntity)) {
+                        || !visitedEntities.add(entity.getEntityCode())) {
                     continue;
                 }
-                List<DslAttribute> attrs =
-                        metaDataService.getAttributesByEntityCode(entity.getEntityCode());
-                if (attrs != null) {
-                    for (DslAttribute a : attrs) {
-                        if (a != null && attrCode.equals(a.getAttributeCode())) {
-                            return a;
-                        }
-                    }
-                }
+                collectMatchingAttributes(entity.getEntityCode(), trimmed, matches);
             }
         }
-        return null;
+        if (matches.isEmpty()) {
+            return new AttributeLookup(null, List.of());
+        }
+        if (matches.size() == 1) {
+            return new AttributeLookup(matches.get(0), List.of(matches.get(0).getEntityCode()));
+        }
+        List<String> entityCodes = matches.stream()
+                .map(DslAttribute::getEntityCode)
+                .distinct()
+                .toList();
+        if (entityCodes.size() > 1) {
+            return new AttributeLookup(null, entityCodes);
+        }
+        return new AttributeLookup(matches.get(0), entityCodes);
+    }
+
+    private void collectMatchingAttributes(String entityCode,
+                                           String bareAttrCode,
+                                           List<DslAttribute> matches) {
+        List<DslAttribute> attrs = metaDataService.getAttributesByEntityCode(entityCode);
+        if (attrs == null) {
+            return;
+        }
+        for (DslAttribute a : attrs) {
+            if (a != null && bareAttrCode.equals(a.getAttributeCode())) {
+                matches.add(a);
+                return;
+            }
+        }
+    }
+
+    private record AttributeLookup(DslAttribute attribute, List<String> matchedEntities) {
+        boolean ambiguous() {
+            return attribute == null && matchedEntities != null && matchedEntities.size() > 1;
+        }
+
+        String ambiguityMessage(String attrCode) {
+            return "属性编码存在跨表歧义[" + attrCode + "]，属于多个实体" + matchedEntities
+                    + "，请使用 entity.attribute 格式明确指定（例如 "
+                    + matchedEntities.get(0) + "." + attrCode + "）";
+        }
     }
 
     private boolean isBlank(String value) {

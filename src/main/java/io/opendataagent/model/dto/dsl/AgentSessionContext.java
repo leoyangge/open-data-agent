@@ -14,6 +14,21 @@ import java.util.Map;
 @Data
 public class AgentSessionContext {
 
+    /** 会话 ID（供 Bad Case 记录溯源） */
+    private String sessionId;
+
+    /** 业务域过滤（可选，如 manufacturing） */
+    private String domainCode;
+
+    /** 路由到的业务数据源编码（默认 default） */
+    private String datasourceCode;
+
+    /** 行级权限上下文参数（如 plantArea / tenantId） */
+    private Map<String, String> userContext;
+
+    /** 当前子问题原文 */
+    private String question;
+
     /** 意图类型名，如 METRIC_QUERY */
     private String intent;
 

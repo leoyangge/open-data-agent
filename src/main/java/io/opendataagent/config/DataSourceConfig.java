@@ -1,8 +1,10 @@
 package io.opendataagent.config;
 
 import com.zaxxer.hikari.HikariDataSource;
+import io.opendataagent.enums.SqlDialect;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -51,19 +53,23 @@ public class DataSourceConfig {
     @Bean(name = "businessDataSource")
     public HikariDataSource businessDataSource(
             @Qualifier("metaDataSourceProperties") DataSourceProperties metaProps,
-            BusinessDataSourceProperties bizProps) {
-        String url = StringUtils.hasText(bizProps.getUrl())
-                ? bizProps.getUrl().trim()
-                : metaProps.getUrl();
+            BusinessDataSourceProperties bizProps,
+            @Value("${dsl.translator.dialect:postgresql}") String configuredDialect) {
+        boolean hasCustomUrl = StringUtils.hasText(bizProps.getUrl());
+        String url = hasCustomUrl ? bizProps.getUrl().trim() : metaProps.getUrl();
         String username = StringUtils.hasText(bizProps.getUsername())
                 ? bizProps.getUsername().trim()
                 : metaProps.getUsername();
         String password = bizProps.getPassword() != null && !bizProps.getPassword().isEmpty()
                 ? bizProps.getPassword()
                 : metaProps.getPassword();
+
+        SqlDialect fallbackDialect = SqlDialect.fromValue(configuredDialect);
+        SqlDialect bizDialect = SqlDialect.detectFromJdbcUrl(url, fallbackDialect);
+
         String driver = StringUtils.hasText(bizProps.getDriverClassName())
                 ? bizProps.getDriverClassName().trim()
-                : metaProps.determineDriverClassName();
+                : (hasCustomUrl ? null : metaProps.determineDriverClassName());
 
         HikariDataSource ds = new HikariDataSource();
         ds.setPoolName("business-readonly-pool");
@@ -77,15 +83,11 @@ public class DataSourceConfig {
         ds.setMaximumPoolSize(Math.max(1, bizProps.getMaximumPoolSize()));
 
         int timeoutMs = Math.max(1000, bizProps.getStatementTimeoutMs());
-        if (bizProps.isReadOnly()) {
-            ds.setConnectionInitSql(
-                    "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = " + timeoutMs);
-        } else {
-            ds.setConnectionInitSql("SET statement_timeout = " + timeoutMs);
-        }
+        ds.setConnectionInitSql(bizDialect.buildConnectionInitSql(bizProps.isReadOnly(), timeoutMs));
 
-        log.info("[DataSource] Initialized isolated business datasource: pool={}, readOnly={}, maxPool={}, timeoutMs={}, maxRows={}",
-                ds.getPoolName(), bizProps.isReadOnly(), ds.getMaximumPoolSize(), timeoutMs, bizProps.getMaxRows());
+        log.info("[DataSource] Initialized isolated business datasource: pool={}, dialect={}, readOnly={}, maxPool={}, timeoutMs={}, maxRows={}",
+                ds.getPoolName(), bizDialect.getDisplayName(), bizProps.isReadOnly(),
+                ds.getMaximumPoolSize(), timeoutMs, bizProps.getMaxRows());
         return ds;
     }
 

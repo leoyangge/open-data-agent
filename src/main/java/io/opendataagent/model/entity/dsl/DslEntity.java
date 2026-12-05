@@ -13,12 +13,23 @@ public class DslEntity {
     private String entityCode;
     private String entityName;
     private String entityType;
+    private String datasourceCode;
+    private String domainCode;
     private String physicalTable;
     private String primaryKey;
+    private String defaultTimeColumn;
     private String description;
     private Boolean isDeleted;
     private String creator;
     private Long createdDt;
     private String lastEditor;
     private Long lastEditedDt;
+
+    public String resolvedDatasourceCode() {
+        return (datasourceCode == null || datasourceCode.isBlank()) ? "default" : datasourceCode.trim();
+    }
+
+    public String resolvedDomainCode() {
+        return (domainCode == null || domainCode.isBlank()) ? "default" : domainCode.trim();
+    }
 }

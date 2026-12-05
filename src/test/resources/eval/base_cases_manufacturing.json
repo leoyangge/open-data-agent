@@ -1,0 +1,380 @@
+[
+  {
+    "id": "BC-01",
+    "name": "单指标全厂总产量汇总",
+    "question": "总产量是多少？",
+    "intent": "METRIC_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": [],
+      "filters": []
+    },
+    "expectedPgContains": [
+      "SELECT SUM(work_orders.actual_qty) AS \"total_output\"",
+      "FROM \"work_orders\"",
+      "LIMIT 1000"
+    ],
+    "expectedMysqlContains": [
+      "SELECT SUM(work_orders.actual_qty) AS `total_output`",
+      "FROM `work_orders`",
+      "LIMIT 1000"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-02",
+    "name": "跨2跳BFS关联按车间对比多指标",
+    "question": "按车间对比总产量和良品率",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": true,
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["total_output", "yield_rate"],
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "orderBy": [{"field": "total_output", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "LEFT JOIN \"production_lines\" ON work_orders.line_id = production_lines.id",
+      "LEFT JOIN \"workshops\" ON production_lines.workshop_id = workshops.id",
+      "GROUP BY \"workshops\".\"workshop_name\"",
+      "ORDER BY \"total_output\" DESC"
+    ],
+    "expectedMysqlContains": [
+      "LEFT JOIN `production_lines` ON work_orders.line_id = production_lines.id",
+      "LEFT JOIN `workshops` ON production_lines.workshop_id = workshops.id",
+      "GROUP BY `workshops`.`workshop_name`",
+      "ORDER BY `total_output` DESC"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-03",
+    "name": "枚举值物理映射过滤(白班+已延期)",
+    "question": "白班已延期的工单数量是多少？",
+    "intent": "METRIC_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "work_order_count",
+      "entity": "work_order",
+      "filters": [
+        {"dimension": "shift", "value": "白班"},
+        {"dimension": "order_status", "value": "已延期"}
+      ]
+    },
+    "expectedPgContains": [
+      "WHERE work_orders.shift = ? AND work_orders.status = ?"
+    ],
+    "expectedMysqlContains": [
+      "WHERE work_orders.shift = ? AND work_orders.status = ?"
+    ],
+    "expectedParams": ["DAY", "DELAYED"]
+  },
+  {
+    "id": "BC-04",
+    "name": "多值IN过滤与数值BETWEEN强类型转换",
+    "question": "东厂区和西厂区产量在300到500之间的工单总产量",
+    "intent": "METRIC_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "filters": [
+        {"dimension": "plant_area", "operator": "IN", "values": ["东厂区", "西厂区"]},
+        {"attribute": "actual_qty", "operator": "BETWEEN", "values": ["300", "500"]}
+      ]
+    },
+    "expectedPgContains": [
+      "workshops.plant_area IN (?, ?)",
+      "work_orders.actual_qty BETWEEN ? AND ?"
+    ],
+    "expectedMysqlContains": [
+      "workshops.plant_area IN (?, ?)",
+      "work_orders.actual_qty BETWEEN ? AND ?"
+    ],
+    "expectedParams": ["EAST_PLANT", "WEST_PLANT", 300, 500]
+  },
+  {
+    "id": "BC-05",
+    "name": "按月时间粒度趋势查询(PG DATE_TRUNC vs MySQL DATE_FORMAT)",
+    "question": "按月查看总产量趋势",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "timeDimension": {"field": "work_order.order_date", "granularity": "MONTH", "alias": "time_bucket"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\"",
+      "GROUP BY CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE)",
+      "ORDER BY \"time_bucket\" ASC"
+    ],
+    "expectedMysqlContains": [
+      "DATE_FORMAT(`work_orders`.`order_date`, '%Y-%m-01') AS `time_bucket`",
+      "GROUP BY DATE_FORMAT(`work_orders`.`order_date`, '%Y-%m-01')",
+      "ORDER BY `time_bucket` ASC"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-06",
+    "name": "按天时间粒度+车间组合维度趋势",
+    "question": "按天统计各车间停机时长",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": true,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_downtime",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "timeDimension": {"field": "order_date", "granularity": "DAY"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "CAST(DATE_TRUNC('day', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\"",
+      "GROUP BY CAST(DATE_TRUNC('day', \"work_orders\".\"order_date\") AS DATE), \"workshops\".\"workshop_name\""
+    ],
+    "expectedMysqlContains": [
+      "DATE_FORMAT(`work_orders`.`order_date`, '%Y-%m-%d') AS `time_bucket`",
+      "GROUP BY DATE_FORMAT(`work_orders`.`order_date`, '%Y-%m-%d'), `workshops`.`workshop_name`"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-07",
+    "name": "聚合后HAVING阈值筛选+TopN排名",
+    "question": "停机时长超过50分钟的产线排名前3",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": true,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_downtime",
+      "entity": "work_order",
+      "dimensions": ["line_name"],
+      "having": [{"metric": "total_downtime", "operator": "GT", "value": "50"}],
+      "orderBy": [{"field": "total_downtime", "direction": "DESC"}],
+      "limit": 3
+    },
+    "expectedPgContains": [
+      "HAVING SUM(work_orders.downtime_minutes) > ?",
+      "ORDER BY \"total_downtime\" DESC LIMIT 3"
+    ],
+    "expectedMysqlContains": [
+      "HAVING SUM(work_orders.downtime_minutes) > ?",
+      "ORDER BY `total_downtime` DESC LIMIT 3"
+    ],
+    "expectedParams": [50]
+  },
+  {
+    "id": "BC-08",
+    "name": "明细列表查询+LIKE过滤+entity.attribute消歧",
+    "question": "列出名称包含电池且产线运行中的生产工单明细",
+    "intent": "DETAIL_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "entity": "work_order",
+      "attributes": ["order_no", "product_name", "actual_qty", "work_order.status"],
+      "dimensions": ["line_name"],
+      "filters": [
+        {"attribute": "product_name", "operator": "LIKE", "value": "电池"},
+        {"attribute": "production_line.status", "operator": "EQ", "value": "ACTIVE"}
+      ],
+      "orderBy": [{"field": "actual_qty", "direction": "DESC"}],
+      "limit": 20
+    },
+    "expectedPgContains": [
+      "FROM \"work_orders\"",
+      "LEFT JOIN \"production_lines\"",
+      "work_orders.product_name LIKE ?",
+      "production_lines.status = ?",
+      "ORDER BY \"work_orders\".\"actual_qty\" DESC LIMIT 20"
+    ],
+    "expectedMysqlContains": [
+      "FROM `work_orders`",
+      "LEFT JOIN `production_lines`",
+      "work_orders.product_name LIKE ?",
+      "production_lines.status = ?",
+      "ORDER BY `work_orders`.`actual_qty` DESC LIMIT 20"
+    ],
+    "expectedParams": ["ACTIVE", "%电池%"]
+  },
+  {
+    "id": "BC-09",
+    "name": "负向用例-1:N扇出关联拦截防重复求和",
+    "question": "按工单状态统计设备总额定产能(1:N扇出)",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "expectEnrichErrorContains": "扇出",
+    "dsl": {
+      "metric": "workshop_budget_sum",
+      "entity": "workshop",
+      "dimensions": ["line_name"]
+    }
+  },
+  {
+    "id": "BC-10",
+    "name": "负向用例-跨表同名属性未限定entity直接拦截",
+    "question": "列出status为ACTIVE的工单明细(未指定哪张表的status)",
+    "intent": "DETAIL_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": false,
+    "expectedValidationErrorContains": "跨表歧义",
+    "dsl": {
+      "entity": "work_order",
+      "attributes": ["order_no", "status"]
+    }
+  },
+  {
+    "id": "BC-11",
+    "name": "负向用例-聚合查询ORDER BY引用未分组列拦截",
+    "question": "按车间统计总产量并按班次排序",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": false,
+    "expectedValidationErrorContains": "ORDER BY 字段",
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "orderBy": [{"field": "shift", "direction": "ASC"}]
+    }
+  },
+  {
+    "id": "BC-12",
+    "name": "负向用例-严格白名单模式拦截未声明的指标维度组合",
+    "question": "按设备状态统计总产量(未声明兼容)",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": true,
+    "expectValid": false,
+    "expectedValidationErrorContains": "严格模式已拦截",
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["equipment_status"]
+    }
+  },
+  {
+    "id": "BC-13",
+    "name": "负向用例-HAVING引用跨实体指标拦截",
+    "question": "总产量查询中用设备数量做HAVING过滤",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": false,
+    "expectedValidationErrorContains": "HAVING 指标",
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "having": [{"metric": "equipment_count", "operator": "GT", "value": "2"}]
+    }
+  },
+  {
+    "id": "BC-14",
+    "name": "负向用例-非法枚举过滤值拦截",
+    "question": "查询不存在的班次产量",
+    "intent": "METRIC_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": false,
+    "expectedValidationErrorContains": "过滤值不存在",
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "filters": [{"dimension": "shift", "value": "MIDNIGHT_UNKNOWN"}]
+    }
+  },
+  {
+    "id": "BC-15",
+    "name": "v0.2.0-同实体双指标并列(含指标级filter_expression转ANSI CASE WHEN)",
+    "question": "按车间对比总产量和已完工产量",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["total_output", "completed_output"],
+      "entity": "work_order",
+      "dimensions": ["workshop_name"]
+    },
+    "expectedPgContains": [
+      "SUM(work_orders.actual_qty) AS \"total_output\"",
+      "SUM(CASE WHEN (work_orders.status = 'COMPLETED') THEN work_orders.actual_qty END) AS \"completed_output\""
+    ],
+    "expectedMysqlContains": [
+      "SUM(work_orders.actual_qty) AS `total_output`",
+      "SUM(CASE WHEN (work_orders.status = 'COMPLETED') THEN work_orders.actual_qty END) AS `completed_output`"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-16",
+    "name": "v0.2.0-省略timeDimension.field自动回退主实体default_time_column",
+    "question": "按月统计总产量趋势",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "timeDimension": {"granularity": "MONTH"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\""
+    ],
+    "expectedMysqlContains": [
+      "DATE_FORMAT(`work_orders`.`order_date`, '%Y-%m-01') AS `time_bucket`"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-17",
+    "name": "v0.2.0-命名业务规则presetFilters(异常工单)",
+    "question": "异常工单有多少单？",
+    "intent": "METRIC_QUERY",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "work_order_count",
+      "entity": "work_order",
+      "presetFilters": ["abnormal_work_order"]
+    },
+    "expectedPgContains": [
+      "WHERE (work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60)"
+    ],
+    "expectedMysqlContains": [
+      "WHERE (work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60)"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-18",
+    "name": "v0.2.0-行级权限ROW_PERMISSION参数化绑定(:user.plantArea)",
+    "question": "东厂区主任查询各车间总产量",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "enablePlantRls": true,
+    "userContext": {"plantArea": "EAST_PLANT"},
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"]
+    },
+    "expectedPgContains": [
+      "WHERE (workshops.plant_area = ?)"
+    ],
+    "expectedMysqlContains": [
+      "WHERE (workshops.plant_area = ?)"
+    ],
+    "expectedParams": ["EAST_PLANT"]
+  }
+]

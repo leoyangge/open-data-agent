@@ -209,11 +209,12 @@
 <header>
     <div class="brand">
         <span>Open Data Agent</span>
-        <span class="badge">v0.1.0 · Semantic NL2SQL + A2A</span>
+        <span class="badge">v0.2.0 · Semantic NL2SQL + A2A</span>
         <span id="sessionLabel" style="font-size:12px;color:var(--muted);font-weight:400;"></span>
     </div>
     <div class="toolbar">
-        <input id="apiKeyInput" class="api-key" type="password" placeholder="Optional X-API-KEY" onchange="saveApiKey()">
+        <input id="apiKeyInput" class="api-key" type="password" placeholder="Optional X-API-KEY" onchange="saveApiKey(); loadMetadataSuggestions();">
+        <button class="btn" onclick="toggleDrawer('metadata')">Metadata</button>
         <button class="btn" onclick="toggleDrawer('trace')">Traces</button>
         <button class="btn" onclick="toggleDrawer('memory')">Memory</button>
         <button class="btn" onclick="newSession()">New Session</button>
@@ -222,12 +223,8 @@
 
 <main>
     <section class="chat-pane">
-        <div class="quick-bar">
-            <span class="chip" onclick="askPreset('总成交额是多少？')">总成交额是多少？</span>
-            <span class="chip" onclick="askPreset('各地区销售额对比')">各地区销售额对比</span>
-            <span class="chip" onclick="askPreset('哪个品类销量最高？')">哪个品类销量最高？</span>
-            <span class="chip" onclick="askPreset('列出VIP客户金额大于1500的订单明细')">VIP 客户大额订单明细</span>
-            <span class="chip" onclick="askPreset('那华北地区呢？')">追问：那华北地区呢？</span>
+        <div id="quickBar" class="quick-bar">
+            <span style="font-size:12px;color:var(--muted);">Loading suggested questions from DSL metadata...</span>
         </div>
         <div id="messages" class="messages"></div>
         <div class="composer">
@@ -462,7 +459,17 @@
         const body = document.getElementById('drawerBody');
         body.innerHTML = 'Loading...';
 
-        if (type === 'trace') {
+        if (type === 'metadata') {
+            title.textContent = 'Semantic DSL Metadata';
+            const resp = await fetch('/api/v1/metadata/overview', { headers: apiHeaders() });
+            const data = await resp.json();
+            body.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:10px;">
+                <button class="btn btn-primary" onclick="triggerReindex(false)">Seed Missing Embeddings</button>
+                <button class="btn" onclick="triggerReindex(true)">Force Reindex All</button>
+            </div>
+            <div id="reindexStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
+            <pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        } else if (type === 'trace') {
             title.textContent = 'Recent Traces';
             const resp = await fetch('/api/v1/traces', { headers: apiHeaders() });
             const list = await resp.json();
@@ -496,6 +503,50 @@
         document.getElementById('sideDrawer').classList.remove('open');
         currentDrawer = null;
     }
+
+    async function loadMetadataSuggestions() {
+        const bar = document.getElementById('quickBar');
+        try {
+            const resp = await fetch('/api/v1/metadata/overview', { headers: apiHeaders() });
+            if (!resp.ok) {
+                bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">Configure X-API-KEY or ask any question below.</span>';
+                return;
+            }
+            const data = await resp.json();
+            const questions = Array.isArray(data.suggestedQuestions) ? data.suggestedQuestions : [];
+            if (questions.length === 0) {
+                bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">No DSL metadata loaded yet. Populate dsl_* tables to enable semantic queries.</span>';
+                return;
+            }
+            bar.innerHTML = '';
+            questions.forEach(q => {
+                const chip = document.createElement('span');
+                chip.className = 'chip';
+                chip.textContent = q;
+                chip.onclick = () => askPreset(q);
+                bar.appendChild(chip);
+            });
+        } catch (err) {
+            bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">Ask any question about your business data below.</span>';
+        }
+    }
+
+    async function triggerReindex(force) {
+        const status = document.getElementById('reindexStatus');
+        if (status) status.textContent = 'Reindexing embeddings...';
+        try {
+            const resp = await fetch(`/api/v1/metadata/reindex?force=${force}`, {
+                method: 'POST',
+                headers: apiHeaders()
+            });
+            const data = await resp.json();
+            if (status) status.textContent = 'Done: ' + JSON.stringify(data.seeded || data);
+        } catch (err) {
+            if (status) status.textContent = 'Reindex error: ' + err.message;
+        }
+    }
+
+    loadMetadataSuggestions();
 </script>
 </body>
 </html>

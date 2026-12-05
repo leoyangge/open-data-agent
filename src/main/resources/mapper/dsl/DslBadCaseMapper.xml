@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.dsl.DslBadCaseMapper">
+    <insert id="insertBadCase" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO dsl_bad_case
+            (session_id, question, intent, dsl_json, generated_sql, failure_stage, failure_reason, status)
+        VALUES
+            (#{sessionId}, #{question}, #{intent}, #{dslJson}, #{generatedSql}, #{failureStage}, #{failureReason}, #{status})
+    </insert>
+    <select id="selectById" resultType="io.opendataagent.model.entity.dsl.DslBadCase">
+        SELECT id, session_id, question, intent, dsl_json, generated_sql,
+               failure_stage, failure_reason, status, corrected_dsl,
+               reviewed_by, reviewed_at, created_at
+        FROM dsl_bad_case
+        WHERE id = #{id}
+    </select>
+    <select id="selectByStatus" resultType="io.opendataagent.model.entity.dsl.DslBadCase">
+        SELECT id, session_id, question, intent, dsl_json, generated_sql,
+               failure_stage, failure_reason, status, corrected_dsl,
+               reviewed_by, reviewed_at, created_at
+        FROM dsl_bad_case
+        <where>
+            <if test="status != null and status != ''">
+                status = #{status}
+            </if>
+        </where>
+        ORDER BY created_at DESC
+        LIMIT #{limit}
+    </select>
+    <select id="countByStatus" resultType="long">
+        SELECT COUNT(*) FROM dsl_bad_case WHERE status = #{status}
+    </select>
+    <update id="updateReviewStatus">
+        UPDATE dsl_bad_case
+        SET status = #{status},
+            corrected_dsl = #{correctedDsl},
+            reviewed_by = #{reviewedBy},
+            reviewed_at = now()
+        WHERE id = #{id}
+    </update>
+</mapper>

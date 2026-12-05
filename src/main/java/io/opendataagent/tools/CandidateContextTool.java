@@ -28,19 +28,31 @@ public class CandidateContextTool {
         context.append("可用指标:\n");
         if (candidate.getMetrics() != null) {
             candidate.getMetrics().forEach(m -> context.append("- ").append(m.getMetricCode())
-                    .append("(").append(m.getMetricName()).append("): ")
+                    .append("(").append(m.getMetricName()).append(")")
+                    .append(" [entity=").append(m.getEntityCode()).append("]: ")
                     .append(m.getDescription()).append("\n"));
         }
         context.append("\n可用维度:\n");
         if (candidate.getDimensions() != null) {
             candidate.getDimensions().forEach(d -> context.append("- ").append(d.getDimensionCode())
-                    .append("(").append(d.getDimensionName()).append("): ")
+                    .append("(").append(d.getDimensionName()).append(")")
+                    .append(" [entity=").append(d.getEntityCode()).append("]: ")
                     .append(d.getDescription()).append("\n"));
         }
         context.append("\n可用实体:\n");
         if (candidate.getEntities() != null) {
-            candidate.getEntities().forEach(e -> context.append("- ").append(e.getEntityCode())
-                    .append("(").append(e.getEntityName()).append(")\n"));
+            candidate.getEntities().forEach(e -> {
+                context.append("- ").append(e.getEntityCode())
+                        .append("(").append(e.getEntityName()).append(")");
+                if (e.getDefaultTimeColumn() != null && !e.getDefaultTimeColumn().isBlank()) {
+                    context.append(" [defaultTime=").append(e.getDefaultTimeColumn()).append("]");
+                }
+                if (e.getDatasourceCode() != null && !e.getDatasourceCode().isBlank()
+                        && !"default".equalsIgnoreCase(e.getDatasourceCode())) {
+                    context.append(" [datasource=").append(e.getDatasourceCode()).append("]");
+                }
+                context.append("\n");
+            });
         }
         context.append("\n维度值:\n");
         if (candidate.getDimensionValues() != null) {
@@ -66,6 +78,29 @@ public class CandidateContextTool {
                             .append(a.getAttributeCode())
                             .append("(").append(a.getAttributeName())
                             .append(", ").append(a.getDataType()).append(")\n"));
+        }
+        if (candidate.getNamedFilters() != null && !candidate.getNamedFilters().isEmpty()) {
+            context.append("\n可用命名业务过滤规则（可在 presetFilters 中直接引用 filter_code）:\n");
+            candidate.getNamedFilters().forEach(f -> {
+                if (f != null && f.getFilterCode() != null) {
+                    context.append("- ").append(f.getFilterCode())
+                            .append("(").append(f.getFilterName()).append(")")
+                            .append(" [entity=").append(f.getEntityCode()).append("]: ")
+                            .append(f.getDescription()).append("\n");
+                }
+            });
+        }
+        if (candidate.getGoldenCases() != null && !candidate.getGoldenCases().isEmpty()) {
+            context.append("\n参考范例（Golden Case，仅作结构与口径参考，需按当前问题调整过滤/排序条件）:\n");
+            candidate.getGoldenCases().forEach(gc -> {
+                if (gc != null && gc.getQuestion() != null && gc.getDslJson() != null) {
+                    context.append("- 问「").append(gc.getQuestion()).append("」");
+                    if (gc.getIntent() != null && !gc.getIntent().isBlank()) {
+                        context.append(" [").append(gc.getIntent()).append("]");
+                    }
+                    context.append(" → ").append(gc.getDslJson()).append("\n");
+                }
+            });
         }
         return context.toString();
     }

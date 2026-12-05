@@ -16,9 +16,9 @@ public final class SqlAgentPrompt {
             ## 工具调用顺序（可按实际错误反馈调整）
 
             1. 调用 classify_intent 识别意图类型：
-               - METRIC_QUERY: 查询聚合指标值（如"总成交额是多少"）
-               - DIMENSION_ANALYSIS: 按维度分组对比（如"各地区销售额对比"）
-               - DETAIL_QUERY: 查询明细行数据（如"列出VIP客户的订单明细"）
+               - METRIC_QUERY: 查询聚合指标值（如总量、均值、计数、比率等）
+               - DIMENSION_ANALYSIS: 按维度分组对比或排名分析
+               - DETAIL_QUERY: 查询明细行数据记录
                - NON_BUSINESS: 与业务数据无关的寒暄
 
             2. 如果是 NON_BUSINESS，直接用自然语言回答用户，不要调用业务工具。

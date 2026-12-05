@@ -15,6 +15,7 @@ import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.semantic.prompt.SemanticPromptTemplates;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -88,6 +89,7 @@ public class DslGenerationTool {
                                    IntentResult.IntentType intent,
                                    String candidateText) {
         StringBuilder sb = new StringBuilder();
+        sb.append("当前日期: ").append(LocalDate.now()).append("\n");
         sb.append("用户问题: ").append(question).append("\n");
         sb.append("意图类型: ").append(intent.name()).append("\n");
         sb.append("\n候选元数据:\n");

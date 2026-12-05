@@ -19,15 +19,29 @@ public abstract class AbstractDslTranslator implements DslTranslator {
                 || dsl.getMainPhysicalTable().isEmpty()) {
             throw new IllegalArgumentException("富化DSL缺少主表，无法翻译SQL");
         }
-        if (dsl.getSelectColumns() == null || dsl.getSelectColumns().isEmpty()) {
+        boolean hasSelectCols = dsl.getSelectColumns() != null && !dsl.getSelectColumns().isEmpty();
+        boolean hasTimeBucket = dsl.getTimeBucket() != null;
+        if (!hasSelectCols && !hasTimeBucket) {
             throw new IllegalArgumentException("富化DSL缺少SELECT列，无法翻译SQL");
         }
 
         StringBuilder sql = new StringBuilder();
         List<Object> parameters = new ArrayList<>();
 
+        String timeBucketExpr = null;
+        List<String> selectParts = new ArrayList<>();
+        if (hasTimeBucket) {
+            EnrichedQueryDSL.TimeBucket tb = dsl.getTimeBucket();
+            timeBucketExpr = formatTimeBucket(
+                    quoteIdentifier(tb.getPhysicalColumn()), tb.getGranularity());
+            selectParts.add(timeBucketExpr + " AS " + quoteIdentifier(tb.getAlias()));
+        }
+        if (hasSelectCols) {
+            selectParts.add(buildSelectClause(dsl.getSelectColumns()));
+        }
+
         sql.append("SELECT ");
-        sql.append(buildSelectClause(dsl.getSelectColumns()));
+        sql.append(String.join(", ", selectParts));
         sql.append(" FROM ");
         sql.append(quoteIdentifier(dsl.getMainPhysicalTable()));
 
@@ -43,11 +57,18 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             sql.append(appendParameterizedConditions(wheres, parameters));
         }
 
+        List<String> groupByParts = new ArrayList<>();
+        if (timeBucketExpr != null && !dsl.isDetailQuery()) {
+            groupByParts.add(timeBucketExpr);
+        }
         if (dsl.getGroupBy() != null && !dsl.getGroupBy().isEmpty()) {
-            sql.append(" GROUP BY ");
-            sql.append(dsl.getGroupBy().stream()
+            dsl.getGroupBy().stream()
                     .map(this::quoteIdentifier)
-                    .collect(Collectors.joining(", ")));
+                    .forEach(groupByParts::add);
+        }
+        if (!groupByParts.isEmpty()) {
+            sql.append(" GROUP BY ");
+            sql.append(String.join(", ", groupByParts));
         }
 
         List<WhereColumn> havings = dsl.getHavingConditions();
@@ -97,8 +118,11 @@ public abstract class AbstractDslTranslator implements DslTranslator {
         if (!joinType.toUpperCase(Locale.ROOT).contains("JOIN")) {
             joinType = joinType + " JOIN";
         }
-        return joinType + " " + quoteIdentifier(join.getPhysicalTable())
-                + " ON " + join.getOnCondition();
+        String tableRef = quoteIdentifier(join.getPhysicalTable());
+        if (join.getTableAlias() != null && !join.getTableAlias().isBlank()) {
+            tableRef = tableRef + " AS " + quoteIdentifier(join.getTableAlias().trim());
+        }
+        return joinType + " " + tableRef + " ON " + join.getOnCondition();
     }
 
     protected String buildOrderByClause(List<OrderByColumn> orderBys) {
@@ -120,4 +144,6 @@ public abstract class AbstractDslTranslator implements DslTranslator {
     }
 
     protected abstract String quoteIdentifier(String identifier);
+
+    protected abstract String formatTimeBucket(String quotedColumn, String granularity);
 }

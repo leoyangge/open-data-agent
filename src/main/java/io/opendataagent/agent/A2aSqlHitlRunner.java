@@ -19,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.agent.trace.AgentEventToolTracer;
 import io.opendataagent.agent.trace.HostTraceRecorder;
 import io.opendataagent.model.dto.dsl.AgentSessionContext;
+import io.opendataagent.semantic.feedback.BadCaseService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -46,22 +48,28 @@ public class A2aSqlHitlRunner {
     private final A2aSqlConfirmRegistry confirmRegistry;
     private final HostTraceRecorder traceRecorder;
     private final io.opendataagent.memory.QueryPreprocessor queryPreprocessor;
+    private final BadCaseService badCaseService;
 
-    /**
-     * @param hitlFactory      HITL Agent 工厂
-     * @param confirmRegistry  挂起表
-     * @param traceRecorder    trace 内存记录器
-     * @param queryPreprocessor 多轮记忆入口
-     */
     public A2aSqlHitlRunner(
             SqlQueryHitlAgentFactory hitlFactory,
             A2aSqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
             io.opendataagent.memory.QueryPreprocessor queryPreprocessor) {
+        this(hitlFactory, confirmRegistry, traceRecorder, queryPreprocessor, null);
+    }
+
+    @Autowired
+    public A2aSqlHitlRunner(
+            SqlQueryHitlAgentFactory hitlFactory,
+            A2aSqlConfirmRegistry confirmRegistry,
+            HostTraceRecorder traceRecorder,
+            io.opendataagent.memory.QueryPreprocessor queryPreprocessor,
+            BadCaseService badCaseService) {
         this.hitlFactory = hitlFactory;
         this.confirmRegistry = confirmRegistry;
         this.traceRecorder = traceRecorder;
         this.queryPreprocessor = queryPreprocessor;
+        this.badCaseService = badCaseService;
     }
 
     /**
@@ -86,6 +94,10 @@ public class A2aSqlHitlRunner {
 
         ReActAgent agent = hitlFactory.create();
         AgentSessionContext sqlSession = new AgentSessionContext();
+        sqlSession.setSessionId(sid);
+        sqlSession.setDomainCode(hostCtx.getDomainCode());
+        sqlSession.setUserContext(hostCtx.getUserContext());
+        sqlSession.setQuestion(effectiveQuery);
         RuntimeContext sqlCtx = RuntimeContext.builder()
                 .userId(uid)
                 .sessionId(sid)
@@ -115,6 +127,16 @@ public class A2aSqlHitlRunner {
                             finalText, phaseTimeout, 0, toolTracer);
                     if (!approved) {
                         userDenied.set(true);
+                        if (badCaseService != null) {
+                            badCaseService.recordAsync(
+                                    sid,
+                                    effectiveQuery,
+                                    sqlSession.getIntent(),
+                                    sqlSession.getDslJson(),
+                                    sqlSession.getSql(),
+                                    "HITL_DENIED",
+                                    "用户拒绝或确认超时取消执行SQL");
+                        }
                         break;
                     }
                     continue;

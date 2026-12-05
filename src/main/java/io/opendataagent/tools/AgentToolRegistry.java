@@ -3,8 +3,11 @@ package io.opendataagent.tools;
 import com.alibaba.fastjson2.JSON;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
+import io.opendataagent.config.BusinessDataSourceRouter;
+import io.opendataagent.enums.SqlDialect;
 import io.opendataagent.model.dto.dsl.*;
 import io.opendataagent.model.entity.ReviewResult;
+import io.opendataagent.semantic.feedback.BadCaseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -30,6 +33,8 @@ public class AgentToolRegistry {
     private final TranslationTool translationTool;
     private final SqlExecuteTool sqlExecuteTool;
     private final ReviewTool reviewTool;
+    private final BadCaseService badCaseService;
+    private final BusinessDataSourceRouter dataSourceRouter;
 
     @Tool(name = "classify_intent",
             description = """
@@ -42,8 +47,13 @@ public class AgentToolRegistry {
             AgentSessionContext session) {
         log.info("━━━ [SQL-Agent] classify_intent ━━━");
         IntentResult result = intentTool.classify(question);
-        session.setIntentResult(result);
-        session.setIntent(result.getIntent());
+        if (session != null) {
+            if (session.getQuestion() == null || session.getQuestion().isBlank()) {
+                session.setQuestion(question);
+            }
+            session.setIntentResult(result);
+            session.setIntent(result.getIntent());
+        }
         return "意图识别完成。结果: " + JSON.toJSONString(result);
     }
 
@@ -57,11 +67,14 @@ public class AgentToolRegistry {
             String question,
             AgentSessionContext session) {
         log.info("━━━ [SQL-Agent] retrieve_metadata ━━━");
-        DslCandidate candidate = retrievalTool.retrieve(question);
+        String domainCode = session != null ? session.getDomainCode() : null;
+        DslCandidate candidate = retrievalTool.retrieve(question, domainCode);
         String contextText = candidateContextTool.buildCandidateContext(candidate);
 
-        session.setCandidate(candidate);
-        session.setCandidateContext(contextText);
+        if (session != null) {
+            session.setCandidate(candidate);
+            session.setCandidateContext(contextText);
+        }
 
         return "检索完成。候选元数据如下：\n" + contextText;
     }
@@ -130,7 +143,7 @@ public class AgentToolRegistry {
                     """)
     public String validateDsl(
             @ToolParam(name = "dsl",
-                    description = "语义DSL的JSON字符串，格式: {metric,metrics,entity,dimensions,attributes,filters,having,orderBy,limit}")
+                    description = "语义DSL的JSON字符串，格式: {metric,metrics,entity,dimensions,timeDimension,attributes,filters,having,orderBy,limit}")
             String dsl,
             @ToolParam(name = "intent",
                     description = "意图类型: METRIC_QUERY / DIMENSION_ANALYSIS / DETAIL_QUERY")
@@ -147,9 +160,11 @@ public class AgentToolRegistry {
                 session.setDslJson(dsl);
                 return "DSL校验通过。DSL: " + dsl;
             }
+            recordBadCase(session, intent, dsl, null, "VALIDATE_DSL_FAILED", String.valueOf(result.errors()));
             return "DSL校验失败，错误: " + result.errors()
                     + "。请调用 generate_dsl 重新生成，或修正后再次 validate_dsl。";
         } catch (Exception e) {
+            recordBadCase(session, intent, dsl, null, "VALIDATE_DSL_PARSE_FAILED", e.getMessage());
             return "DSL解析失败: " + e.getMessage() + "。请确保DSL是合法JSON。";
         }
     }
@@ -169,19 +184,22 @@ public class AgentToolRegistry {
         try {
             DslCandidate candidate = session.getCandidate();
             if (candidate == null) {
-                candidate = retrievalTool.retrieve(question);
+                candidate = retrievalTool.retrieve(question, session.getDomainCode());
                 session.setCandidate(candidate);
             }
 
             SemanticQueryDSL semanticDsl = JSON.parseObject(dsl, SemanticQueryDSL.class);
-            EnrichedQueryDSL enriched = enrichmentTool.enrich(semanticDsl, candidate);
+            EnrichedQueryDSL enriched = enrichmentTool.enrich(
+                    semanticDsl, candidate, session.getUserContext());
             String enrichedJson = JSON.toJSONString(enriched);
 
+            session.setDatasourceCode(enriched.getDatasourceCode());
             session.setEnrichedDsl(enriched);
             session.setEnrichedDslJson(enrichedJson);
 
             return "DSL富化完成。富化后DSL: " + enrichedJson;
         } catch (Exception e) {
+            recordBadCase(session, null, dsl, null, "ENRICH_DSL_FAILED", e.getMessage());
             return "DSL富化失败: " + e.getMessage();
         }
     }
@@ -226,21 +244,29 @@ public class AgentToolRegistry {
             AgentSessionContext session) {
         log.info("━━━ [SQL-Agent] review_sql ━━━");
         try {
+            EnrichedQueryDSL enriched = JSON.parseObject(enrichedDsl, EnrichedQueryDSL.class);
+            String datasourceCode = (enriched != null && enriched.getDatasourceCode() != null)
+                    ? enriched.getDatasourceCode()
+                    : (session != null ? session.getDatasourceCode() : null);
             List<Object> params = session != null ? session.getParams() : null;
-            SqlExecuteTool.ExplainResult explain = sqlExecuteTool.explainSql(sql, params);
+            SqlExecuteTool.ExplainResult explain = sqlExecuteTool.explainSql(datasourceCode, sql, params);
             if (!explain.passed()) {
+                recordBadCase(session, null, null, sql, "EXPLAIN_FAILED", explain.detail());
                 return "SQL EXPLAIN预检未通过: " + explain.detail()
                         + "。请修正DSL后重新调用 translate_sql 与 review_sql。";
             }
 
-            EnrichedQueryDSL enriched = JSON.parseObject(enrichedDsl, EnrichedQueryDSL.class);
             String schema = translationTool.buildReviewSchema(enriched);
-            ReviewResult review = reviewTool.reviewSql(sql, schema);
+            SqlDialect dialect = dataSourceRouter != null
+                    ? dataSourceRouter.resolveDialect(datasourceCode)
+                    : null;
+            ReviewResult review = reviewTool.reviewSql(sql, schema, dialect);
 
             if (Boolean.TRUE.equals(review.getResult())) {
                 return "SQL审查通过。";
             }
             String reason = review.getReason() != null ? review.getReason() : "未知原因";
+            recordBadCase(session, null, null, sql, "REVIEW_FAILED", reason);
             return "SQL审查未通过: " + reason + "。请修正后重新调用 review_sql。";
         } catch (Exception e) {
             return "SQL审查异常: " + e.getMessage();
@@ -267,14 +293,35 @@ public class AgentToolRegistry {
         }
 
         try {
-            var result = sqlExecuteTool.executeSql(sql, boundParams);
+            String datasourceCode = session != null ? session.getDatasourceCode() : null;
+            var result = sqlExecuteTool.executeSql(datasourceCode, sql, boundParams);
             if (session != null) {
                 session.setQueryResult(result);
             }
             return "SQL执行完成，返回 " + result.size() + " 行数据。\n查询结果: "
                     + JSON.toJSONString(result);
         } catch (Exception e) {
+            recordBadCase(session, null, null, sql, "SQL_EXEC_FAILED", e.getMessage());
             return "SQL执行失败: " + e.getMessage();
         }
+    }
+
+    private void recordBadCase(AgentSessionContext session,
+                               String intent,
+                               String dslJson,
+                               String sql,
+                               String stage,
+                               String reason) {
+        if (badCaseService == null || session == null) {
+            return;
+        }
+        badCaseService.recordAsync(
+                session.getSessionId(),
+                session.getQuestion(),
+                intent != null ? intent : session.getIntent(),
+                dslJson != null ? dslJson : session.getDslJson(),
+                sql != null ? sql : session.getSql(),
+                stage,
+                reason);
     }
 }

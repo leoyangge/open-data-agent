@@ -4,33 +4,33 @@
     <select id="selectAll" resultType="io.opendataagent.model.entity.dsl.DslSynonym">
         SELECT id, synonym_text, object_type, object_code, standard_name, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_synonym WHERE is_deleted = false
+        FROM dsl_synonym WHERE is_deleted = false
     </select>
     <select id="selectBySynonymText" resultType="io.opendataagent.model.entity.dsl.DslSynonym">
         SELECT id, synonym_text, object_type, object_code, standard_name, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_synonym WHERE synonym_text = #{synonymText} AND is_deleted = false
+        FROM dsl_synonym WHERE synonym_text = #{synonymText} AND is_deleted = false
     </select>
     <select id="selectVectorSearch" resultType="string">
-        SELECT object_code FROM data_agent.dsl_synonym
+        SELECT object_code FROM dsl_synonym
         WHERE is_deleted = false AND embedding IS NOT NULL
         ORDER BY embedding &lt;=&gt; #{vector}::vector
         LIMIT #{limit}
     </select>
     <select id="selectVectorSearchRows" resultType="io.opendataagent.model.entity.dsl.DslSynonym">
         SELECT id, synonym_text, object_type, object_code, standard_name, description
-        FROM data_agent.dsl_synonym
+        FROM dsl_synonym
         WHERE is_deleted = false AND embedding IS NOT NULL
         ORDER BY embedding &lt;=&gt; #{vector}::vector
         LIMIT #{limit}
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslSynonym">
         SELECT id, synonym_text, standard_name, description
-        FROM data_agent.dsl_synonym
+        FROM dsl_synonym
         WHERE is_deleted = false AND embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_synonym
+        UPDATE dsl_synonym
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

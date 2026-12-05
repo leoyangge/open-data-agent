@@ -2,22 +2,61 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.opendataagent.mapper.dsl.DslFilterMapper">
     <select id="selectSystemFiltersByEntityCode" resultType="io.opendataagent.model.entity.dsl.DslFilter">
-        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, expression,
-               description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_filter WHERE entity_code = #{entityCode} AND is_system = true AND is_deleted = false
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_filter
+        WHERE entity_code = #{entityCode}
+          AND is_deleted = false
+          AND (is_system = true OR UPPER(COALESCE(filter_scope, '')) = 'SYSTEM')
+    </select>
+    <select id="selectRowPermissionFiltersByEntityCode" resultType="io.opendataagent.model.entity.dsl.DslFilter">
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_filter
+        WHERE entity_code = #{entityCode}
+          AND is_deleted = false
+          AND UPPER(COALESCE(filter_scope, '')) = 'ROW_PERMISSION'
+    </select>
+    <select id="selectAllNamedFilters" resultType="io.opendataagent.model.entity.dsl.DslFilter">
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_filter
+        WHERE is_deleted = false
+          AND is_system = false
+          AND UPPER(COALESCE(filter_scope, 'NAMED')) = 'NAMED'
+    </select>
+    <select id="selectByFilterCode" resultType="io.opendataagent.model.entity.dsl.DslFilter">
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_filter
+        WHERE filter_code = #{filterCode} AND is_deleted = false
     </select>
     <select id="selectByEntityCode" resultType="io.opendataagent.model.entity.dsl.DslFilter">
-        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, expression,
-               description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_filter WHERE entity_code = #{entityCode} AND is_deleted = false
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system, is_deleted, creator, created_dt, last_editor, last_edited_dt
+        FROM dsl_filter WHERE entity_code = #{entityCode} AND is_deleted = false
+    </select>
+    <select id="selectNamedFiltersByVector" resultType="io.opendataagent.model.entity.dsl.DslFilter">
+        SELECT id, filter_code, filter_name, entity_code, attribute_code, operator_type, filter_scope,
+               expression, description, is_system
+        FROM dsl_filter
+        WHERE is_deleted = false
+          AND is_system = false
+          AND UPPER(COALESCE(filter_scope, 'NAMED')) = 'NAMED'
+          AND embedding IS NOT NULL
+        ORDER BY embedding &lt;=&gt; #{vector}::public.vector
+        LIMIT #{limit}
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslFilter">
-        SELECT id, filter_name, description
-        FROM data_agent.dsl_filter
-        WHERE is_deleted = false AND embedding IS NULL
+        SELECT id, filter_code, filter_name, description
+        FROM dsl_filter
+        WHERE is_deleted = false
+          AND is_system = false
+          AND UPPER(COALESCE(filter_scope, 'NAMED')) = 'NAMED'
+          AND embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_filter
+        UPDATE dsl_filter
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

@@ -1,5 +1,6 @@
 package io.opendataagent.config;
 
+import io.opendataagent.enums.SqlDialect;
 import io.opendataagent.tools.SqlExecuteTool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,12 +35,30 @@ class DataSourceIsolationTest {
         SqlExecuteTool tool = new SqlExecuteTool(businessJdbcTemplate);
 
         assertThrows(IllegalArgumentException.class,
-                () -> tool.executeSql("UPDATE demo_shop.orders SET status = 'CANCELLED'", List.of()));
+                () -> tool.executeSql("UPDATE demo_factory.work_orders SET status = 'DELAYED'", List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> tool.executeSql("SELECT 1; DROP TABLE demo_shop.orders", List.of()));
+                () -> tool.executeSql("SELECT 1; DROP TABLE demo_factory.work_orders", List.of()));
         assertThrows(IllegalArgumentException.class,
                 () -> tool.executeSql("SELECT pg_sleep(5)", List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> tool.executeSql("SELECT SLEEP(5)", List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> tool.executeSql("SELECT * FROM work_orders INTO OUTFILE '/tmp/x'", List.of()));
 
         verifyNoInteractions(businessJdbcTemplate);
+    }
+
+    @Test
+    void detectsDialectAndGeneratesDialectSpecificReadOnlyInitSql() {
+        assertEquals(SqlDialect.MYSQL,
+                SqlDialect.detectFromJdbcUrl("jdbc:mysql://127.0.0.1:3306/mes_db", SqlDialect.POSTGRESQL));
+        assertEquals(SqlDialect.POSTGRESQL,
+                SqlDialect.detectFromJdbcUrl("jdbc:postgresql://127.0.0.1:5432/mes_db", SqlDialect.MYSQL));
+        assertTrue(SqlDialect.MYSQL.buildConnectionInitSql(true, 8000)
+                .contains("SET SESSION TRANSACTION READ ONLY"));
+        assertTrue(SqlDialect.MYSQL.buildConnectionInitSql(true, 8000)
+                .contains("max_execution_time = 8000"));
+        assertTrue(SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000)
+                .contains("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"));
     }
 }

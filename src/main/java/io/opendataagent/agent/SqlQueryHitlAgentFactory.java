@@ -8,12 +8,13 @@ import io.agentscope.core.permission.PermissionRule;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.opendataagent.agent.trace.JsonlTraceMiddleware;
+import io.opendataagent.config.A2aHostConfirmProperties;
 import io.opendataagent.tools.AgentToolRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
- * Factory creating per-request SQL ReActAgent instances with HITL permission guard on {@code execute_sql}.
+ * Factory creating per-request SQL ReActAgent instances with configurable HITL permission guard on {@code execute_sql}.
  */
 @Component
 public class SqlQueryHitlAgentFactory {
@@ -31,14 +32,17 @@ public class SqlQueryHitlAgentFactory {
     private final OpenAIChatModel model;
     private final AgentToolRegistry toolRegistry;
     private final ObjectProvider<JsonlTraceMiddleware> traceMiddleware;
+    private final A2aHostConfirmProperties confirmProperties;
 
     public SqlQueryHitlAgentFactory(
             OpenAIChatModel model,
             AgentToolRegistry toolRegistry,
-            ObjectProvider<JsonlTraceMiddleware> traceMiddleware) {
+            ObjectProvider<JsonlTraceMiddleware> traceMiddleware,
+            A2aHostConfirmProperties confirmProperties) {
         this.model = model;
         this.toolRegistry = toolRegistry;
         this.traceMiddleware = traceMiddleware;
+        this.confirmProperties = confirmProperties;
     }
 
     public ReActAgent create() {
@@ -48,8 +52,14 @@ public class SqlQueryHitlAgentFactory {
             perm.addAllowRule(name, new PermissionRule(
                     name, null, PermissionBehavior.ALLOW, "hitl-policy"));
         }
-        perm.addAskRule("execute_sql", new PermissionRule(
-                "execute_sql", null, PermissionBehavior.ASK, "hitl-policy"));
+        boolean hitlEnabled = confirmProperties == null || confirmProperties.isEnabled();
+        if (hitlEnabled) {
+            perm.addAskRule("execute_sql", new PermissionRule(
+                    "execute_sql", null, PermissionBehavior.ASK, "hitl-policy"));
+        } else {
+            perm.addAllowRule("execute_sql", new PermissionRule(
+                    "execute_sql", null, PermissionBehavior.ALLOW, "auto-readonly-policy"));
+        }
 
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(toolRegistry);

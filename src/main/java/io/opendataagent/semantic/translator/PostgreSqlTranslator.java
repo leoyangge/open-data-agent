@@ -2,6 +2,8 @@ package io.opendataagent.semantic.translator;
 
 import io.opendataagent.enums.SqlDialect;
 
+import java.util.Locale;
+
 public class PostgreSqlTranslator extends AbstractDslTranslator {
 
     @Override
@@ -32,6 +34,22 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
             quoted.append('"').append(part.replace("\"", "\"\"")).append('"');
         }
         return quoted.toString();
+    }
+
+    @Override
+    protected String formatTimeBucket(String quotedColumn, String granularity) {
+        if (granularity == null || granularity.isBlank()) {
+            throw new IllegalArgumentException("Time granularity must not be blank");
+        }
+        String unit = switch (granularity.trim().toUpperCase(Locale.ROOT)) {
+            case "DAY" -> "day";
+            case "WEEK" -> "week";
+            case "MONTH" -> "month";
+            case "QUARTER" -> "quarter";
+            case "YEAR" -> "year";
+            default -> throw new IllegalArgumentException("Unsupported time granularity: " + granularity);
+        };
+        return "CAST(DATE_TRUNC('" + unit + "', " + quotedColumn + ") AS DATE)";
     }
 
     private String stripQuotes(String raw) {

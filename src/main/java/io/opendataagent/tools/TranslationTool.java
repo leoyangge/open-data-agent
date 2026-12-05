@@ -1,36 +1,46 @@
 package io.opendataagent.tools;
 
-import lombok.RequiredArgsConstructor;
+import io.opendataagent.config.BusinessDataSourceRouter;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import io.opendataagent.semantic.translator.DslTranslator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 /**
- * 多 Agent 工具：SQL 翻译（EnrichedQueryDSL → 参数化 SQL）。
- * <p>
- * 对应原 Workflow Stage 6，封装 {@link DslTranslator} 的确定性逻辑。
+ * 多 Agent 工具：SQL 翻译（EnrichedQueryDSL → 参数化 SQL，支持按 datasourceCode 动态切换 PG / MySQL 方言）。
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class TranslationTool {
 
-    private final DslTranslator dslTranslator;
+    private final DslTranslator defaultTranslator;
+    private final BusinessDataSourceRouter dataSourceRouter;
+
+    public TranslationTool(DslTranslator defaultTranslator) {
+        this(defaultTranslator, null);
+    }
+
+    @Autowired
+    public TranslationTool(DslTranslator defaultTranslator,
+                           BusinessDataSourceRouter dataSourceRouter) {
+        this.defaultTranslator = defaultTranslator;
+        this.dataSourceRouter = dataSourceRouter;
+    }
 
     /**
-     * 将富化后的 DSL 翻译为参数化 SQL。
-     *
-     * @param enrichedDSL 富化后 DSL
-     * @return 翻译结果（SQL + 参数）
+     * 将富化后的 DSL 翻译为参数化 SQL（根据 datasourceCode 自动匹配对应方言翻译器）。
      */
     public DslTranslator.TranslatedSql translate(EnrichedQueryDSL enrichedDSL) {
         log.info("━━━ [Multi-Agent] TranslationTool 启动 ━━━");
-        DslTranslator.TranslatedSql translated = dslTranslator.translate(enrichedDSL);
-        log.info("━━━ [Multi-Agent] TranslationTool 完成: sql={}, params={} ━━━",
-                translated.sql(), translated.parameters());
+        DslTranslator translator = (dataSourceRouter != null && enrichedDSL != null)
+                ? dataSourceRouter.resolveTranslator(enrichedDSL.getDatasourceCode())
+                : defaultTranslator;
+        DslTranslator.TranslatedSql translated = translator.translate(enrichedDSL);
+        log.info("━━━ [Multi-Agent] TranslationTool 完成: dialect={}, sql={}, params={} ━━━",
+                translator.getDialect().getValue(), translated.sql(), translated.parameters());
         return translated;
     }
 
@@ -56,6 +66,12 @@ public class TranslationTool {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("主表: ").append(dsl.getMainPhysicalTable()).append("\n");
+        if (dsl.getTimeBucket() != null) {
+            sb.append("时间分组: ")
+                    .append(dsl.getTimeBucket().getPhysicalColumn())
+                    .append(" (granularity=").append(dsl.getTimeBucket().getGranularity())
+                    .append(", AS ").append(dsl.getTimeBucket().getAlias()).append(")\n");
+        }
         if (dsl.getSelectColumns() != null) {
             sb.append("SELECT列:\n");
             dsl.getSelectColumns().forEach(c ->

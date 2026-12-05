@@ -16,7 +16,7 @@
                created_dt,
                last_editor,
                last_edited_dt
-        FROM data_agent.dsl_dimension
+        FROM dsl_dimension
         WHERE is_deleted = false
     </select>
     <select id="selectByDimensionCode" resultType="io.opendataagent.model.entity.dsl.DslDimension">
@@ -34,21 +34,21 @@
                created_dt,
                last_editor,
                last_edited_dt
-        FROM data_agent.dsl_dimension
+        FROM dsl_dimension
         WHERE dimension_code = #{dimensionCode}
           AND is_deleted = false
     </select>
     <select id="selectByDimensionCodes" resultType="io.opendataagent.model.entity.dsl.DslDimension">
         SELECT id, dimension_code, dimension_name, entity_code, attribute_code, dimension_type,
         physical_column, description, is_queryable, is_deleted, creator, created_dt, last_editor, last_edited_dt
-        FROM data_agent.dsl_dimension WHERE is_deleted = false AND dimension_code IN
+        FROM dsl_dimension WHERE is_deleted = false AND dimension_code IN
         <foreach collection="dimensionCodes" item="code" open="(" separator="," close=")">
             #{code}
         </foreach>
     </select>
     <select id="selectVectorSearch" resultType="string">
         SELECT dimension_code
-        FROM data_agent.dsl_dimension
+        FROM dsl_dimension
         WHERE is_deleted = false
           AND embedding IS NOT NULL
         ORDER BY embedding &lt;=&gt; #{vector}::vector
@@ -56,12 +56,12 @@
     </select>
     <select id="selectWithNullEmbedding" resultType="io.opendataagent.model.entity.dsl.DslDimension">
         SELECT id, dimension_code, dimension_name, description
-        FROM data_agent.dsl_dimension
+        FROM dsl_dimension
         WHERE is_deleted = false
           AND embedding IS NULL
     </select>
     <update id="updateEmbedding">
-        UPDATE data_agent.dsl_dimension
+        UPDATE dsl_dimension
         SET embedding = #{vector}::public.vector
         WHERE id = #{id}
     </update>

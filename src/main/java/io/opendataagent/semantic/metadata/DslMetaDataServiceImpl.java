@@ -12,16 +12,30 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
+    private final DslDataSourceMapper dslDataSourceMapper;
     private final DslEntityMapper dslEntityMapper;
     private final DslAttributeMapper dslAttributeMapper;
     private final DslRelationMapper dslRelationMapper;
     private final DslMetricMapper dslMetricMapper;
-    private final DslMetricAttributeMapper dslMetricAttributeMapper;
     private final DslDimensionMapper dslDimensionMapper;
     private final DslDimensionValueMapper dslDimensionValueMapper;
     private final DslMetricDimensionMapper dslMetricDimensionMapper;
     private final DslFilterMapper dslFilterMapper;
     private final DslSynonymMapper dslSynonymMapper;
+    private final DslGoldenCaseMapper dslGoldenCaseMapper;
+
+    @Override
+    public List<DslDataSource> getAllEnabledDataSources() {
+        return dslDataSourceMapper.selectAllEnabled();
+    }
+
+    @Override
+    public DslDataSource getDataSourceByCode(String datasourceCode) {
+        if (datasourceCode == null || datasourceCode.isBlank()) {
+            return null;
+        }
+        return dslDataSourceMapper.selectByCode(datasourceCode.trim());
+    }
 
     @Override
     public DslEntity getEntityByCode(String entityCode) {
@@ -64,11 +78,6 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     }
 
     @Override
-    public List<DslMetricAttribute> getMetricAttributesByMetricCode(String metricCode) {
-        return dslMetricAttributeMapper.selectByMetricCode(metricCode);
-    }
-
-    @Override
     public DslDimension getDimensionByCode(String dimensionCode) {
         return dslDimensionMapper.selectByDimensionCode(dimensionCode);
     }
@@ -106,6 +115,29 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     }
 
     @Override
+    public List<DslFilter> getRowPermissionFilters(String entityCode) {
+        return dslFilterMapper.selectRowPermissionFiltersByEntityCode(entityCode);
+    }
+
+    @Override
+    public List<DslFilter> getAllNamedFilters() {
+        return dslFilterMapper.selectAllNamedFilters();
+    }
+
+    @Override
+    public DslFilter getFilterByCode(String filterCode) {
+        if (filterCode == null || filterCode.isBlank()) {
+            return null;
+        }
+        return dslFilterMapper.selectByFilterCode(filterCode.trim());
+    }
+
+    @Override
+    public List<DslFilter> searchNamedFiltersByVector(String vectorStr, int limit) {
+        return dslFilterMapper.selectNamedFiltersByVector(vectorStr, limit);
+    }
+
+    @Override
     public List<DslSynonym> getAllSynonyms() {
         return dslSynonymMapper.selectAll();
     }
@@ -113,6 +145,11 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     @Override
     public List<DslSynonym> getSynonymsByText(String text) {
         return dslSynonymMapper.selectBySynonymText(text);
+    }
+
+    @Override
+    public List<String> searchEntitiesByVector(String v, int l) {
+        return dslEntityMapper.selectVectorSearch(v, l);
     }
 
     @Override
@@ -133,5 +170,15 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     @Override
     public List<DslSynonym> searchSynonymRowsByVector(String v, int l) {
         return dslSynonymMapper.selectVectorSearchRows(v, l);
+    }
+
+    @Override
+    public List<DslGoldenCase> getAllGoldenCases() {
+        return dslGoldenCaseMapper.selectAll();
+    }
+
+    @Override
+    public List<DslGoldenCase> searchGoldenCasesByVector(String v, int l) {
+        return dslGoldenCaseMapper.selectVectorSearchRows(v, l);
     }
 }

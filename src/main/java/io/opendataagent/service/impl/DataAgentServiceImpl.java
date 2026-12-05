@@ -32,6 +32,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -83,11 +84,20 @@ public class DataAgentServiceImpl implements IDataAgentService {
 
     @Override
     public Flux<String> chat(String sessionId, String question) {
-        return chat(sessionId, null, question);
+        return chat(sessionId, null, question, null, Map.of());
     }
 
     @Override
     public Flux<String> chat(String sessionId, String userId, String question) {
+        return chat(sessionId, userId, question, null, Map.of());
+    }
+
+    @Override
+    public Flux<String> chat(String sessionId,
+                             String userId,
+                             String question,
+                             String domainCode,
+                             Map<String, String> userContext) {
         if (question == null || question.isBlank()) {
             return Flux.just("错误: 问题不能为空");
         }
@@ -100,7 +110,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 ? userId.trim()
                 : "user_" + (sid.length() > 8 ? sid.substring(0, 8) : sid);
 
-        A2aHostChatContext hostCtx = new A2aHostChatContext(sid, uid);
+        A2aHostChatContext hostCtx = new A2aHostChatContext(sid, uid, domainCode, userContext);
         traceRecorder.start(sid, trimmed);
 
         A2aHostModelRouter.ModelRoute route = modelRouter.route(trimmed);
