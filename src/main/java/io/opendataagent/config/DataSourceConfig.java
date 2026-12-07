@@ -85,10 +85,31 @@ public class DataSourceConfig {
         int timeoutMs = Math.max(1000, bizProps.getStatementTimeoutMs());
         ds.setConnectionInitSql(bizDialect.buildConnectionInitSql(bizProps.isReadOnly(), timeoutMs));
 
+        if (sameDatabaseEndpoint(url, metaProps.getUrl())
+                && username != null && username.equals(metaProps.getUsername())) {
+            log.warn("[DataSource] Security warning: businessDataSource shares the same database and username ({}) "
+                            + "with metaDataSource. Use a dedicated read-only role (e.g. data_agent_reader) without privileges on schema data_agent.",
+                    username);
+        }
+
         log.info("[DataSource] Initialized isolated business datasource: pool={}, dialect={}, readOnly={}, maxPool={}, timeoutMs={}, maxRows={}",
                 ds.getPoolName(), bizDialect.getDisplayName(), bizProps.isReadOnly(),
                 ds.getMaximumPoolSize(), timeoutMs, bizProps.getMaxRows());
         return ds;
+    }
+
+    private static boolean sameDatabaseEndpoint(String url1, String url2) {
+        if (url1 == null || url2 == null) {
+            return false;
+        }
+        String base1 = stripQueryParams(url1);
+        String base2 = stripQueryParams(url2);
+        return base1.equalsIgnoreCase(base2);
+    }
+
+    private static String stripQueryParams(String url) {
+        int q = url.indexOf('?');
+        return (q >= 0 ? url.substring(0, q) : url).trim();
     }
 
     @Bean(name = "businessJdbcTemplate")

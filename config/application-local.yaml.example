@@ -1,0 +1,29 @@
+# Copy to config/application-local.yaml and run with:
+#   mvn spring-boot:run -Dspring-boot.run.profiles=local
+# Spring Boot automatically loads ./config/application-local.yaml outside the JAR.
+# config/application-local.yaml is gitignored and never packaged into target/*.jar.
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddata_agent%2Cpublic
+    username: postgres
+    password: "your-meta-db-password"
+
+data-agent:
+  business-datasource:
+    # Always use a dedicated read-only role without privileges on schema data_agent
+    url: jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddemo_factory%2Cpublic
+    username: data_agent_reader
+    password: "data_agent_reader"
+    read-only: true
+
+agentscope:
+  openai:
+    api-key: "sk-your-llm-api-key"
+    base-url: "https://api.deepseek.com"
+    model-name: "deepseek-chat"
+
+embedding:
+  base-url: "https://api.siliconflow.cn"
+  api-key: "sk-your-embedding-api-key"
+  model: "BAAI/bge-m3"

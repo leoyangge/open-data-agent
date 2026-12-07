@@ -22,13 +22,17 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Semantic metadata retriever: pgvector recall (metrics, dimensions, entities, synonyms)
- * + synonym expansion + optional rerank + keyword/catalog fallback when embeddings are unavailable.
+ * Hybrid semantic metadata retriever: fuses pgvector cosine recall with lexical exact/substring matching
+ * (metric/dimension names, dimension enum values, synonyms, named filters, golden cases) via Reciprocal Rank
+ * Fusion (RRF), plus optional reranking and keyword fallback when embeddings are unavailable.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class DslRetriever {
+
+    private static final double RRF_K = 60.0;
+    private static final double EXACT_MATCH_BONUS = 0.05;
 
     private final IDslMetaDataService metaDataService;
     private final EmbeddingClient embeddingClient;
@@ -61,54 +65,69 @@ public class DslRetriever {
 
         Set<String> allowedDomainEntities = resolveAllowedDomainEntities(domainCode);
 
-        List<String> metricCodes = new ArrayList<>();
-        List<String> dimensionCodes = new ArrayList<>();
-        List<String> recalledEntityCodes = new ArrayList<>();
-        List<DslSynonym> hitSynonyms = new ArrayList<>();
-        List<DslGoldenCase> hitGoldenCases = new ArrayList<>();
-        List<DslFilter> hitNamedFilters = new ArrayList<>();
+        List<String> vectorMetricCodes = new ArrayList<>();
+        List<String> vectorDimensionCodes = new ArrayList<>();
+        List<String> vectorEntityCodes = new ArrayList<>();
+        List<DslSynonym> vectorSynonyms = new ArrayList<>();
+        List<DslGoldenCase> vectorGoldenCases = new ArrayList<>();
+        List<DslFilter> vectorNamedFilters = new ArrayList<>();
 
         boolean vectorSucceeded = false;
         try {
             float[] questionVector = embeddingClient.embed(question);
             String vectorStr = EmbeddingClient.toVectorStr(questionVector);
 
-            metricCodes.addAll(metaDataService.searchMetricsByVector(vectorStr, recallTopN));
-            dimensionCodes.addAll(metaDataService.searchDimensionsByVector(vectorStr, recallTopN));
-            recalledEntityCodes.addAll(metaDataService.searchEntitiesByVector(vectorStr, recallTopN));
-            hitSynonyms.addAll(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN));
+            vectorMetricCodes.addAll(safeList(metaDataService.searchMetricsByVector(vectorStr, recallTopN)));
+            vectorDimensionCodes.addAll(safeList(metaDataService.searchDimensionsByVector(vectorStr, recallTopN)));
+            vectorEntityCodes.addAll(safeList(metaDataService.searchEntitiesByVector(vectorStr, recallTopN)));
+            vectorSynonyms.addAll(safeList(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN)));
             if (goldenCaseTopK > 0) {
-                List<DslGoldenCase> gc = metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK);
-                if (gc != null) {
-                    hitGoldenCases.addAll(gc);
-                }
+                vectorGoldenCases.addAll(safeList(metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK)));
             }
             if (namedFilterTopK > 0) {
-                List<DslFilter> nf = metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK);
-                if (nf != null) {
-                    hitNamedFilters.addAll(nf);
-                }
+                vectorNamedFilters.addAll(safeList(metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK)));
             }
-            vectorSucceeded = !metricCodes.isEmpty() || !dimensionCodes.isEmpty()
-                    || !recalledEntityCodes.isEmpty() || !hitSynonyms.isEmpty();
+            vectorSucceeded = !vectorMetricCodes.isEmpty() || !vectorDimensionCodes.isEmpty()
+                    || !vectorEntityCodes.isEmpty() || !vectorSynonyms.isEmpty();
             log.info("向量召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
-                    metricCodes.size(), dimensionCodes.size(), recalledEntityCodes.size(),
-                    hitSynonyms.size(), hitNamedFilters.size(), hitGoldenCases.size());
+                    vectorMetricCodes.size(), vectorDimensionCodes.size(), vectorEntityCodes.size(),
+                    vectorSynonyms.size(), vectorNamedFilters.size(), vectorGoldenCases.size());
         } catch (Exception e) {
             log.warn("Embedding/向量召回不可用，降级为关键词+全量元数据召回: {}", e.getMessage());
         }
 
-        if (!vectorSucceeded) {
-            fallbackKeywordRecall(question, metricCodes, dimensionCodes,
-                    recalledEntityCodes, hitSynonyms, hitGoldenCases, hitNamedFilters);
-        } else {
-            if (hitGoldenCases.isEmpty() && goldenCaseTopK > 0) {
-                fallbackGoldenCaseRecall(question, hitGoldenCases);
+        // Always run lexical + enum-value recall and fuse with vector results via RRF
+        LexicalRecallResult lexical = performLexicalRecall(question, !vectorSucceeded);
+
+        List<DslSynonym> hitSynonyms = mergeSynonyms(lexical.synonyms(), vectorSynonyms);
+        Set<String> exactMetricBoosts = new LinkedHashSet<>(lexical.exactMetricCodes());
+        Set<String> exactDimensionBoosts = new LinkedHashSet<>(lexical.exactDimensionCodes());
+        Set<String> exactEntityBoosts = new LinkedHashSet<>(lexical.exactEntityCodes());
+        for (DslSynonym s : lexical.synonyms()) {
+            if (s == null || s.getObjectType() == null || s.getObjectCode() == null) {
+                continue;
             }
-            if (hitNamedFilters.isEmpty() && namedFilterTopK > 0) {
-                fallbackNamedFilterRecall(question, hitNamedFilters);
+            switch (s.getObjectType().trim().toUpperCase(Locale.ROOT)) {
+                case "METRIC" -> exactMetricBoosts.add(s.getObjectCode());
+                case "DIMENSION" -> exactDimensionBoosts.add(s.getObjectCode());
+                case "ENTITY" -> exactEntityBoosts.add(s.getObjectCode());
+                default -> { }
             }
         }
+
+        List<String> metricCodes = fuseRrf(
+                vectorMetricCodes, lexical.metricCodes(), exactMetricBoosts, recallTopN);
+        List<String> dimensionCodes = fuseRrf(
+                vectorDimensionCodes, lexical.dimensionCodes(), exactDimensionBoosts, recallTopN);
+        List<String> recalledEntityCodes = fuseRrf(
+                vectorEntityCodes, lexical.entityCodes(), exactEntityBoosts, recallTopN);
+
+        List<DslFilter> hitNamedFilters = fuseObjectsRrf(
+                vectorNamedFilters, lexical.namedFilters(), lexical.exactNamedFilterCodes(),
+                DslFilter::getFilterCode, namedFilterTopK);
+        List<DslGoldenCase> hitGoldenCases = fuseObjectsRrf(
+                vectorGoldenCases, lexical.goldenCases(), Set.of(),
+                c -> c.getCaseCode() != null ? c.getCaseCode() : c.getQuestion(), goldenCaseTopK);
 
         expandBySynonyms(question, hitSynonyms, metricCodes, dimensionCodes);
 
@@ -263,97 +282,294 @@ public class DslRetriever {
         return ordered;
     }
 
+    private record LexicalRecallResult(
+            List<String> metricCodes,
+            Set<String> exactMetricCodes,
+            List<String> dimensionCodes,
+            Set<String> exactDimensionCodes,
+            List<String> entityCodes,
+            Set<String> exactEntityCodes,
+            List<DslSynonym> synonyms,
+            List<DslFilter> namedFilters,
+            Set<String> exactNamedFilterCodes,
+            List<DslGoldenCase> goldenCases) {
+    }
+
     /**
-     * Fallback recall when embedding service is unreachable or embeddings have not been seeded yet.
-     * Ranks metadata by substring/token overlap with the user question and keeps top candidates.
+     * Lexical + dimension enum value recall executed on every query and fused with pgvector via RRF.
+     * When {@code includeUnmatchedCatalog} is true (embedding unavailable), zero-score catalog entries
+     * are kept as fallback so vague queries still receive candidate metadata.
      */
-    private void fallbackKeywordRecall(String question,
-                                       List<String> metricCodes,
-                                       List<String> dimensionCodes,
-                                       List<String> entityCodes,
-                                       List<DslSynonym> hitSynonyms,
-                                       List<DslGoldenCase> hitGoldenCases,
-                                       List<DslFilter> hitNamedFilters) {
+    private LexicalRecallResult performLexicalRecall(String question, boolean includeUnmatchedCatalog) {
         String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
 
-        List<DslSynonym> allSynonyms = metaDataService.getAllSynonyms();
-        if (allSynonyms != null) {
-            for (DslSynonym s : allSynonyms) {
-                if (s != null && s.getSynonymText() != null && !s.getSynonymText().isBlank()
-                        && q.contains(s.getSynonymText().toLowerCase(Locale.ROOT))) {
-                    hitSynonyms.add(s);
-                }
+        List<DslSynonym> hitSynonyms = new ArrayList<>();
+        for (DslSynonym s : safeList(metaDataService.getAllSynonyms())) {
+            if (s != null && s.getSynonymText() != null && !s.getSynonymText().isBlank()
+                    && q.contains(s.getSynonymText().toLowerCase(Locale.ROOT))) {
+                hitSynonyms.add(s);
             }
         }
 
-        List<DslMetric> allMetrics = metaDataService.getAllMetrics();
-        if (allMetrics != null) {
-            allMetrics.stream()
-                    .sorted(Comparator.comparingInt((DslMetric m) ->
-                            overlapScore(q, m.getMetricName(), m.getMetricCode(), m.getDescription())).reversed())
-                    .limit(recallTopN)
-                    .map(DslMetric::getMetricCode)
-                    .forEach(metricCodes::add);
+        // Metrics
+        Set<String> exactMetrics = new LinkedHashSet<>();
+        List<DslMetric> allMetrics = safeList(metaDataService.getAllMetrics());
+        Map<String, Integer> metricScores = new LinkedHashMap<>();
+        for (DslMetric m : allMetrics) {
+            if (m == null || m.getMetricCode() == null) {
+                continue;
+            }
+            boolean exact = containsTerm(q, m.getMetricName()) || containsTerm(q, m.getMetricCode());
+            if (exact) {
+                exactMetrics.add(m.getMetricCode());
+            }
+            int score = overlapScore(q, m.getMetricName(), m.getMetricCode(), m.getDescription())
+                    + (exact ? 20 : 0);
+            if (score > 0 || includeUnmatchedCatalog) {
+                metricScores.put(m.getMetricCode(), score);
+            }
         }
+        List<String> lexMetrics = metricScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(recallTopN)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
 
-        List<DslDimension> allDimensions = metaDataService.getAllDimensions();
-        if (allDimensions != null) {
-            allDimensions.stream()
-                    .sorted(Comparator.comparingInt((DslDimension d) ->
-                            overlapScore(q, d.getDimensionName(), d.getDimensionCode(), d.getDescription())).reversed())
-                    .limit(recallTopN)
-                    .map(DslDimension::getDimensionCode)
-                    .forEach(dimensionCodes::add);
+        // Dimensions + Dimension Enum Value matching (e.g. "冲压车间" -> workshop_name, "白班" -> shift)
+        Set<String> exactDimensions = new LinkedHashSet<>();
+        List<DslDimension> allDimensions = safeList(metaDataService.getAllDimensions());
+        List<String> allDimCodes = allDimensions.stream()
+                .filter(d -> d != null && d.getDimensionCode() != null)
+                .map(DslDimension::getDimensionCode)
+                .toList();
+        Map<String, Integer> dimEnumBoost = new HashMap<>();
+        if (!allDimCodes.isEmpty()) {
+            for (DslDimensionValue dv : safeList(metaDataService.getDimensionValuesByCodes(allDimCodes))) {
+                if (dv == null || dv.getDimensionCode() == null) {
+                    continue;
+                }
+                if (containsTerm(q, dv.getValueName())
+                        || containsTerm(q, dv.getValueCode())
+                        || containsTerm(q, dv.getPhysicalValue())) {
+                    exactDimensions.add(dv.getDimensionCode());
+                    dimEnumBoost.merge(dv.getDimensionCode(), 25, Integer::sum);
+                }
+            }
         }
+        Map<String, Integer> dimScores = new LinkedHashMap<>();
+        for (DslDimension d : allDimensions) {
+            if (d == null || d.getDimensionCode() == null) {
+                continue;
+            }
+            boolean exact = containsTerm(q, d.getDimensionName()) || containsTerm(q, d.getDimensionCode());
+            if (exact) {
+                exactDimensions.add(d.getDimensionCode());
+            }
+            int score = overlapScore(q, d.getDimensionName(), d.getDimensionCode(), d.getDescription())
+                    + (exact ? 20 : 0)
+                    + dimEnumBoost.getOrDefault(d.getDimensionCode(), 0);
+            if (score > 0 || includeUnmatchedCatalog) {
+                dimScores.put(d.getDimensionCode(), score);
+            }
+        }
+        List<String> lexDimensions = dimScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(recallTopN)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
 
-        List<DslEntity> allEntities = metaDataService.getAllEntities();
-        if (allEntities != null) {
-            allEntities.stream()
-                    .sorted(Comparator.comparingInt((DslEntity e) ->
-                            overlapScore(q, e.getEntityName(), e.getEntityCode(), e.getDescription())).reversed())
-                    .limit(recallTopN)
-                    .map(DslEntity::getEntityCode)
-                    .forEach(entityCodes::add);
+        // Entities
+        Set<String> exactEntities = new LinkedHashSet<>();
+        Map<String, Integer> entityScores = new LinkedHashMap<>();
+        for (DslEntity e : safeList(metaDataService.getAllEntities())) {
+            if (e == null || e.getEntityCode() == null) {
+                continue;
+            }
+            boolean exact = containsTerm(q, e.getEntityName()) || containsTerm(q, e.getEntityCode());
+            if (exact) {
+                exactEntities.add(e.getEntityCode());
+            }
+            int score = overlapScore(q, e.getEntityName(), e.getEntityCode(), e.getDescription())
+                    + (exact ? 20 : 0);
+            if (score > 0 || includeUnmatchedCatalog) {
+                entityScores.put(e.getEntityCode(), score);
+            }
         }
+        List<String> lexEntities = entityScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(recallTopN)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
 
-        if (goldenCaseTopK > 0) {
-            fallbackGoldenCaseRecall(question, hitGoldenCases);
-        }
+        // Named filters
+        Set<String> exactFilters = new LinkedHashSet<>();
+        List<DslFilter> lexFilters = new ArrayList<>();
         if (namedFilterTopK > 0) {
-            fallbackNamedFilterRecall(question, hitNamedFilters);
+            List<Map.Entry<DslFilter, Integer>> scored = new ArrayList<>();
+            for (DslFilter f : safeList(metaDataService.getAllNamedFilters())) {
+                if (f == null || f.getFilterCode() == null || f.getExpression() == null) {
+                    continue;
+                }
+                boolean exact = containsTerm(q, f.getFilterName()) || containsTerm(q, f.getFilterCode());
+                if (exact) {
+                    exactFilters.add(f.getFilterCode());
+                }
+                int score = overlapScore(q, f.getFilterName(), f.getFilterCode(), f.getDescription())
+                        + (exact ? 25 : 0);
+                if (score > 0 || includeUnmatchedCatalog) {
+                    scored.add(Map.entry(f, score));
+                }
+            }
+            scored.stream()
+                    .sorted(Map.Entry.<DslFilter, Integer>comparingByValue().reversed())
+                    .limit(namedFilterTopK)
+                    .map(Map.Entry::getKey)
+                    .forEach(lexFilters::add);
         }
 
-        log.info("关键词降级召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
-                metricCodes.size(), dimensionCodes.size(), entityCodes.size(),
-                hitSynonyms.size(), hitNamedFilters.size(), hitGoldenCases.size());
+        // Golden cases
+        List<DslGoldenCase> lexGoldens = new ArrayList<>();
+        if (goldenCaseTopK > 0) {
+            List<Map.Entry<DslGoldenCase, Integer>> scored = new ArrayList<>();
+            for (DslGoldenCase c : safeList(metaDataService.getAllGoldenCases())) {
+                if (c == null || c.getQuestion() == null || c.getDslJson() == null) {
+                    continue;
+                }
+                int score = overlapScore(q, c.getQuestion(), c.getDescription());
+                if (score > 0 || includeUnmatchedCatalog) {
+                    scored.add(Map.entry(c, score));
+                }
+            }
+            scored.stream()
+                    .sorted(Map.Entry.<DslGoldenCase, Integer>comparingByValue().reversed())
+                    .limit(goldenCaseTopK)
+                    .map(Map.Entry::getKey)
+                    .forEach(lexGoldens::add);
+        }
+
+        if (includeUnmatchedCatalog) {
+            log.info("关键词降级召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
+                    lexMetrics.size(), lexDimensions.size(), lexEntities.size(),
+                    hitSynonyms.size(), lexFilters.size(), lexGoldens.size());
+        } else {
+            log.info("混合词汇+枚举值命中: exactMetrics={}, exactDims={}, synonyms={}, lexFilters={}",
+                    exactMetrics, exactDimensions, hitSynonyms.size(), lexFilters.size());
+        }
+
+        return new LexicalRecallResult(
+                lexMetrics, exactMetrics,
+                lexDimensions, exactDimensions,
+                lexEntities, exactEntities,
+                hitSynonyms, lexFilters, exactFilters, lexGoldens);
     }
 
-    private void fallbackNamedFilterRecall(String question, List<DslFilter> target) {
-        String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
-        List<DslFilter> allFilters = metaDataService.getAllNamedFilters();
-        if (allFilters == null || allFilters.isEmpty()) {
-            return;
+    /**
+     * Reciprocal Rank Fusion (RRF) combining vector recall order with lexical/enum-value recall order,
+     * giving an explicit boost to codes whose canonical name, synonym, or enum value literally appears in the question.
+     */
+    static List<String> fuseRrf(
+            List<String> vectorRanked,
+            List<String> lexicalRanked,
+            Set<String> exactBoosts,
+            int limit) {
+        Map<String, Double> scores = new LinkedHashMap<>();
+        if (vectorRanked != null) {
+            for (int i = 0; i < vectorRanked.size(); i++) {
+                String code = vectorRanked.get(i);
+                if (code != null && !code.isBlank()) {
+                    scores.merge(code, 1.0 / (RRF_K + i + 1), Double::sum);
+                }
+            }
         }
-        allFilters.stream()
-                .filter(f -> f != null && f.getFilterCode() != null && f.getExpression() != null)
-                .sorted(Comparator.comparingInt((DslFilter f) ->
-                        overlapScore(q, f.getFilterName(), f.getFilterCode(), f.getDescription())).reversed())
-                .limit(namedFilterTopK)
-                .forEach(target::add);
+        if (lexicalRanked != null) {
+            for (int i = 0; i < lexicalRanked.size(); i++) {
+                String code = lexicalRanked.get(i);
+                if (code != null && !code.isBlank()) {
+                    scores.merge(code, 1.0 / (RRF_K + i + 1), Double::sum);
+                }
+            }
+        }
+        if (exactBoosts != null) {
+            for (String code : exactBoosts) {
+                if (code != null && !code.isBlank()) {
+                    scores.merge(code, EXACT_MATCH_BONUS, Double::sum);
+                }
+            }
+        }
+        return scores.entrySet().stream()
+                .sorted((a, b) -> Double.compare(b.getValue(), a.getValue()))
+                .limit(Math.max(1, limit))
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
     }
 
-    private void fallbackGoldenCaseRecall(String question, List<DslGoldenCase> target) {
-        String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
-        List<DslGoldenCase> allCases = metaDataService.getAllGoldenCases();
-        if (allCases == null || allCases.isEmpty()) {
-            return;
+    private static <T> List<T> fuseObjectsRrf(
+            List<T> vectorList,
+            List<T> lexicalList,
+            Set<String> exactKeys,
+            java.util.function.Function<T, String> keyGetter,
+            int limit) {
+        if (limit <= 0) {
+            return List.of();
         }
-        allCases.stream()
-                .filter(c -> c != null && c.getQuestion() != null && c.getDslJson() != null)
-                .sorted(Comparator.comparingInt((DslGoldenCase c) ->
-                        overlapScore(q, c.getQuestion(), c.getDescription())).reversed())
-                .limit(goldenCaseTopK)
-                .forEach(target::add);
+        Map<String, T> byKey = new LinkedHashMap<>();
+        List<String> vecKeys = new ArrayList<>();
+        for (T item : safeList(vectorList)) {
+            if (item == null) continue;
+            String k = keyGetter.apply(item);
+            if (k != null && !k.isBlank()) {
+                byKey.putIfAbsent(k, item);
+                vecKeys.add(k);
+            }
+        }
+        List<String> lexKeys = new ArrayList<>();
+        for (T item : safeList(lexicalList)) {
+            if (item == null) continue;
+            String k = keyGetter.apply(item);
+            if (k != null && !k.isBlank()) {
+                byKey.putIfAbsent(k, item);
+                lexKeys.add(k);
+            }
+        }
+        List<String> fused = fuseRrf(vecKeys, lexKeys, exactKeys, limit);
+        List<T> result = new ArrayList<>(fused.size());
+        for (String k : fused) {
+            T obj = byKey.get(k);
+            if (obj != null) {
+                result.add(obj);
+            }
+        }
+        return result;
+    }
+
+    private static List<DslSynonym> mergeSynonyms(List<DslSynonym> lexical, List<DslSynonym> vector) {
+        Map<String, DslSynonym> merged = new LinkedHashMap<>();
+        for (DslSynonym s : safeList(lexical)) {
+            if (s != null) {
+                merged.putIfAbsent(synonymKey(s), s);
+            }
+        }
+        for (DslSynonym s : safeList(vector)) {
+            if (s != null) {
+                merged.putIfAbsent(synonymKey(s), s);
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private static String synonymKey(DslSynonym s) {
+        return String.valueOf(s.getSynonymText()) + "|" + s.getObjectType() + "|" + s.getObjectCode();
+    }
+
+    private static boolean containsTerm(String lowerQuestion, String rawTerm) {
+        if (lowerQuestion == null || lowerQuestion.isBlank() || rawTerm == null || rawTerm.isBlank()) {
+            return false;
+        }
+        String t = rawTerm.trim().toLowerCase(Locale.ROOT);
+        if (t.length() < 2) {
+            return false;
+        }
+        return lowerQuestion.contains(t);
     }
 
     private int overlapScore(String lowerQuestion, String... fields) {
@@ -477,8 +693,10 @@ public class DslRetriever {
         if (question == null) {
             return false;
         }
-        return question.contains("多少")
+        return question.contains("有多少")
                 || question.contains("几个")
+                || question.contains("几台")
+                || question.contains("几单")
                 || question.contains("数量")
                 || question.contains("人数")
                 || question.contains("总数");

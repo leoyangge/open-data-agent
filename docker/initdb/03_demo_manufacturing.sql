@@ -151,15 +151,15 @@ INSERT INTO data_agent.dsl_relation (relation_code, source_entity, target_entity
 ('rel_work_order_line',    'work_order',      'production_line', 'MANY_TO_ONE', 'LEFT JOIN', 'work_orders.line_id = production_lines.id',    10, '每张生产工单在一条产线上执行')
 ON CONFLICT (relation_code) DO NOTHING;
 
-INSERT INTO data_agent.dsl_metric (metric_code, metric_name, metric_type, entity_code, aggregation_type, expression, filter_expression, dependent_entities, unit, precision_value, result_type, description) VALUES
-('total_output',       '总产量',     'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.actual_qty)',                                                       NULL,                               NULL, '件',   0, 'INTEGER', '生产工单实际总产量汇总'),
-('completed_output',   '已完工产量', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.actual_qty)',                                                       'work_orders.status = ''COMPLETED''', NULL, '件',   0, 'INTEGER', '仅统计已完工状态生产工单的实际产量（指标级口径过滤示例）'),
-('good_output',        '良品产量',   'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.good_qty)',                                                         NULL,                               NULL, '件',   0, 'INTEGER', '生产工单合格良品总数量'),
-('total_defect_qty',   '不良品总数', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.defect_qty)',                                                       NULL,                               NULL, '件',   0, 'INTEGER', '生产工单不良品/缺陷总数量'),
-('yield_rate',         '良品率',     'STATISTICS', 'work_order', 'RATIO', 'ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)', NULL,                         NULL, '%',    2, 'NUMBER',  '生产合格率/良品率百分比（良品数/实际产量*100）'),
-('total_downtime',     '总停机时长', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.downtime_minutes)',                                                 NULL,                               NULL, '分钟', 0, 'INTEGER', '生产工单累计停机分钟数'),
-('work_order_count',   '工单数量',   'STATISTICS', 'work_order', 'COUNT', 'COUNT(work_orders.id)',                                                             NULL,                               NULL, '单',   0, 'INTEGER', '生产工单总数'),
-('equipment_count',    '设备数量',   'STATISTICS', 'equipment',  'COUNT', 'COUNT(equipments.id)',                                                              NULL,                               NULL, '台',   0, 'INTEGER', '生产设备台账总数')
+INSERT INTO data_agent.dsl_metric (metric_code, metric_name, metric_type, entity_code, aggregation_type, expression, filter_expression, dependent_entities, unit, precision_value, result_type, polarity, numerator_expression, denominator_expression, description) VALUES
+('total_output',       '总产量',     'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.actual_qty)',                                                       NULL,                               NULL, '件',   0, 'INTEGER', 'POSITIVE', NULL, NULL, '生产工单实际总产量汇总'),
+('completed_output',   '已完工产量', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.actual_qty)',                                                       'work_orders.status = ''COMPLETED''', NULL, '件',   0, 'INTEGER', 'POSITIVE', NULL, NULL, '仅统计已完工状态生产工单的实际产量（指标级口径过滤示例）'),
+('good_output',        '良品产量',   'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.good_qty)',                                                         NULL,                               NULL, '件',   0, 'INTEGER', 'POSITIVE', NULL, NULL, '生产工单合格良品总数量'),
+('total_defect_qty',   '不良品总数', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.defect_qty)',                                                       NULL,                               NULL, '件',   0, 'INTEGER', 'NEGATIVE', NULL, NULL, '生产工单不良品/缺陷总数量'),
+('yield_rate',         '良品率',     'STATISTICS', 'work_order', 'RATIO', 'ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)', NULL,                         NULL, '%',    2, 'NUMBER',  'POSITIVE', 'SUM(work_orders.good_qty)', 'SUM(work_orders.actual_qty)', '生产合格率/良品率百分比（良品数/实际产量*100）'),
+('total_downtime',     '总停机时长', 'STATISTICS', 'work_order', 'SUM',   'SUM(work_orders.downtime_minutes)',                                                 NULL,                               NULL, '分钟', 0, 'INTEGER', 'NEGATIVE', NULL, NULL, '生产工单累计停机分钟数'),
+('work_order_count',   '工单数量',   'STATISTICS', 'work_order', 'COUNT', 'COUNT(work_orders.id)',                                                             NULL,                               NULL, '单',   0, 'INTEGER', 'NEUTRAL',  NULL, NULL, '生产工单总数'),
+('equipment_count',    '设备数量',   'STATISTICS', 'equipment',  'COUNT', 'COUNT(equipments.id)',                                                              NULL,                               NULL, '台',   0, 'INTEGER', 'NEUTRAL',  NULL, NULL, '生产设备台账总数')
 ON CONFLICT (metric_code) DO NOTHING;
 
 -- Named Business Filter Rules (filter_scope = 'NAMED')

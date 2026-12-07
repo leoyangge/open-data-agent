@@ -21,6 +21,7 @@ import io.opendataagent.model.entity.dsl.DslRelation;
 import io.opendataagent.model.entity.dsl.DslSynonym;
 import io.opendataagent.semantic.enricher.SemanticDslEnricher;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
+import io.opendataagent.semantic.security.SqlSafetyValidator;
 import io.opendataagent.semantic.translator.DslTranslator;
 import io.opendataagent.semantic.translator.PostgreSqlTranslator;
 import io.opendataagent.semantic.validator.SemanticDslValidator;
@@ -52,6 +53,7 @@ class BaseCaseRegressionSuiteTest {
 
     private final InMemoryManufacturingMetadata metadata = new InMemoryManufacturingMetadata();
     private final PostgreSqlTranslator pgTranslator = new PostgreSqlTranslator();
+    private final SqlSafetyValidator safetyValidator = new SqlSafetyValidator();
 
     @TestFactory
     Stream<DynamicTest> executesAllManufacturingBaseCasesOnPostgres() throws Exception {
@@ -112,6 +114,8 @@ class BaseCaseRegressionSuiteTest {
 
         EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate, userContext);
         DslTranslator.TranslatedSql pg = pgTranslator.translate(enriched);
+        // Cross-check every compiled SQL against JSqlParser AST safety & physical table whitelist
+        safetyValidator.validate(pg.sql(), enriched);
 
         JSONArray pgExpects = tc.getJSONArray("expectedPgContains");
         if (pgExpects != null) {

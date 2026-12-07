@@ -4,21 +4,24 @@
     <select id="selectAll" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
                aggregation_type, expression, filter_expression, dependent_entities,
-               unit, precision_value, result_type, description,
+               unit, precision_value, result_type, polarity,
+               numerator_expression, denominator_expression, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
         FROM dsl_metric WHERE is_deleted = false
     </select>
     <select id="selectByMetricCode" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
                aggregation_type, expression, filter_expression, dependent_entities,
-               unit, precision_value, result_type, description,
+               unit, precision_value, result_type, polarity,
+               numerator_expression, denominator_expression, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
         FROM dsl_metric WHERE metric_code = #{metricCode} AND is_deleted = false
     </select>
     <select id="selectByMetricCodes" resultType="io.opendataagent.model.entity.dsl.DslMetric">
         SELECT id, metric_code, metric_name, metric_type, entity_code,
                aggregation_type, expression, filter_expression, dependent_entities,
-               unit, precision_value, result_type, description,
+               unit, precision_value, result_type, polarity,
+               numerator_expression, denominator_expression, description,
                is_deleted, creator, created_dt, last_editor, last_edited_dt
         FROM dsl_metric WHERE is_deleted = false AND metric_code IN
         <foreach collection="metricCodes" item="code" open="(" separator="," close=")">

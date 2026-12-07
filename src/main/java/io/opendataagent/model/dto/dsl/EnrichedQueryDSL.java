@@ -33,7 +33,11 @@ public class EnrichedQueryDSL {
         /** Optional shifted previous-period time range conditions (for scalar MOM/YOY without timeBucket) */
         private String timeRangeColumn;
         private List<Object> previousPeriodParams;
-        /** Index of the timeRange WhereColumn in whereConditions to swap for previous_period CTE */
+        /** Expanded timeRange parameters for bucketed MOM/YOY so the earliest displayed bucket keeps its baseline */
+        private List<Object> expandedTimeRangeParams;
+        /** Outer display bounds [startInclusive, endExclusive] for bucketed MOM/YOY when timeRange was pre-expanded */
+        private List<Object> displayBucketBounds;
+        /** Index of the timeRange WhereColumn in whereConditions to swap for previous_period or pre-expanded base CTE */
         private int timeRangeWhereIndex = -1;
     }
 

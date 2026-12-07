@@ -18,7 +18,7 @@ public class ModelConfig {
         String apiKey = trimToNull(props.getApiKey());
         if (apiKey == null) {
             throw new IllegalStateException(
-                    "agentscope.openai.api-key must be configured (set LLM_API_KEY env or application-local.yaml)");
+                    "agentscope.openai.api-key must be configured (set LLM_API_KEY env or config/application-local.yaml)");
         }
         String modelName = trimToNull(props.getModelName());
         if (modelName == null) {

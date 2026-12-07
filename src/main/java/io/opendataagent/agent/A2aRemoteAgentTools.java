@@ -80,18 +80,28 @@ public class A2aRemoteAgentTools {
     }
 
     @Tool(name = "analyze_root_cause", description = """
-            对指定业务指标执行确定性多维自动下钻归因分析（例如「为什么良品率偏低」「停机时长异常的原因是什么」「产量下降由哪个车间/产线引起」）。
-            自动按兼容业务维度拆解基线偏差并定位 Top 异常源头，全程复用只读数据源与行级权限。
+            对指定业务指标执行确定性多维自动下钻归因分析（例如「为什么良品率偏低」「停机时长异常的原因是什么」「本月产量下降由哪个车间/产线引起」）。
+            传入 timeRangePreset 时自动执行双期变化贡献归因（对可加指标算变化贡献度，对比率指标做自身变化+结构变化一阶分解）；
+            不传时间窗时执行单期加权横向诊断，全程复用只读数据源与行级权限。
             """)
     public String analyzeRootCause(
-            @ToolParam(name = "metric", description = "目标指标名称或编码，如 yield_rate / 良品率 / total_downtime / 停机时长")
+            @ToolParam(name = "metric", description = "目标指标名称或编码，如 yield_rate / 良品率 / total_output / 总产量 / total_downtime / 停机时长")
             String metric,
             @ToolParam(name = "direction", required = false,
-                    description = "异常方向：DROP(偏低/下降) 或 SPIKE(偏高/飙升)，可留空自动推断")
+                    description = "异常方向：DROP(偏低/下降) 或 SPIKE(偏高/飙升)，可留空按指标元数据极性自动推断")
             String direction,
             @ToolParam(name = "timeRangePreset", required = false,
-                    description = "可选相对时间范围：YESTERDAY/LAST_7_DAYS/LAST_30_DAYS/THIS_MONTH/LAST_MONTH")
+                    description = "可选相对时间范围（用于双期变化归因）：YESTERDAY/LAST_7_DAYS/LAST_30_DAYS/THIS_WEEK/LAST_WEEK/THIS_MONTH/LAST_MONTH")
             String timeRangePreset,
+            @ToolParam(name = "compareMode", required = false,
+                    description = "可选对比方式：MOM(环比，默认) 或 YOY(同比)")
+            String compareMode,
+            @ToolParam(name = "filterDimension", required = false,
+                    description = "可选限定维度编码（如 workshop_name），用于限定在特定车间/产线内下钻")
+            String filterDimension,
+            @ToolParam(name = "filterValue", required = false,
+                    description = "可选限定维度值（如 冲压车间），需与 filterDimension 同时提供")
+            String filterValue,
             A2aHostChatContext hostCtx) {
         if (rootCauseAnalysisService == null) {
             return "归因分析服务未启用";
@@ -101,10 +111,12 @@ public class A2aRemoteAgentTools {
         try {
             if (hostCtx != null) {
                 traceRecorder.step(hostCtx.getSessionId(), "analyze_root_cause",
-                        "metric=" + metric + ", direction=" + direction + ", range=" + timeRangePreset);
+                        "metric=" + metric + ", direction=" + direction
+                                + ", range=" + timeRangePreset + ", compare=" + compareMode);
             }
             RootCauseAnalysisService.RootCauseReport report = rootCauseAnalysisService.analyze(
-                    metric, direction, timeRangePreset, domainCode, userCtx);
+                    metric, direction, timeRangePreset, compareMode,
+                    filterDimension, filterValue, null, domainCode, userCtx);
             return report.toMarkdownSummary();
         } catch (Exception e) {
             log.warn("[RootCause] 归因下钻失败: metric={}, error={}", metric, e.getMessage());

@@ -16,7 +16,11 @@ build/
 
 ### Local secrets & runtime data ###
 .env
+.env.*
 **/application-local.yaml
+**/application-local.yml
+config/application-local.*
+!config/application-local.yaml.example
 .agentscope/
 traces/
 *.jsonl

@@ -328,17 +328,34 @@ public class SemanticDslEnricher {
         enrichedCmp.setTargetMetricAlias(targetMetric);
         enrichedCmp.setDimensionAliases(dimensions == null ? List.of() : List.copyOf(dimensions));
 
-        if (("MOM".equals(type) || "YOY".equals(type)) && timeBucket == null) {
-            if (timeRangeResult == null) {
-                throw new DataAgentException("comparison(" + type + ") 需要配合 timeDimension 或 timeRange 使用");
+        if ("MOM".equals(type) || "YOY".equals(type)) {
+            if (timeBucket == null) {
+                if (timeRangeResult == null) {
+                    throw new DataAgentException("comparison(" + type + ") 需要配合 timeDimension 或 timeRange 使用");
+                }
+                SemanticTimeRange.DateBounds prevBounds =
+                        timeRangeResult.bounds().shiftPrevious(timeRangeResult.preset(), type);
+                enrichedCmp.setTimeRangeColumn(timeRangeResult.physicalColumn());
+                enrichedCmp.setTimeRangeWhereIndex(timeRangeResult.whereIndex());
+                enrichedCmp.setPreviousPeriodParams(List.of(
+                        java.sql.Date.valueOf(prevBounds.startInclusive()),
+                        java.sql.Date.valueOf(prevBounds.endExclusive())));
+            } else if (timeRangeResult != null) {
+                // Pre-expand the inner base CTE time window backward by one comparison interval
+                // so the earliest displayed bucket does not lose its previous-period baseline.
+                java.time.LocalDate expandedStart = timeRangeResult.bounds()
+                        .expandStartForComparison(type, timeBucket.getGranularity());
+                java.time.LocalDate displayStart = SemanticTimeRange.DateBounds.truncateToGranularity(
+                        timeRangeResult.bounds().startInclusive(), timeBucket.getGranularity());
+                enrichedCmp.setTimeRangeColumn(timeRangeResult.physicalColumn());
+                enrichedCmp.setTimeRangeWhereIndex(timeRangeResult.whereIndex());
+                enrichedCmp.setExpandedTimeRangeParams(List.of(
+                        java.sql.Date.valueOf(expandedStart),
+                        java.sql.Date.valueOf(timeRangeResult.bounds().endExclusive())));
+                enrichedCmp.setDisplayBucketBounds(List.of(
+                        java.sql.Date.valueOf(displayStart),
+                        java.sql.Date.valueOf(timeRangeResult.bounds().endExclusive())));
             }
-            SemanticTimeRange.DateBounds prevBounds =
-                    timeRangeResult.bounds().shiftPrevious(timeRangeResult.preset(), type);
-            enrichedCmp.setTimeRangeColumn(timeRangeResult.physicalColumn());
-            enrichedCmp.setTimeRangeWhereIndex(timeRangeResult.whereIndex());
-            enrichedCmp.setPreviousPeriodParams(List.of(
-                    java.sql.Date.valueOf(prevBounds.startInclusive()),
-                    java.sql.Date.valueOf(prevBounds.endExclusive())));
         }
         return enrichedCmp;
     }

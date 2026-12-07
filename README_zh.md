@@ -1,4 +1,4 @@
-# Open Data Agent (`v0.2.0`)
+# Open Data Agent (`v0.4.0`)
 
 [English](README.md) | **简体中文**
 
@@ -6,7 +6,7 @@
 
 不同于直接让大语言模型拼接 SQL 字符串、容易产生表名/字段名幻觉的脆弱“原始 Text-to-SQL”提示词方案，Open Data Agent 强制通过**确定性语义层**执行查询：
 
-> **自然语言 → 意图分类 → pgvector 语义检索 → 结构化 DSL → 校验 → BFS JOIN 补全 → 参数化 SQL 翻译 → EXPLAIN + LLM 审查 → HITL 审批 → 只读执行**
+> **自然语言 → 意图分类 → 混合 RRF 检索（pgvector + 词法/枚举值）→ 结构化 DSL → 服务端闭环编译（校验 → BFS JOIN 补全 → 参数化 SQL 翻译 → JSqlParser AST 白名单 → PG EXPLAIN 预检）→ 不可变执行计划 HITL 审批 → 只读执行**
 
 ---
 
@@ -38,9 +38,9 @@ flowchart TB
 |---|---|---|
 | **SQL 生成** | LLM 直接编写原始 SQL | LLM 输出结构化 JSON DSL；由 `DslTranslator` 确定性生成 SQL |
 | **JOIN 正确性** | 多表关联容易出错 | 基于 `dsl_relation` 的 BFS 最短路径计算，并具备 `1:N` 扇出（Fan-out）防护 |
-| **SQL 注入** | 字符串拼接风险高 | JDBC 参数绑定（`?`）+ `SqlParameterCoercer` + 仅限 `SELECT` 安全闸门 |
-| **执行前检查** | 往往到运行时才报错 | 执行前先经过 PostgreSQL `EXPLAIN` 预演 + LLM 审查 |
-| **人工介入（HITL）** | 通常缺失 | AgentScope `PermissionBehavior.ASK` 在 `execute_sql` 执行前挂起并等待用户审批 |
+| **SQL 注入** | 字符串拼接风险高 | LLM 仅产出语义 DSL，绝不中转 SQL；JDBC 参数绑定（`?`）+ JSqlParser AST 只读与函数/表名白名单 |
+| **执行前检查** | 往往到运行时才报错 | 服务端确定性编译闭环自修复（最多 3 轮）+ PostgreSQL `EXPLAIN (FORMAT JSON)` 预检 |
+| **人工介入（HITL）** | 通常缺失 | 绑定不可变服务端 `CompiledQueryPlan`：低风险智能放行，高风险挂起审批且审跑严格一致 |
 | **数据库隔离** | 共用读写凭据 | 双数据源隔离：`metaDataSource`（读写）与 `businessDataSource`（只读连接池、`statement_timeout`、`maxRows`） |
 
 ---
@@ -61,7 +61,7 @@ docker compose up -d
 
 ### 2. 配置 API Key
 
-导出与 OpenAI 兼容的 LLM 和 Embedding API Key（或将其配置在 `src/main/resources/application-local.yaml` 中）：
+导出与 OpenAI 兼容的 LLM 和 Embedding API Key（或将其配置在项目根目录 `config/application-local.yaml` 中，参考 `config/application-local.yaml.example`，绝不打进 JAR）：
 
 ```bash
 export LLM_API_KEY=sk-your-llm-key
@@ -150,7 +150,13 @@ export EXTERNAL_A2A_BASE_URL=http://127.0.0.1:9003
 
 - **v0.1.0**：行业无关语义引擎、A2A Host 架构、双数据源只读隔离、智能制造示例库、可选 Rerank / HITL 开关 / 外部 A2A、统一的 Redis + PG 记忆体系。
 - **v0.2.0**：纯 PostgreSQL 原生语义引擎 + `dsl_datasource` 多 PG 库路由、时间粒度趋势查询（`DATE_TRUNC`）、`dsl_metric_attribute` 退场、指标级 `filter_expression` 原生重写为 PG `FILTER (WHERE ...)`、实体 `default_time_column`、`dsl_filter` 命名业务规则 + `:user.<key>` 参数化行级权限（RLS）、Golden Case 动态 Few-Shot + Bad Case 审核晋升闭环、Redis 3 轮快照栈 + PG 业务域隔离混合记忆、离线 Base Case 回归评测套件。
-- **v0.3.0（当前版本）**：确定性相对时间 `timeRange` + PG CTE/窗口函数同环比与占比 `comparison`（`MOM`/`YOY`/`SHARE`）、`information_schema` 元数据冷启动自动建模（`/metadata/bootstrap`）、基于 PG `EXPLAIN (FORMAT JSON)` 的分级智能 HITL + 模糊问数主动澄清、SSE 结构化结果直出与口径透明卡片 / 离线 SVG 自动图表 / 可排序表格 / CSV 导出、以及 `analyze_root_cause` 异常归因多维自动下钻 Host 工具。
+- **v0.3.0**：确定性相对时间 `timeRange` + PG CTE/窗口函数同环比与占比 `comparison`（`MOM`/`YOY`/`SHARE`）、`information_schema` 元数据冷启动自动建模（`/metadata/bootstrap`）、基于 PG `EXPLAIN (FORMAT JSON)` 的分级智能 HITL + 模糊问数主动澄清、SSE 结构化结果直出与口径透明卡片 / 离线 SVG 自动图表 / 可排序表格 / CSV 导出、以及 `analyze_root_cause` 异常归因多维自动下钻 Host 工具。
+- **v0.4.0（当前版本）**：
+  - **确定性服务端编译管线（`SemanticQueryPipeline` + 不可变 `CompiledQueryPlan`）**：移除内层 9 步 SQL ReAct 循环，LLM 仅输出 `SemanticQueryDSL`，由服务端闭环完成校验/富化/翻译/AST 白名单/EXPLAIN 与失败自修复，单次问数 LLM 调用从 12–15 次降至 3 次，且 HITL 审批与执行严格绑定同一不可变计划。
+  - **JSqlParser AST 只读安全校验（`SqlSafetyValidator`）**：替代关键字黑名单，拦截多行注入、危险 PG 函数、`SELECT ... INTO`、`FOR UPDATE` 与系统/元数据 schema，同时放行合法函数（如 `REPLACE`）；本地配置迁出 `src/main/resources/` 至 `./config/` 并增加 Maven/CI 打包防泄漏门禁。
+  - **同比/环比日历间隔自关联与首期窗口预扩**：放弃易受空档和闰年影响的 `LAG()`，改为 `INTERVAL` 日历自关联 + `timeRange` 自动向前预扩一周期再外层裁回 + 标量 `FULL OUTER JOIN`（`IS NOT DISTINCT FROM`），确保停产空档不错位、首期不为空、归零产线不消失。
+  - **智能制造归因算法重构（`RootCauseAnalysisService`）**：`dsl_metric` 新增 `polarity`、`numerator_expression`、`denominator_expression`（提供幂等升级脚本 `docker/migrations/v0.4.0_upgrade.sql`）；双期变化归因支持可加指标真实变化贡献度与比率指标精确一阶「自身变化 + 结构变化」分解，单期诊断采用加权拉动消除小样本陷阱。
+  - **混合 RRF 检索（`DslRetriever`）**：每次查询固定融合 pgvector 向量召回与字面词法/维度枚举值/同义词/命名过滤规则命中，并修复 `是多少` 误提权计数指标问题。
 
 ## 开源协议
 

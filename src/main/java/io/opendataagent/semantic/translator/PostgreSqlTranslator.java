@@ -52,6 +52,26 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
         return "CAST(DATE_TRUNC('" + unit + "', " + quotedColumn + ") AS DATE)";
     }
 
+    @Override
+    protected String formatBucketShift(String quotedBucketExpr, String comparisonType, String granularity) {
+        String cmp = comparisonType == null ? "MOM" : comparisonType.trim().toUpperCase(Locale.ROOT);
+        String g = granularity == null ? "MONTH" : granularity.trim().toUpperCase(Locale.ROOT);
+        String interval;
+        if ("YOY".equals(cmp)) {
+            interval = "WEEK".equals(g) ? "52 weeks" : "1 year";
+        } else {
+            interval = switch (g) {
+                case "DAY" -> "1 day";
+                case "WEEK" -> "1 week";
+                case "MONTH" -> "1 month";
+                case "QUARTER" -> "3 months";
+                case "YEAR" -> "1 year";
+                default -> "1 month";
+            };
+        }
+        return "CAST(" + quotedBucketExpr + " - INTERVAL '" + interval + "' AS DATE)";
+    }
+
     private String stripQuotes(String raw) {
         if (raw != null && raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
             return raw.substring(1, raw.length() - 1);

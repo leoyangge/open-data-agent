@@ -10,7 +10,7 @@
     </parent>
     <groupId>io.github.opendataagent</groupId>
     <artifactId>open-data-agent</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <name>open-data-agent</name>
     <description>Open Data Agent: Production-ready semantic NL2SQL and A2A multi-agent data query platform</description>
 
@@ -78,6 +78,13 @@
             <version>3.5.7</version>
         </dependency>
 
+        <!-- SQL AST Safety Validation (Apache 2.0) -->
+        <dependency>
+            <groupId>com.github.jsqlparser</groupId>
+            <artifactId>jsqlparser</artifactId>
+            <version>4.9</version>
+        </dependency>
+
         <!-- JSON & Utilities -->
         <dependency>
             <groupId>com.alibaba</groupId>
@@ -99,6 +106,15 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <excludes>
+                    <exclude>**/application-local.*</exclude>
+                    <exclude>**/.env*</exclude>
+                </excludes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

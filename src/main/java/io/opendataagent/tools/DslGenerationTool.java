@@ -47,6 +47,12 @@ public class DslGenerationTool {
     }
 
     /**
+     * Record of a previous failed compile attempt fed back into the LLM for targeted self-correction.
+     */
+    public record AttemptFeedback(String dslJson, String stage, String error) {
+    }
+
+    /**
      * 使用已有候选上下文文本生成语义 DSL。
      *
      * @param question       用户自然语言问题
@@ -57,18 +63,38 @@ public class DslGenerationTool {
     public SemanticQueryDSL generateWithContext(String question,
                                                 IntentResult.IntentType intent,
                                                 String candidateText) {
-        log.info("━━━ [Multi-Agent] DslGenerationTool 启动 ━━━");
-        String userPrompt = buildUserPrompt(question, intent, candidateText);
+        return generateWithFeedback(question, intent, candidateText, List.of());
+    }
+
+    /**
+     * 使用候选上下文与历史失败反馈生成/修正语义 DSL（服务端闭环自修复）。
+     *
+     * @param question         用户自然语言问题
+     * @param intent           意图类型
+     * @param candidateText    候选元数据文本
+     * @param previousAttempts 历史编译失败反馈列表（为空时为首次生成）
+     * @return 语义 DSL
+     */
+    public SemanticQueryDSL generateWithFeedback(String question,
+                                                 IntentResult.IntentType intent,
+                                                 String candidateText,
+                                                 List<AttemptFeedback> previousAttempts) {
+        int attemptNum = (previousAttempts == null ? 0 : previousAttempts.size()) + 1;
+        log.info("━━━ [Pipeline] DslGenerationTool 启动 (attempt={}) ━━━", attemptNum);
+        String userPrompt = buildUserPrompt(question, intent, candidateText, previousAttempts);
         String response = callLlm(
                 SemanticPromptTemplates.DSL_GENERATION_SYSTEM_PROMPT,
                 userPrompt,
                 GenerateOptions.builder().temperature(0.2).build());
-        log.info("[Multi-Agent] DSL生成原始响应: {}", response);
+        log.info("[Pipeline] DSL生成原始响应 (attempt={}): {}", attemptNum, response);
 
         try {
             String json = extractJson(response);
             SemanticQueryDSL dsl = JSON.parseObject(json, SemanticQueryDSL.class);
-            log.info("━━━ [Multi-Agent] DslGenerationTool 完成 ━━━");
+            if (dsl == null) {
+                throw new IllegalArgumentException("模型返回的DSL为空");
+            }
+            log.info("━━━ [Pipeline] DslGenerationTool 完成 (attempt={}) ━━━", attemptNum);
             return dsl;
         } catch (Exception e) {
             log.error("DSL解析失败: {}, raw={}", e.getMessage(), response);
@@ -78,22 +104,29 @@ public class DslGenerationTool {
     }
 
     /**
-     * 组装 DSL 生成用户提示词。
-     *
-     * @param question      用户问题
-     * @param intent        意图类型
-     * @param candidateText 候选元数据文本
-     * @return 用户提示词
+     * 组装 DSL 生成用户提示词（重试时追加精确错误反馈）。
      */
     private String buildUserPrompt(String question,
                                    IntentResult.IntentType intent,
-                                   String candidateText) {
+                                   String candidateText,
+                                   List<AttemptFeedback> previousAttempts) {
         StringBuilder sb = new StringBuilder();
         sb.append("当前日期: ").append(LocalDate.now()).append("\n");
         sb.append("用户问题: ").append(question).append("\n");
         sb.append("意图类型: ").append(intent.name()).append("\n");
         sb.append("\n候选元数据:\n");
         sb.append(candidateText != null ? candidateText : "");
+        if (previousAttempts != null && !previousAttempts.isEmpty()) {
+            sb.append("\n\n## 上次生成失败反馈（请严格根据错误原因修正 DSL，勿重复同样错误）\n");
+            for (int i = 0; i < previousAttempts.size(); i++) {
+                AttemptFeedback fb = previousAttempts.get(i);
+                sb.append("第 ").append(i + 1).append(" 次尝试失败 [").append(fb.stage()).append("]: ")
+                        .append(fb.error()).append("\n");
+                if (fb.dslJson() != null && !fb.dslJson().isBlank()) {
+                    sb.append("错误DSL: ").append(fb.dslJson()).append("\n");
+                }
+            }
+        }
         return sb.toString();
     }
 

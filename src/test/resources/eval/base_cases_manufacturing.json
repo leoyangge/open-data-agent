@@ -352,7 +352,7 @@
   },
   {
     "id": "BC-20",
-    "name": "v0.3.0-按天趋势+环比MOM(LAG窗口函数)",
+    "name": "v0.4.0-按天趋势+环比MOM(日历间隔自关联防空档错位)",
     "question": "按天查看总产量环比变化",
     "intent": "DIMENSION_ANALYSIS",
     "strictMetricDimension": false,
@@ -366,15 +366,16 @@
     },
     "expectedPgContains": [
       "WITH base AS (",
-      "LAG(base.\"total_output\") OVER (ORDER BY base.\"time_bucket\" ASC) AS \"total_output_prev\"",
+      "FROM base cur LEFT JOIN base prev ON prev.\"time_bucket\" = CAST(cur.\"time_bucket\" - INTERVAL '1 day' AS DATE)",
+      "prev.\"total_output\" AS \"total_output_prev\"",
       "AS \"total_output_mom_pct\"",
-      "ORDER BY base.\"time_bucket\" ASC"
+      "ORDER BY cur.\"time_bucket\" ASC"
     ],
     "expectedParams": []
   },
   {
     "id": "BC-21",
-    "name": "v0.3.0-双周期CTE本月比上月各车间环比(timeRange+MOM)",
+    "name": "v0.4.0-双周期CTE本月比上月各车间环比(FULL OUTER JOIN防停产遗漏)",
     "question": "本月比上月各车间总产量环比增长多少？",
     "intent": "DIMENSION_ANALYSIS",
     "strictMetricDimension": false,
@@ -389,10 +390,60 @@
     "expectedPgContains": [
       "WITH current_period AS (",
       "), previous_period AS (",
-      "LEFT JOIN previous_period prev ON cur.\"workshop_name\" = prev.\"workshop_name\"",
+      "COALESCE(cur.\"workshop_name\", prev.\"workshop_name\") AS \"workshop_name\"",
+      "FULL OUTER JOIN previous_period prev ON cur.\"workshop_name\" IS NOT DISTINCT FROM prev.\"workshop_name\"",
       "prev.\"total_output\" AS \"total_output_prev\"",
       "AS \"total_output_mom_pct\""
     ],
     "expectedParams": ["2026-03-01", "2026-04-01", "2026-02-01", "2026-03-01"]
+  },
+  {
+    "id": "BC-22",
+    "name": "v0.4.0-今年按月同比YOY(自动预扩窗口+外层裁回避免首期为空)",
+    "question": "按月查看今年总产量同比变化",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "timeDimension": {"granularity": "MONTH"},
+      "timeRange": {"preset": "THIS_YEAR", "anchorDate": "2026-06-10"},
+      "comparison": {"type": "YOY"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "WITH base AS (",
+      "CAST(DATE_TRUNC('month', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\"",
+      "prev.\"time_bucket\" = CAST(cur.\"time_bucket\" - INTERVAL '1 year' AS DATE)",
+      "WHERE cur.\"time_bucket\" >= ? AND cur.\"time_bucket\" < ?",
+      "AS \"total_output_yoy_pct\"",
+      "ORDER BY cur.\"time_bucket\" ASC"
+    ],
+    "expectedParams": ["2025-01-01", "2027-01-01", "2026-01-01", "2027-01-01"]
+  },
+  {
+    "id": "BC-23",
+    "name": "v0.4.0-近7天按天分车间环比MOM(预扩1天+NULL安全多维连接)",
+    "question": "最近7天按天查看各车间总产量环比",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "timeDimension": {"granularity": "DAY"},
+      "timeRange": {"preset": "LAST_7_DAYS", "anchorDate": "2026-03-05"},
+      "comparison": {"type": "MOM"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "prev.\"time_bucket\" = CAST(cur.\"time_bucket\" - INTERVAL '1 day' AS DATE)",
+      "AND cur.\"workshop_name\" IS NOT DISTINCT FROM prev.\"workshop_name\"",
+      "WHERE cur.\"time_bucket\" >= ? AND cur.\"time_bucket\" < ?",
+      "AS \"total_output_mom_pct\""
+    ],
+    "expectedParams": ["2026-02-26", "2026-03-06", "2026-02-27", "2026-03-06"]
   }
 ]

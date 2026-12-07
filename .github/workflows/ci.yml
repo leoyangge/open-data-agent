@@ -24,3 +24,10 @@ jobs:
 
       - name: Package JAR
         run: mvn -B package -DskipTests
+
+      - name: Verify no local secrets in JAR
+        run: |
+          if jar tf target/*.jar | grep -iE 'application-local|\.env'; then
+            echo "ERROR: Local config or .env file leaked into packaged JAR!"
+            exit 1
+          fi

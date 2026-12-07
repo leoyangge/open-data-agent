@@ -4,7 +4,8 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.opendataagent.config.BusinessDataSourceRouter;
-import io.opendataagent.enums.SqlDialect;
+import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
+import io.opendataagent.semantic.security.SqlSafetyValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -13,14 +14,12 @@ import org.springframework.core.NestedExceptionUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
  * Isolated SQL execution tool bound to {@code businessJdbcTemplate} / {@link BusinessDataSourceRouter}.
- * Enforces SELECT-only validation, multi-statement rejection, PostgreSQL forbidden keyword filtering,
+ * Enforces JSqlParser AST read-only validation (single-statement SELECT/CTE, function &amp; table whitelist),
  * JDBC parameter binding, and EXPLAIN dry-run validation.
  */
 @Slf4j
@@ -29,36 +28,28 @@ public class SqlExecuteTool {
 
     private final JdbcTemplate defaultJdbcTemplate;
     private final BusinessDataSourceRouter dataSourceRouter;
+    private final SqlSafetyValidator safetyValidator;
 
     @Value("${dsl.explain.enabled:true}")
     private boolean explainEnabled = true;
 
-    private static final List<String> COMMON_FORBIDDEN_KEYWORDS = List.of(
-            "drop", "truncate", "alter", "create", "grant", "revoke",
-            "insert", "update", "delete", "merge", "replace",
-            "exec", "execute", "call"
-    );
-
-    private static final List<String> FORBIDDEN_KEYWORDS = buildForbiddenKeywords();
-
-    private static List<String> buildForbiddenKeywords() {
-        List<String> all = new ArrayList<>(COMMON_FORBIDDEN_KEYWORDS);
-        for (SqlDialect dialect : SqlDialect.values()) {
-            all.addAll(dialect.extraForbiddenKeywords());
-        }
-        return List.copyOf(all);
+    public SqlExecuteTool(JdbcTemplate defaultJdbcTemplate) {
+        this(defaultJdbcTemplate, null, new SqlSafetyValidator());
     }
 
-    public SqlExecuteTool(JdbcTemplate defaultJdbcTemplate) {
-        this(defaultJdbcTemplate, null);
+    public SqlExecuteTool(JdbcTemplate defaultJdbcTemplate,
+                          BusinessDataSourceRouter dataSourceRouter) {
+        this(defaultJdbcTemplate, dataSourceRouter, new SqlSafetyValidator());
     }
 
     @Autowired
     public SqlExecuteTool(
             @Qualifier("businessJdbcTemplate") JdbcTemplate defaultJdbcTemplate,
-            BusinessDataSourceRouter dataSourceRouter) {
+            BusinessDataSourceRouter dataSourceRouter,
+            SqlSafetyValidator safetyValidator) {
         this.defaultJdbcTemplate = defaultJdbcTemplate;
         this.dataSourceRouter = dataSourceRouter;
+        this.safetyValidator = safetyValidator != null ? safetyValidator : new SqlSafetyValidator();
     }
 
     public record ExplainResult(boolean passed, String detail, double totalCost, long planRows) {
@@ -80,7 +71,12 @@ public class SqlExecuteTool {
     }
 
     public List<Map<String, Object>> executeSql(String datasourceCode, String sql, List<Object> params) {
-        String trimmed = validateSqlSafety(sql);
+        return executeSql(datasourceCode, sql, params, null);
+    }
+
+    public List<Map<String, Object>> executeSql(
+            String datasourceCode, String sql, List<Object> params, EnrichedQueryDSL enriched) {
+        String trimmed = validateSqlSafety(sql, enriched);
         JdbcTemplate jdbcTemplate = resolveTemplate(datasourceCode);
 
         try {
@@ -100,13 +96,18 @@ public class SqlExecuteTool {
         return explainSql(null, sql, params);
     }
 
-    /**
-     * PostgreSQL EXPLAIN dry-run check: verifies syntax, table/column existence, JOINs, and parameter types.
-     */
     public ExplainResult explainSql(String datasourceCode, String sql, List<Object> params) {
+        return explainSql(datasourceCode, sql, params, null);
+    }
+
+    /**
+     * PostgreSQL EXPLAIN dry-run check: verifies AST safety, syntax, table/column existence, JOINs, and parameter types.
+     */
+    public ExplainResult explainSql(
+            String datasourceCode, String sql, List<Object> params, EnrichedQueryDSL enriched) {
         String trimmed;
         try {
-            trimmed = validateSqlSafety(sql);
+            trimmed = validateSqlSafety(sql, enriched);
         } catch (IllegalArgumentException e) {
             return new ExplainResult(false, e.getMessage());
         }
@@ -176,22 +177,11 @@ public class SqlExecuteTool {
         return defaultJdbcTemplate;
     }
 
-    private String validateSqlSafety(String sql) {
-        String trimmed = sql == null ? "" : sql.trim();
-        String lower = trimmed.toLowerCase(Locale.ROOT);
+    public String validateSqlSafety(String sql) {
+        return safetyValidator.validate(sql);
+    }
 
-        if (!lower.startsWith("select") && !lower.matches("(?s)^with\\s+.*")) {
-            throw new IllegalArgumentException("只允许SELECT或只读WITH CTE查询语句");
-        }
-        if (trimmed.contains(";")) {
-            throw new IllegalArgumentException("不允许包含分号的多语句SQL");
-        }
-
-        for (String keyword : FORBIDDEN_KEYWORDS) {
-            if (lower.matches(".*\\b" + keyword + "\\b.*")) {
-                throw new IllegalArgumentException("SQL包含禁止的关键字: " + keyword);
-            }
-        }
-        return trimmed;
+    public String validateSqlSafety(String sql, EnrichedQueryDSL enriched) {
+        return safetyValidator.validate(sql, enriched);
     }
 }

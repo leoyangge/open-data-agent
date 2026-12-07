@@ -139,4 +139,55 @@ class PostgreSqlTranslatorTest {
         DslTranslator.TranslatedSql pg = translator.translate(dsl);
         assertTrue(pg.sql().contains("LEFT JOIN \"users\" AS \"approver\" ON work_orders.approver_id = approver.id"));
     }
+
+    @Test
+    void translatesBucketedYoyWithCalendarIntervalSelfJoinAndPreExpandedBounds() {
+        EnrichedQueryDSL dsl = new EnrichedQueryDSL();
+        dsl.setMainPhysicalTable("work_orders");
+
+        EnrichedQueryDSL.TimeBucket tb = new EnrichedQueryDSL.TimeBucket();
+        tb.setPhysicalColumn("work_orders.order_date");
+        tb.setGranularity("MONTH");
+        tb.setAlias("time_bucket");
+        dsl.setTimeBucket(tb);
+
+        EnrichedQueryDSL.SelectColumn metricCol = new EnrichedQueryDSL.SelectColumn();
+        metricCol.setExpression("SUM(work_orders.actual_qty)");
+        metricCol.setAlias("total_output");
+        dsl.setSelectColumns(List.of(metricCol));
+
+        EnrichedQueryDSL.WhereColumn timeWhere = new EnrichedQueryDSL.WhereColumn();
+        timeWhere.setExpression("work_orders.order_date >= ? AND work_orders.order_date < ?");
+        timeWhere.setParameters(List.of(
+                java.sql.Date.valueOf("2026-01-01"),
+                java.sql.Date.valueOf("2027-01-01")));
+        dsl.setWhereConditions(List.of(timeWhere));
+
+        EnrichedQueryDSL.EnrichedComparison cmp = new EnrichedQueryDSL.EnrichedComparison();
+        cmp.setType("YOY");
+        cmp.setTargetMetricAlias("total_output");
+        cmp.setDimensionAliases(List.of());
+        cmp.setTimeRangeWhereIndex(0);
+        cmp.setExpandedTimeRangeParams(List.of(
+                java.sql.Date.valueOf("2025-01-01"),
+                java.sql.Date.valueOf("2027-01-01")));
+        cmp.setDisplayBucketBounds(List.of(
+                java.sql.Date.valueOf("2026-01-01"),
+                java.sql.Date.valueOf("2027-01-01")));
+        dsl.setComparison(cmp);
+
+        EnrichedQueryDSL.OrderByColumn ob = new EnrichedQueryDSL.OrderByColumn();
+        ob.setExpression("time_bucket");
+        ob.setDirection("ASC");
+        dsl.setOrderBy(List.of(ob));
+
+        DslTranslator.TranslatedSql result = translator.translate(dsl);
+        assertTrue(result.sql().contains("LEFT JOIN base prev ON prev.\"time_bucket\" = CAST(cur.\"time_bucket\" - INTERVAL '1 year' AS DATE)"));
+        assertTrue(result.sql().contains("WHERE cur.\"time_bucket\" >= ? AND cur.\"time_bucket\" < ?"));
+        assertEquals(4, result.parameters().size());
+        assertEquals(java.sql.Date.valueOf("2025-01-01"), result.parameters().get(0));
+        assertEquals(java.sql.Date.valueOf("2027-01-01"), result.parameters().get(1));
+        assertEquals(java.sql.Date.valueOf("2026-01-01"), result.parameters().get(2));
+        assertEquals(java.sql.Date.valueOf("2027-01-01"), result.parameters().get(3));
+    }
 }

@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Locale;
 import java.util.Set;
@@ -24,6 +25,18 @@ public class SemanticTimeRange {
             "THIS_YEAR", "LAST_YEAR", "YTD",
             "CUSTOM"
     );
+
+    private static volatile ZoneId defaultZoneId = ZoneId.of("Asia/Shanghai");
+
+    public static ZoneId getDefaultZoneId() {
+        return defaultZoneId;
+    }
+
+    public static void setDefaultZoneId(ZoneId zoneId) {
+        if (zoneId != null) {
+            defaultZoneId = zoneId;
+        }
+    }
 
     /** Optional date/timestamp attribute or dimension code; falls back to main entity's default_time_column */
     private String field;
@@ -66,6 +79,47 @@ public class SemanticTimeRange {
                 }
             };
         }
+
+        /**
+         * Expands the start boundary backward by one comparison period so bucketed YoY/MoM self-joins
+         * retain previous-period data for the earliest displayed time bucket.
+         */
+        public LocalDate expandStartForComparison(String comparisonType, String granularity) {
+            String cmp = comparisonType == null ? "MOM" : comparisonType.trim().toUpperCase(Locale.ROOT);
+            String g = granularity == null ? "MONTH" : granularity.trim().toUpperCase(Locale.ROOT);
+            LocalDate alignedStart = truncateToGranularity(startInclusive, g);
+            if ("YOY".equals(cmp)) {
+                return "WEEK".equals(g) ? alignedStart.minusWeeks(52) : alignedStart.minusYears(1);
+            }
+            return switch (g) {
+                case "DAY" -> alignedStart.minusDays(1);
+                case "WEEK" -> alignedStart.minusWeeks(1);
+                case "MONTH" -> alignedStart.minusMonths(1);
+                case "QUARTER" -> alignedStart.minusMonths(3);
+                case "YEAR" -> alignedStart.minusYears(1);
+                default -> alignedStart.minusMonths(1);
+            };
+        }
+
+        /**
+         * Truncates a date to the start of its calendar bucket (aligned with PostgreSQL DATE_TRUNC).
+         */
+        public static LocalDate truncateToGranularity(LocalDate date, String granularity) {
+            if (date == null) {
+                return null;
+            }
+            String g = granularity == null ? "DAY" : granularity.trim().toUpperCase(Locale.ROOT);
+            return switch (g) {
+                case "WEEK" -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+                case "MONTH" -> date.withDayOfMonth(1);
+                case "QUARTER" -> {
+                    int qMonth = ((date.getMonthValue() - 1) / 3) * 3 + 1;
+                    yield LocalDate.of(date.getYear(), qMonth, 1);
+                }
+                case "YEAR" -> LocalDate.of(date.getYear(), 1, 1);
+                default -> date;
+            };
+        }
     }
 
     public String normalizedPreset() {
@@ -76,9 +130,13 @@ public class SemanticTimeRange {
     }
 
     public DateBounds resolveBounds() {
+        return resolveBounds(defaultZoneId);
+    }
+
+    public DateBounds resolveBounds(ZoneId zoneId) {
         LocalDate anchor = (anchorDate != null && !anchorDate.isBlank())
                 ? LocalDate.parse(anchorDate.trim())
-                : LocalDate.now();
+                : LocalDate.now(zoneId != null ? zoneId : defaultZoneId);
         return resolveBounds(anchor);
     }
 

@@ -23,10 +23,23 @@ public class DslMetric {
     private String unit;
     private Integer precisionValue;
     private String resultType;
+    /** Metric polarity for root-cause analysis: POSITIVE (higher is better), NEGATIVE (lower is better), NEUTRAL */
+    private String polarity;
+    /** Optional numerator aggregate expression for exact RATIO root-cause decomposition */
+    private String numeratorExpression;
+    /** Optional denominator aggregate expression for exact RATIO root-cause decomposition */
+    private String denominatorExpression;
     private String description;
     private Boolean isDeleted;
     private String creator;
     private Long createdDt;
     private String lastEditor;
     private Long lastEditedDt;
+
+    public String resolvedPolarity() {
+        if (polarity == null || polarity.isBlank()) {
+            return "POSITIVE";
+        }
+        return polarity.trim().toUpperCase(java.util.Locale.ROOT);
+    }
 }

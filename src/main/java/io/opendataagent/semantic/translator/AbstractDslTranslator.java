@@ -74,33 +74,43 @@ public abstract class AbstractDslTranslator implements DslTranslator {
 
         String pctSuffix = "YOY".equals(type) ? "_yoy_pct" : "_mom_pct";
         if (dsl.getTimeBucket() != null) {
-            String baseSql = buildCoreSelectSql(dsl, -1, null, parameters);
-            int offset = resolveLagOffset(type, dsl.getTimeBucket().getGranularity());
+            boolean hasExpandedRange = cmp.getTimeRangeWhereIndex() >= 0
+                    && cmp.getExpandedTimeRangeParams() != null
+                    && !cmp.getExpandedTimeRangeParams().isEmpty();
+            String baseSql = hasExpandedRange
+                    ? buildCoreSelectSql(dsl, cmp.getTimeRangeWhereIndex(), cmp.getExpandedTimeRangeParams(), parameters)
+                    : buildCoreSelectSql(dsl, -1, null, parameters);
+
+            String qBucket = quoteIdentifier(dsl.getTimeBucket().getAlias());
+            String shiftedBucket = formatBucketShift(
+                    "cur." + qBucket, type, dsl.getTimeBucket().getGranularity());
             List<String> dims = cmp.getDimensionAliases() == null ? List.of() : cmp.getDimensionAliases();
-            String partitionPrefix = dims.isEmpty()
-                    ? ""
-                    : "PARTITION BY " + dims.stream()
-                    .map(d -> "base." + quoteIdentifier(d))
-                    .collect(Collectors.joining(", ")) + " ";
-            String windowSpec = "(" + partitionPrefix
-                    + "ORDER BY base." + quoteIdentifier(dsl.getTimeBucket().getAlias()) + " ASC)";
-            String lagExpr = offset == 1
-                    ? "LAG(base." + qTarget + ") OVER " + windowSpec
-                    : "LAG(base." + qTarget + ", " + offset + ") OVER " + windowSpec;
+            StringBuilder joinOn = new StringBuilder();
+            joinOn.append("prev.").append(qBucket).append(" = ").append(shiftedBucket);
+            for (String d : dims) {
+                String qd = quoteIdentifier(d);
+                joinOn.append(" AND cur.").append(qd).append(" IS NOT DISTINCT FROM prev.").append(qd);
+            }
 
             StringBuilder sql = new StringBuilder();
             sql.append("WITH base AS (").append(baseSql).append(") ");
-            sql.append("SELECT base.*, ")
-                    .append(lagExpr).append(" AS ").append(quoteIdentifier(targetAlias + "_prev")).append(", ")
-                    .append("ROUND((base.").append(qTarget).append(" - ").append(lagExpr)
-                    .append(") * 100.0 / NULLIF(").append(lagExpr).append(", 0), 2) AS ")
+            sql.append("SELECT cur.*, ")
+                    .append("prev.").append(qTarget).append(" AS ").append(quoteIdentifier(targetAlias + "_prev")).append(", ")
+                    .append("ROUND((cur.").append(qTarget).append(" - prev.").append(qTarget)
+                    .append(") * 100.0 / NULLIF(prev.").append(qTarget).append(", 0), 2) AS ")
                     .append(quoteIdentifier(targetAlias + pctSuffix))
-                    .append(" FROM base");
-            appendOuterOrderAndLimit(sql, dsl, "base");
+                    .append(" FROM base cur LEFT JOIN base prev ON ").append(joinOn);
+
+            if (cmp.getDisplayBucketBounds() != null && cmp.getDisplayBucketBounds().size() == 2) {
+                sql.append(" WHERE cur.").append(qBucket).append(" >= ? AND cur.").append(qBucket).append(" < ?");
+                parameters.addAll(cmp.getDisplayBucketBounds());
+            }
+            appendOuterOrderAndLimit(sql, dsl, "cur", List.of());
             return new TranslatedSql(sql.toString(), parameters);
         }
 
-        // Scalar period-over-period comparison via dual CTE (current_period vs previous_period)
+        // Scalar period-over-period comparison via dual CTE (FULL OUTER JOIN + NULL-safe dimension matching
+        // so segments that dropped to zero in the current period remain visible)
         String curSql = buildCoreSelectSql(dsl, -1, null, parameters);
         String prevSql = buildCoreSelectSql(
                 dsl, cmp.getTimeRangeWhereIndex(), cmp.getPreviousPeriodParams(), parameters);
@@ -109,19 +119,39 @@ public abstract class AbstractDslTranslator implements DslTranslator {
         String joinOn = dims.isEmpty()
                 ? "TRUE"
                 : dims.stream()
-                .map(d -> "cur." + quoteIdentifier(d) + " = prev." + quoteIdentifier(d))
+                .map(d -> "cur." + quoteIdentifier(d) + " IS NOT DISTINCT FROM prev." + quoteIdentifier(d))
                 .collect(Collectors.joining(" AND "));
+
+        StringBuilder selectProjection = new StringBuilder();
+        if (dsl.getSelectColumns() != null && !dsl.getSelectColumns().isEmpty()) {
+            List<String> cols = new ArrayList<>();
+            for (SelectColumn col : dsl.getSelectColumns()) {
+                if (col == null || col.getAlias() == null || col.getAlias().isBlank()) {
+                    continue;
+                }
+                String alias = col.getAlias();
+                String qAlias = quoteIdentifier(alias);
+                if (dims.contains(alias)) {
+                    cols.add("COALESCE(cur." + qAlias + ", prev." + qAlias + ") AS " + qAlias);
+                } else {
+                    cols.add("cur." + qAlias + " AS " + qAlias);
+                }
+            }
+            selectProjection.append(String.join(", ", cols));
+        } else {
+            selectProjection.append("cur.*");
+        }
 
         StringBuilder sql = new StringBuilder();
         sql.append("WITH current_period AS (").append(curSql)
                 .append("), previous_period AS (").append(prevSql).append(") ");
-        sql.append("SELECT cur.*, ")
+        sql.append("SELECT ").append(selectProjection).append(", ")
                 .append("prev.").append(qTarget).append(" AS ").append(quoteIdentifier(targetAlias + "_prev")).append(", ")
                 .append("ROUND((cur.").append(qTarget).append(" - prev.").append(qTarget)
                 .append(") * 100.0 / NULLIF(prev.").append(qTarget).append(", 0), 2) AS ")
                 .append(quoteIdentifier(targetAlias + pctSuffix))
-                .append(" FROM current_period cur LEFT JOIN previous_period prev ON ").append(joinOn);
-        appendOuterOrderAndLimit(sql, dsl, "cur");
+                .append(" FROM current_period cur FULL OUTER JOIN previous_period prev ON ").append(joinOn);
+        appendOuterOrderAndLimit(sql, dsl, "cur", dims);
         return new TranslatedSql(sql.toString(), parameters);
     }
 
@@ -187,6 +217,11 @@ public abstract class AbstractDslTranslator implements DslTranslator {
     }
 
     private void appendOuterOrderAndLimit(StringBuilder sql, EnrichedQueryDSL dsl, String cteAlias) {
+        appendOuterOrderAndLimit(sql, dsl, cteAlias, List.of());
+    }
+
+    private void appendOuterOrderAndLimit(
+            StringBuilder sql, EnrichedQueryDSL dsl, String cteAlias, List<String> coalescedDims) {
         if (dsl.getOrderBy() != null && !dsl.getOrderBy().isEmpty()) {
             Map<String, String> exprToAlias = new HashMap<>();
             if (dsl.getSelectColumns() != null) {
@@ -199,8 +234,12 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             String orderClause = dsl.getOrderBy().stream()
                     .map(o -> {
                         String mapped = exprToAlias.getOrDefault(o.getExpression(), o.getExpression());
-                        return cteAlias + "." + quoteIdentifier(mapped)
-                                + " " + normalizeDirection(o.getDirection());
+                        String qMapped = quoteIdentifier(mapped);
+                        String dir = normalizeDirection(o.getDirection());
+                        if (coalescedDims != null && coalescedDims.contains(mapped)) {
+                            return "COALESCE(cur." + qMapped + ", prev." + qMapped + ") " + dir;
+                        }
+                        return cteAlias + "." + qMapped + " " + dir;
                     })
                     .collect(Collectors.joining(", "));
             sql.append(" ORDER BY ").append(orderClause);
@@ -208,21 +247,6 @@ public abstract class AbstractDslTranslator implements DslTranslator {
         if (dsl.getLimit() != null && dsl.getLimit() > 0) {
             sql.append(" LIMIT ").append(dsl.getLimit());
         }
-    }
-
-    private static int resolveLagOffset(String comparisonType, String granularity) {
-        if (!"YOY".equals(comparisonType)) {
-            return 1;
-        }
-        String g = granularity == null ? "MONTH" : granularity.trim().toUpperCase(Locale.ROOT);
-        return switch (g) {
-            case "YEAR" -> 1;
-            case "QUARTER" -> 4;
-            case "MONTH" -> 12;
-            case "WEEK" -> 52;
-            case "DAY" -> 365;
-            default -> 1;
-        };
     }
 
     private String appendParameterizedConditions(
@@ -289,4 +313,6 @@ public abstract class AbstractDslTranslator implements DslTranslator {
     protected abstract String quoteIdentifier(String identifier);
 
     protected abstract String formatTimeBucket(String quotedColumn, String granularity);
+
+    protected abstract String formatBucketShift(String quotedBucketExpr, String comparisonType, String granularity);
 }

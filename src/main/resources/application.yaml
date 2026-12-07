@@ -129,12 +129,18 @@ mybatis-plus:
 dsl:
   translator:
     dialect: ${DSL_DIALECT:postgresql}
+  pipeline:
+    max-compile-attempts: ${DSL_PIPELINE_MAX_COMPILE_ATTEMPTS:3}
+  review:
+    llm-enabled: ${DSL_REVIEW_LLM_ENABLED:false}
   validator:
     strict-metric-dimension: ${DSL_VALIDATOR_STRICT_METRIC_DIMENSION:false}
   explain:
     enabled: true
   clarification:
     enabled: ${DSL_CLARIFICATION_ENABLED:true}
+  time:
+    zone: ${DSL_TIME_ZONE:Asia/Shanghai}
   result:
     llm-max-rows: ${DSL_RESULT_LLM_MAX_ROWS:30}
   retriever:

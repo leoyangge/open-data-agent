@@ -3,10 +3,13 @@ package io.opendataagent.tools;
 import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.RerankClient;
 import io.opendataagent.model.dto.dsl.DslCandidate;
+import io.opendataagent.model.entity.dsl.DslDimension;
+import io.opendataagent.model.entity.dsl.DslDimensionValue;
 import io.opendataagent.model.entity.dsl.DslEntity;
 import io.opendataagent.model.entity.dsl.DslFilter;
 import io.opendataagent.model.entity.dsl.DslGoldenCase;
 import io.opendataagent.model.entity.dsl.DslMetric;
+import io.opendataagent.model.entity.dsl.DslSynonym;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -123,12 +126,114 @@ class DslRetrieverTest {
         assertTrue(candidate.getGoldenCases().size() == 1);
     }
 
+    @Test
+    void hybridRrfRescuesMultiConceptMetricsEnumDimensionsSynonymsAndNamedFilters() {
+        String longQuestion = "东厂区白班冲压车间异常工单里，各产线的良率和总停机时长是多少？";
+        when(embeddingClient.embed(longQuestion)).thenReturn(new float[]{0.3f, 0.4f});
+
+        // Simulate diluted whole-sentence vector recall that MISSED yield_rate, total_downtime, shift, plant_area, and abnormal_work_order
+        when(metaDataService.searchMetricsByVector(any(), anyInt()))
+                .thenReturn(List.of("work_order_count", "equipment_count", "m_noise1", "m_noise2", "m_noise3", "m_noise4"));
+        when(metaDataService.searchDimensionsByVector(any(), anyInt()))
+                .thenReturn(List.of("line_name", "d_noise1"));
+        when(metaDataService.searchEntitiesByVector(any(), anyInt())).thenReturn(List.of("work_order"));
+        when(metaDataService.searchSynonymRowsByVector(any(), anyInt())).thenReturn(List.of());
+        when(metaDataService.searchGoldenCasesByVector(any(), anyInt())).thenReturn(List.of());
+        when(metaDataService.searchNamedFiltersByVector(any(), anyInt())).thenReturn(List.of());
+
+        DslMetric yieldRate = namedMetric("yield_rate", "良品率", "work_order");
+        DslMetric downtime = namedMetric("total_downtime", "总停机时长", "work_order");
+        DslMetric woCount = namedMetric("work_order_count", "工单数量", "work_order");
+        DslMetric eqCount = namedMetric("equipment_count", "设备数量", "equipment");
+        when(metaDataService.getAllMetrics()).thenReturn(List.of(yieldRate, downtime, woCount, eqCount));
+
+        DslSynonym synYield = new DslSynonym();
+        synYield.setSynonymText("良率");
+        synYield.setObjectType("METRIC");
+        synYield.setObjectCode("yield_rate");
+        when(metaDataService.getAllSynonyms()).thenReturn(List.of(synYield));
+
+        DslDimension lineDim = dim("line_name", "产线", "production_line");
+        DslDimension shiftDim = dim("shift", "班次", "work_order");
+        DslDimension plantDim = dim("plant_area", "厂区", "workshop");
+        DslDimension wsDim = dim("workshop_name", "车间", "workshop");
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(lineDim, shiftDim, plantDim, wsDim));
+
+        DslDimensionValue dvDay = dimVal("shift", "DAY", "白班", "DAY");
+        DslDimensionValue dvEast = dimVal("plant_area", "EAST_PLANT", "东厂区", "EAST_PLANT");
+        DslDimensionValue dvStamping = dimVal("workshop_name", "冲压车间", "冲压车间", "冲压车间");
+        when(metaDataService.getDimensionValuesByCodes(anyList())).thenReturn(List.of(dvDay, dvEast, dvStamping));
+
+        DslFilter abnormal = new DslFilter();
+        abnormal.setFilterCode("abnormal_work_order");
+        abnormal.setFilterName("异常工单");
+        abnormal.setEntityCode("work_order");
+        abnormal.setExpression("work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60");
+        when(metaDataService.getAllNamedFilters()).thenReturn(List.of(abnormal));
+        when(metaDataService.getAllGoldenCases()).thenReturn(List.of());
+
+        when(metaDataService.getMetricsByCodes(anyList()))
+                .thenReturn(List.of(woCount, eqCount, yieldRate, downtime));
+        when(metaDataService.getDimensionsByCodes(anyList()))
+                .thenReturn(List.of(lineDim, shiftDim, plantDim, wsDim));
+        when(metaDataService.getAllEntities()).thenReturn(List.of(
+                entity("work_order", "manufacturing"),
+                entity("production_line", "manufacturing"),
+                entity("workshop", "manufacturing")));
+        when(metaDataService.getAllRelations()).thenReturn(List.of());
+        when(metaDataService.getEntitiesByCodes(anyList())).thenReturn(List.of(entity("work_order", "manufacturing")));
+        when(metaDataService.getSystemFilters(any())).thenReturn(List.of());
+        when(metaDataService.getRowPermissionFilters(any())).thenReturn(List.of());
+        when(metaDataService.getAttributesByEntityCode(any())).thenReturn(List.of());
+        when(rerankClient.isEnabled()).thenReturn(false);
+
+        DslRetriever retriever = new DslRetriever(metaDataService, embeddingClient, rerankClient);
+        DslCandidate candidate = retriever.retrieve(longQuestion, "manufacturing");
+
+        List<String> metricCodes = candidate.getMetrics().stream().map(DslMetric::getMetricCode).toList();
+        List<String> dimCodes = candidate.getDimensions().stream().map(DslDimension::getDimensionCode).toList();
+
+        // Explicitly mentioned "总停机时长" & synonym "良率" MUST outrank work_order_count even though question ends with "是多少"
+        assertTrue(metricCodes.contains("yield_rate"), "Missing yield_rate: " + metricCodes);
+        assertTrue(metricCodes.contains("total_downtime"), "Missing total_downtime: " + metricCodes);
+        assertTrue(metricCodes.indexOf("total_downtime") < metricCodes.indexOf("work_order_count"),
+                "total_downtime should rank ahead of work_order_count for '是多少' question: " + metricCodes);
+
+        // Enum value hits ("白班", "东厂区", "冲压车间") MUST rescue their dimensions into topK
+        assertTrue(dimCodes.contains("shift"), "Missing shift rescued by 白班: " + dimCodes);
+        assertTrue(dimCodes.contains("plant_area"), "Missing plant_area rescued by 东厂区: " + dimCodes);
+        assertTrue(dimCodes.contains("workshop_name"), "Missing workshop_name rescued by 冲压车间: " + dimCodes);
+        assertEquals(1, candidate.getNamedFilters().size());
+        assertEquals("abnormal_work_order", candidate.getNamedFilters().get(0).getFilterCode());
+    }
+
     private static DslMetric metric(String code, String entityCode) {
+        return namedMetric(code, code, entityCode);
+    }
+
+    private static DslMetric namedMetric(String code, String name, String entityCode) {
         DslMetric m = new DslMetric();
         m.setMetricCode(code);
-        m.setMetricName(code);
+        m.setMetricName(name);
         m.setEntityCode(entityCode);
         return m;
+    }
+
+    private static DslDimension dim(String code, String name, String entityCode) {
+        DslDimension d = new DslDimension();
+        d.setDimensionCode(code);
+        d.setDimensionName(name);
+        d.setEntityCode(entityCode);
+        return d;
+    }
+
+    private static DslDimensionValue dimVal(String dimCode, String code, String name, String phys) {
+        DslDimensionValue dv = new DslDimensionValue();
+        dv.setDimensionCode(dimCode);
+        dv.setValueCode(code);
+        dv.setValueName(name);
+        dv.setPhysicalValue(phys);
+        return dv;
     }
 
     private static DslEntity entity(String code, String domain) {

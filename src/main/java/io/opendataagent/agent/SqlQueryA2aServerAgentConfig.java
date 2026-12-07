@@ -24,7 +24,7 @@ public class SqlQueryA2aServerAgentConfig {
                 .sysPrompt(SqlAgentPrompt.SUPERVISOR_PROMPT)
                 .model(model)
                 .toolkit(toolkit)
-                .maxIters(15)
+                .maxIters(4)
                 .build();
     }
 }
