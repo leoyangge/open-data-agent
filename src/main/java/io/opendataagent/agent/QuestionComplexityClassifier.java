@@ -1,7 +1,7 @@
 package io.opendataagent.agent;
 
 import lombok.extern.slf4j.Slf4j;
-import io.opendataagent.config.A2aHostModelProperties;
+import io.opendataagent.config.DataAgentModelProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -22,12 +22,12 @@ public class QuestionComplexityClassifier {
     /** 复杂度档位：强模型 */
     public static final String TIER_STRONG = "strong";
 
-    private final A2aHostModelProperties properties;
+    private final DataAgentModelProperties properties;
 
     /**
      * @param properties 复杂度规则配置
      */
-    public QuestionComplexityClassifier(A2aHostModelProperties properties) {
+    public QuestionComplexityClassifier(DataAgentModelProperties properties) {
         this.properties = properties;
     }
 
@@ -101,7 +101,7 @@ public class QuestionComplexityClassifier {
     /**
      * 取配置中的简单/复杂关键词。
      */
-    private List<String> keywords(A2aHostModelProperties properties, boolean complex) {
+    private List<String> keywords(DataAgentModelProperties properties, boolean complex) {
         if (properties.getComplexity() == null) {
             return List.of();
         }

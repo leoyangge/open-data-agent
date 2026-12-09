@@ -1,11 +1,11 @@
 package io.opendataagent.semantic.pipeline;
 
-import io.opendataagent.agent.A2aHostChatContext;
-import io.opendataagent.agent.A2aSqlConfirmRegistry;
-import io.opendataagent.agent.A2aSqlHitlRunner;
+import io.opendataagent.agent.DataAgentChatContext;
+import io.opendataagent.agent.SqlConfirmRegistry;
+import io.opendataagent.agent.SqlHitlRunner;
 import io.opendataagent.agent.trace.HostTraceRecorder;
-import io.opendataagent.config.A2aHostConfirmProperties;
-import io.opendataagent.config.A2aHostTraceProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
+import io.opendataagent.config.DataAgentTraceProperties;
 import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.model.dto.dsl.AgentSessionContext;
 import io.opendataagent.model.dto.dsl.DslCandidate;
@@ -67,7 +67,7 @@ class SemanticQueryPipelineTest {
 
     @BeforeEach
     void setUp() {
-        traceRecorder = new HostTraceRecorder(new A2aHostTraceProperties());
+        traceRecorder = new HostTraceRecorder(new DataAgentTraceProperties());
         BusinessDataSourceProperties bizProps = new BusinessDataSourceProperties();
         bizProps.setMaxRows(500);
         pipeline = new SemanticQueryPipeline(
@@ -216,19 +216,19 @@ class SemanticQueryPipelineTest {
         when(sqlExecuteTool.executeSql(eq("default"), anyString(), anyList(), eq(enriched)))
                 .thenReturn(List.of(Map.of("total_output", 9900)));
 
-        A2aHostConfirmProperties confirmProps = new A2aHostConfirmProperties();
+        DataAgentConfirmProperties confirmProps = new DataAgentConfirmProperties();
         confirmProps.setEnabled(true);
         confirmProps.setMode("smart");
 
-        A2aSqlHitlRunner runner = new A2aSqlHitlRunner(
+        SqlHitlRunner runner = new SqlHitlRunner(
                 pipeline,
-                new A2aSqlConfirmRegistry(confirmProps),
+                new SqlConfirmRegistry(confirmProps),
                 traceRecorder,
                 null,
                 badCaseService,
                 confirmProps);
 
-        A2aHostChatContext hostCtx = new A2aHostChatContext("sid-1", "u1", "manufacturing", Map.of());
+        DataAgentChatContext hostCtx = new DataAgentChatContext("sid-1", "u1", "manufacturing", Map.of());
         traceRecorder.start("sid-1", "总产量是多少？");
         String result = runner.run("总产量是多少？", hostCtx, 30_000L);
 
@@ -267,16 +267,16 @@ class SemanticQueryPipelineTest {
         when(sqlExecuteTool.explainSql(eq("default"), anyString(), anyList(), eq(enriched)))
                 .thenReturn(new SqlExecuteTool.ExplainResult(true, "ok", 950.0, 8000L));
 
-        A2aHostConfirmProperties confirmProps = new A2aHostConfirmProperties();
+        DataAgentConfirmProperties confirmProps = new DataAgentConfirmProperties();
         confirmProps.setEnabled(true);
         confirmProps.setMode("smart");
         confirmProps.setTimeoutMs(5_000L);
 
-        A2aSqlConfirmRegistry registry = new A2aSqlConfirmRegistry(confirmProps);
-        A2aSqlHitlRunner runner = new A2aSqlHitlRunner(
+        SqlConfirmRegistry registry = new SqlConfirmRegistry(confirmProps);
+        SqlHitlRunner runner = new SqlHitlRunner(
                 pipeline, registry, traceRecorder, null, badCaseService, confirmProps);
 
-        A2aHostChatContext hostCtx = new A2aHostChatContext("sid-deny", "u1", "manufacturing", Map.of());
+        DataAgentChatContext hostCtx = new DataAgentChatContext("sid-deny", "u1", "manufacturing", Map.of());
         traceRecorder.start("sid-deny", "列出全部工单明细");
 
         // Simulate user rejecting confirmation asynchronously
@@ -300,5 +300,85 @@ class SemanticQueryPipelineTest {
         assertTrue(result.contains("已拒绝"));
         verify(sqlExecuteTool, never()).executeSql(anyString(), anyString(), anyList(), any());
         verify(badCaseService).recordAsync(eq("sid-deny"), anyString(), anyString(), anyString(), anyString(), eq("HITL_DENIED"), anyString());
+    }
+
+    @Test
+    void hitlRunnerHonorsExplicitTimeoutMsInsteadOfIgnoringParameter() {
+        IntentResult detailIntent = new IntentResult();
+        detailIntent.setIntent("DETAIL_QUERY");
+        when(intentTool.classify("列出全部工单")).thenReturn(detailIntent);
+
+        DslCandidate cand = new DslCandidate();
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setEntity("work_order");
+        dsl.setLimit(500);
+
+        EnrichedQueryDSL enriched = new EnrichedQueryDSL();
+        enriched.setDatasourceCode("default");
+        enriched.setMainEntity("work_order");
+        enriched.setMainPhysicalTable("work_orders");
+        enriched.setDetailQuery(true);
+        enriched.setLimit(500);
+
+        when(retrievalTool.retrieve("列出全部工单", "manufacturing")).thenReturn(cand);
+        when(candidateContextTool.buildCandidateContext(cand)).thenReturn("ctx");
+        when(dslGenerationTool.generateWithFeedback(anyString(), any(), anyString(), anyList())).thenReturn(dsl);
+        when(validationTool.validate(dsl, IntentResult.IntentType.DETAIL_QUERY))
+                .thenReturn(new SemanticDslValidator.ValidationResult(true, List.of()));
+        when(enrichmentTool.enrich(eq(dsl), eq(cand), anyMap())).thenReturn(enriched);
+        when(translationTool.translate(enriched))
+                .thenReturn(new DslTranslator.TranslatedSql("SELECT work_orders.order_no FROM \"work_orders\" LIMIT 500", List.of()));
+        when(sqlExecuteTool.explainSql(eq("default"), anyString(), anyList(), eq(enriched)))
+                .thenReturn(new SqlExecuteTool.ExplainResult(true, "ok", 950.0, 8000L));
+
+        DataAgentConfirmProperties confirmProps = new DataAgentConfirmProperties();
+        confirmProps.setEnabled(true);
+        confirmProps.setMode("always");
+        confirmProps.setTimeoutMs(30_000L);
+
+        SqlConfirmRegistry registry = new SqlConfirmRegistry(confirmProps);
+        SqlHitlRunner runner = new SqlHitlRunner(
+                pipeline, registry, traceRecorder, null, badCaseService, confirmProps);
+
+        DataAgentChatContext hostCtx = new DataAgentChatContext("sid-timeout", "u1", "manufacturing", Map.of());
+        traceRecorder.start("sid-timeout", "列出全部工单");
+
+        long startMs = System.currentTimeMillis();
+        SqlHitlRunner.RunResult res = runner.runDetailed("列出全部工单", hostCtx, 120L);
+        long elapsedMs = System.currentTimeMillis() - startMs;
+
+        assertEquals(SqlHitlRunner.RunStatus.DENIED, res.status());
+        assertTrue(elapsedMs < 3_000L, "Explicit timeoutMs=120ms must take effect instead of 30000ms default, took " + elapsedMs + "ms");
+        verify(sqlExecuteTool, never()).executeSql(anyString(), anyString(), anyList(), any());
+    }
+
+    @Test
+    void hostTraceRecorderPreservesMultiTurnTracesByTraceIdAndResolvesLatestBySessionId() {
+        HostTraceRecorder recorder = new HostTraceRecorder(new DataAgentTraceProperties());
+
+        String t1 = recorder.start("same-session", "第一轮问题");
+        recorder.sql(t1, "SELECT 1");
+        recorder.finish(t1, "COMPLETED");
+
+        String t2 = recorder.start("same-session", "第二轮问题");
+        recorder.sql(t2, "SELECT 2");
+        recorder.finish(t2, "COMPLETED");
+
+        assertNotNull(t1);
+        assertNotNull(t2);
+        assertFalse(t1.equals(t2));
+
+        // Exact lookup by traceId preserves both turns
+        assertEquals("第一轮问题", recorder.get(t1).getQuestion());
+        assertEquals("SELECT 1", recorder.get(t1).getSql());
+        assertEquals("第二轮问题", recorder.get(t2).getQuestion());
+        assertEquals("SELECT 2", recorder.get(t2).getSql());
+
+        // Lookup by sessionId returns the latest turn
+        assertEquals(t2, recorder.get("same-session").getTraceId());
+        assertEquals("第二轮问题", recorder.get("same-session").getQuestion());
+
+        // listRecent preserves both turns without overwriting
+        assertEquals(2, recorder.listRecent().size());
     }
 }

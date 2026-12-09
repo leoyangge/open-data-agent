@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -205,6 +207,51 @@ class DslRetrieverTest {
         assertTrue(dimCodes.contains("workshop_name"), "Missing workshop_name rescued by 冲压车间: " + dimCodes);
         assertEquals(1, candidate.getNamedFilters().size());
         assertEquals("abnormal_work_order", candidate.getNamedFilters().get(0).getFilterCode());
+    }
+
+    @Test
+    void cachesLexicalAndEnumIndexByCacheVersionAndRebuildsOnVersionBump() {
+        when(embeddingClient.embed(any())).thenThrow(new RuntimeException("offline"));
+        when(rerankClient.isEnabled()).thenReturn(false);
+
+        DslEntity order = entity("order", "commerce");
+        DslMetric gmv = namedMetric("gmv", "成交额", "order");
+        DslDimension region = dim("region", "地区", "order");
+        DslDimensionValue dvEast = dimVal("region", "EAST", "华东", "EAST");
+
+        when(metaDataService.getCacheVersion()).thenReturn(1L);
+        when(metaDataService.getAllEntities()).thenReturn(List.of(order));
+        when(metaDataService.getAllSynonyms()).thenReturn(List.of());
+        when(metaDataService.getAllMetrics()).thenReturn(List.of(gmv));
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(region));
+        when(metaDataService.getDimensionValuesByCodes(anyList())).thenReturn(List.of(dvEast));
+        when(metaDataService.getAllNamedFilters()).thenReturn(List.of());
+        when(metaDataService.getAllGoldenCases()).thenReturn(List.of());
+        when(metaDataService.getMetricsByCodes(anyList())).thenReturn(List.of(gmv));
+        when(metaDataService.getDimensionsByCodes(anyList())).thenReturn(List.of(region));
+        when(metaDataService.getAllRelations()).thenReturn(List.of());
+        when(metaDataService.getEntitiesByCodes(anyList())).thenReturn(List.of(order));
+        when(metaDataService.getSystemFilters("order")).thenReturn(List.of());
+        when(metaDataService.getRowPermissionFilters("order")).thenReturn(List.of());
+        when(metaDataService.getAttributesByEntityCode("order")).thenReturn(List.of());
+
+        DslRetriever retriever = new DslRetriever(metaDataService, embeddingClient, rerankClient);
+
+        // Two distinct questions at cacheVersion=1 should build the lexical index ONLY ONCE
+        DslCandidate c1 = retriever.retrieve("华东成交额是多少");
+        DslCandidate c2 = retriever.retrieve("按地区看成交额");
+        assertEquals("gmv", c1.getMetrics().get(0).getMetricCode());
+        assertEquals("region", c2.getDimensions().get(0).getDimensionCode());
+        verify(metaDataService, times(1)).getAllMetrics();
+        verify(metaDataService, times(1)).getAllDimensions();
+        verify(metaDataService, times(1)).getAllSynonyms();
+        verify(metaDataService, times(1)).getAllEntities();
+
+        // Bumping cacheVersion to 2 invalidates and rebuilds the lexical index
+        when(metaDataService.getCacheVersion()).thenReturn(2L);
+        retriever.retrieve("华东地区成交额汇总");
+        verify(metaDataService, times(2)).getAllMetrics();
+        verify(metaDataService, times(2)).getAllDimensions();
     }
 
     private static DslMetric metric(String code, String entityCode) {

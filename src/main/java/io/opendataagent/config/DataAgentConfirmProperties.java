@@ -14,8 +14,8 @@ import java.util.Locale;
  */
 @Data
 @Component
-@ConfigurationProperties(prefix = "a2a.host.confirm")
-public class A2aHostConfirmProperties {
+@ConfigurationProperties(prefix = "data-agent.confirm")
+public class DataAgentConfirmProperties {
 
     /** Master toggle: whether HITL approval is enabled (default true) */
     private boolean enabled = true;

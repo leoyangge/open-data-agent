@@ -47,6 +47,18 @@ class SqlSafetyValidatorTest {
         // Legitimate REPLACE() function (previously falsely blocked by keyword blacklist)
         assertDoesNotThrow(() -> validator.validate(
                 "SELECT REPLACE(work_orders.order_no, '-', '') AS clean_no FROM work_orders LIMIT 10"));
+
+        // PostgreSQL GENERATE_SERIES calendar spine CTE for fillMissingBuckets
+        assertDoesNotThrow(() -> validator.validate(
+                "WITH raw_buckets AS (SELECT CAST(DATE_TRUNC('day', \"work_orders\".\"order_date\") AS DATE) AS \"time_bucket\", "
+                        + "SUM(work_orders.actual_qty) AS \"total_output\" FROM \"work_orders\" "
+                        + "GROUP BY CAST(DATE_TRUNC('day', \"work_orders\".\"order_date\") AS DATE)), "
+                        + "calendar_spine AS (SELECT CAST(gs AS DATE) AS \"time_bucket\" "
+                        + "FROM GENERATE_SERIES(CAST(DATE_TRUNC('day', CAST(? AS DATE)) AS DATE), "
+                        + "CAST(DATE_TRUNC('day', CAST(? AS DATE) - INTERVAL '1 day') AS DATE), INTERVAL '1 day') AS gs) "
+                        + "SELECT calendar_spine.\"time_bucket\" AS \"time_bucket\", "
+                        + "COALESCE(raw_buckets.\"total_output\", 0) AS \"total_output\" "
+                        + "FROM calendar_spine LEFT JOIN raw_buckets ON raw_buckets.\"time_bucket\" = calendar_spine.\"time_bucket\""));
     }
 
     @Test
@@ -66,6 +78,16 @@ class SqlSafetyValidatorTest {
                 "SELECT * FROM pg_ls_dir('.')"));
         assertThrows(IllegalArgumentException.class, () -> validator.validate(
                 "SELECT * FROM dblink('dbname=postgres', 'SELECT 1') AS t(a int)"));
+        // Schema-prefixed generate_series or nested dangerous function inside generate_series must be blocked
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(
+                "SELECT * FROM pg_catalog.generate_series(1, 10)"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(
+                "SELECT * FROM generate_series(pg_sleep(5), CURRENT_DATE, INTERVAL '1 day')"));
+        // Non-PostgreSQL functions are not in whitelist
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(
+                "SELECT DATE_FORMAT(work_orders.order_date, '%Y-%m') FROM work_orders"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(
+                "SELECT IFNULL(work_orders.actual_qty, 0) FROM work_orders"));
     }
 
     @Test
@@ -105,5 +127,27 @@ class SqlSafetyValidatorTest {
                 "SELECT * FROM workshops",
                 enriched));
         assertTrue(ex.getMessage().contains("未授权的物理表"));
+    }
+
+    @Test
+    void enforcesPhysicalTableWhitelistAcrossDrillAcrossBranches() {
+        EnrichedQueryDSL b0 = new EnrichedQueryDSL();
+        b0.setMainPhysicalTable("work_orders");
+        EnrichedQueryDSL b1 = new EnrichedQueryDSL();
+        b1.setMainPhysicalTable("equipment_logs");
+
+        EnrichedQueryDSL root = new EnrichedQueryDSL();
+        root.setDrillAcrossBranches(List.of(b0, b1));
+
+        assertDoesNotThrow(() -> validator.validate(
+                "WITH branch_0 AS (SELECT work_orders.shift AS \"shift\", SUM(work_orders.actual_qty) AS \"output\" FROM \"work_orders\" GROUP BY \"work_orders\".\"shift\"), "
+                        + "branch_1 AS (SELECT equipment_logs.shift AS \"shift\", SUM(equipment_logs.downtime_min) AS \"downtime\" FROM \"equipment_logs\" GROUP BY \"equipment_logs\".\"shift\") "
+                        + "SELECT COALESCE(branch_0.\"shift\", branch_1.\"shift\") AS \"shift\", branch_0.\"output\" AS \"output\", branch_1.\"downtime\" AS \"downtime\" "
+                        + "FROM branch_0 FULL OUTER JOIN branch_1 ON branch_0.\"shift\" IS NOT DISTINCT FROM branch_1.\"shift\"",
+                root));
+
+        assertThrows(IllegalArgumentException.class, () -> validator.validate(
+                "SELECT * FROM secret_payroll",
+                root));
     }
 }

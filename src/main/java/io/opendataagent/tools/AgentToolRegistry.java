@@ -2,7 +2,7 @@ package io.opendataagent.tools;
 
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
-import io.opendataagent.config.A2aHostConfirmProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
 import io.opendataagent.model.dto.dsl.AgentSessionContext;
 import io.opendataagent.semantic.pipeline.SemanticQueryPipeline;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Single safe tool surface exposed to the A2A Server SQL Agent ({@code /.well-known/agent-card.json}).
+ * Single safe tool surface exposed to Open Data Agent's non-interactive SQL query agent endpoint ({@code /.well-known/agent-card.json}).
  * <p>
  * Raw SQL, EnrichedQueryDSL, and JDBC parameters are never accepted from or relayed through the LLM.
  * All compilation, validation, RLS/SYSTEM filter injection, AST checking, EXPLAIN dry-run, and read-only
@@ -25,7 +25,7 @@ import java.util.Map;
 public class AgentToolRegistry {
 
     private final SemanticQueryPipeline pipeline;
-    private final A2aHostConfirmProperties confirmProperties;
+    private final DataAgentConfirmProperties confirmProperties;
 
     @Tool(name = "query_business_data",
             description = """
@@ -36,7 +36,7 @@ public class AgentToolRegistry {
             @ToolParam(name = "question", description = "用户原始或完整的自然语言数据查询问题")
             String question,
             AgentSessionContext session) {
-        log.info("━━━ [SQL-Agent/A2A] query_business_data ━━━");
+        log.info("━━━ [OpenDataAgent] query_business_data ━━━");
         if (question == null || question.isBlank()) {
             return "查询失败: question 不能为空";
         }

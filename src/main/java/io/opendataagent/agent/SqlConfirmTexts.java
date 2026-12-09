@@ -3,13 +3,13 @@ package io.opendataagent.agent;
 /**
  * SQL HITL 确认文案与批准判定。
  */
-public final class A2aSqlConfirmTexts {
+public final class SqlConfirmTexts {
 
     public static final String MARK_PENDING = "[SQL确认待审批]";
     public static final String MARK_PROMPT = "[请输入 yes 或 确认]";
     public static final String MARK_RESULT_PREFIX = "[SQL确认结果]";
 
-    private A2aSqlConfirmTexts() {
+    private SqlConfirmTexts() {
     }
 
     /**
@@ -62,7 +62,7 @@ public final class A2aSqlConfirmTexts {
     }
 
     /**
-     * 用户拒绝后返回给 Host 的固定取消说明（不再继续 HITL）。
+     * 用户拒绝后返回给编排层的固定取消说明（不再继续 HITL）。
      *
      * @return 取消文案
      */
@@ -70,12 +70,6 @@ public final class A2aSqlConfirmTexts {
         return "用户已拒绝执行 SQL，本子查询已取消。";
     }
 
-    /**
-     * null 转空串。
-     *
-     * @param s 原串
-     * @return 非 null 字符串
-     */
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
     }

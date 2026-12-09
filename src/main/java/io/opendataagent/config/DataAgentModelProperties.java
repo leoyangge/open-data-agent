@@ -9,12 +9,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Tiered LLM routing properties (fast vs strong model by question complexity).
+ * Open Data Agent tiered LLM routing properties (fast vs strong model by question complexity).
  */
 @Data
 @Component
-@ConfigurationProperties(prefix = "a2a.host.model")
-public class A2aHostModelProperties {
+@ConfigurationProperties(prefix = "data-agent.model")
+public class DataAgentModelProperties {
 
     /** Default tier when no complexity keyword matches */
     private String defaultTier = "strong";

@@ -1,7 +1,7 @@
 package io.opendataagent.semantic.pipeline;
 
 import com.alibaba.fastjson2.JSON;
-import io.opendataagent.config.A2aHostConfirmProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
 import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.config.BusinessDataSourceRouter;
 import io.opendataagent.enums.SqlDialect;
@@ -10,10 +10,12 @@ import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
 import io.opendataagent.model.entity.ReviewResult;
 import io.opendataagent.model.entity.dsl.DslGoldenCase;
 import io.opendataagent.semantic.clarify.QueryClarificationService;
 import io.opendataagent.semantic.feedback.BadCaseService;
+import io.opendataagent.semantic.metadata.DslMetaDataServiceImpl;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.tools.CandidateContextTool;
 import io.opendataagent.tools.DslGenerationTool;
@@ -137,6 +139,9 @@ public class SemanticQueryPipeline {
         this.businessDataSourceProperties = businessDataSourceProperties;
         this.clarificationService = clarificationService;
         this.metaDataService = metaDataService;
+        if (metaDataService instanceof DslMetaDataServiceImpl impl) {
+            impl.addEvictListener(this::clearDslCache);
+        }
     }
 
     public void setMaxCompileAttempts(int maxCompileAttempts) {
@@ -157,6 +162,10 @@ public class SemanticQueryPipeline {
 
     public void clearDslCache() {
         dslCache.clear();
+    }
+
+    public int getDslCacheSize() {
+        return dslCache.size();
     }
 
     public int getDbMaxRows() {
@@ -463,7 +472,7 @@ public class SemanticQueryPipeline {
                 ? session.getDomainCode().trim().toLowerCase(Locale.ROOT)
                 : "default";
         long metaVersion = metaDataService != null ? metaDataService.getCacheVersion() : 0L;
-        return LocalDate.now() + "|" + domain + "|" + intentType.name() + "|" + metaVersion + "|" + normQ;
+        return LocalDate.now(SemanticTimeRange.getDefaultZoneId()) + "|" + domain + "|" + intentType.name() + "|" + metaVersion + "|" + normQ;
     }
 
     private SemanticQueryDSL findCachedOrGoldenDsl(String question, DslCandidate candidate, String cacheKey) {
@@ -548,13 +557,13 @@ public class SemanticQueryPipeline {
     }
 
     /**
-     * Non-interactive entry point used by external A2A Server calls (no SSE HITL channel):
+     * Non-interactive entry point (no SSE HITL channel):
      * runs prepare -> compile -> smart risk check (denies high-risk queries when HITL is required) -> execute.
      */
     public String runNonInteractive(
             String question,
             AgentSessionContext session,
-            A2aHostConfirmProperties confirmProperties) {
+            DataAgentConfirmProperties confirmProperties) {
         AgentSessionContext activeSession = session != null ? session : new AgentSessionContext();
         activeSession.setQuestion(question);
 

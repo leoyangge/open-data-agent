@@ -8,12 +8,13 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.agent.QuestionComplexityClassifier;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
 import io.opendataagent.semantic.prompt.SemanticPromptTemplates;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -32,7 +33,7 @@ public class DslGenerationTool {
 
     private final OpenAIChatModel openAIChatModel;
     private final CandidateContextTool candidateContextTool;
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
 
     public DslGenerationTool(OpenAIChatModel openAIChatModel, CandidateContextTool candidateContextTool) {
         this(openAIChatModel, candidateContextTool, null);
@@ -41,7 +42,7 @@ public class DslGenerationTool {
     @Autowired
     public DslGenerationTool(OpenAIChatModel openAIChatModel,
                              CandidateContextTool candidateContextTool,
-                             @Autowired(required = false) A2aHostModelRouter modelRouter) {
+                             @Autowired(required = false) DataAgentModelRouter modelRouter) {
         this.openAIChatModel = openAIChatModel;
         this.candidateContextTool = candidateContextTool;
         this.modelRouter = modelRouter;
@@ -132,7 +133,7 @@ public class DslGenerationTool {
                                    String candidateText,
                                    List<AttemptFeedback> previousAttempts) {
         StringBuilder sb = new StringBuilder();
-        sb.append("当前日期: ").append(LocalDate.now()).append("\n");
+        sb.append("当前日期: ").append(LocalDate.now(SemanticTimeRange.getDefaultZoneId())).append("\n");
         sb.append("用户问题: ").append(question).append("\n");
         sb.append("意图类型: ").append(intent.name()).append("\n");
         sb.append("\n候选元数据:\n");

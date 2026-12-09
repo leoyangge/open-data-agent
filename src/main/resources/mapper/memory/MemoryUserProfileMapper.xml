@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.memory.MemoryUserProfileMapper">
+    <select id="selectByUserId" resultType="io.opendataagent.model.entity.memory.MemoryUserProfile">
+        SELECT user_id, profile_json, summary_seen, updated_at
+        FROM memory_user_profile
+        WHERE user_id = #{userId}
+    </select>
+    <delete id="deleteByUserId">
+        DELETE FROM memory_user_profile
+        WHERE user_id = #{userId}
+    </delete>
+</mapper>

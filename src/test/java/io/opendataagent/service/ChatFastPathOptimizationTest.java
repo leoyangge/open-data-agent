@@ -1,15 +1,14 @@
 package io.opendataagent.service;
 
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostAgentFactory;
-import io.opendataagent.agent.A2aHostModelRouter;
-import io.opendataagent.agent.A2aSqlConfirmRegistry;
-import io.opendataagent.agent.A2aSqlHitlRunner;
+import io.opendataagent.agent.DataAgentFactory;
+import io.opendataagent.agent.DataAgentModelRouter;
+import io.opendataagent.agent.SqlConfirmRegistry;
+import io.opendataagent.agent.SqlHitlRunner;
 import io.opendataagent.agent.trace.HostTraceRecord;
 import io.opendataagent.agent.trace.HostTraceRecorder;
-import io.opendataagent.config.A2aClientProperties;
-import io.opendataagent.config.A2aHostConfirmProperties;
-import io.opendataagent.config.A2aHostTraceProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
+import io.opendataagent.config.DataAgentTraceProperties;
 import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.MemoryProperties;
@@ -238,17 +237,17 @@ class ChatFastPathOptimizationTest {
 
     @Test
     void directChatFastPathBypassesHostLlmForStandaloneDataQueriesAndRoutesOthersToHost() {
-        A2aHostAgentFactory hostFactory = mock(A2aHostAgentFactory.class);
-        A2aHostModelRouter modelRouter = mock(A2aHostModelRouter.class);
+        DataAgentFactory hostFactory = mock(DataAgentFactory.class);
+        DataAgentModelRouter modelRouter = mock(DataAgentModelRouter.class);
         OpenAIChatModel mockModel = mock(OpenAIChatModel.class);
         when(mockModel.getModelName()).thenReturn("deepseek-chat");
-        when(modelRouter.route(anyString())).thenReturn(new A2aHostModelRouter.ModelRoute("fast", mockModel));
+        when(modelRouter.route(anyString())).thenReturn(new DataAgentModelRouter.ModelRoute("fast", mockModel));
 
-        A2aHostConfirmProperties confirmProps = new A2aHostConfirmProperties();
+        DataAgentConfirmProperties confirmProps = new DataAgentConfirmProperties();
         confirmProps.setEnabled(true);
         confirmProps.setMode("smart");
-        A2aSqlConfirmRegistry confirmRegistry = new A2aSqlConfirmRegistry(confirmProps);
-        HostTraceRecorder traceRecorder = new HostTraceRecorder(new A2aHostTraceProperties());
+        SqlConfirmRegistry confirmRegistry = new SqlConfirmRegistry(confirmProps);
+        HostTraceRecorder traceRecorder = new HostTraceRecorder(new DataAgentTraceProperties());
         QueryPreprocessor queryPreprocessor = mock(QueryPreprocessor.class);
         when(queryPreprocessor.preprocess(anyString(), anyString(), anyString()))
                 .thenAnswer(inv -> inv.getArgument(2));
@@ -297,15 +296,14 @@ class ChatFastPathOptimizationTest {
         when(sqlExecuteTool.executeSql(eq("default"), anyString(), anyList(), eq(enriched)))
                 .thenReturn(List.of(r1, r2));
 
-        A2aSqlHitlRunner runner = new A2aSqlHitlRunner(
+        SqlHitlRunner runner = new SqlHitlRunner(
                 pipeline, confirmRegistry, traceRecorder, queryPreprocessor, null, confirmProps);
         RuleIntentClassifier ruleClassifier = new RuleIntentClassifier();
         QueryContextRewriter rewriter = new QueryContextRewriter(null, new MemoryProperties());
-        A2aClientProperties clientProps = new A2aClientProperties();
 
         DataAgentServiceImpl service = new DataAgentServiceImpl(
                 hostFactory, modelRouter, confirmRegistry, traceRecorder,
-                clientProps, null, queryPreprocessor, runner, ruleClassifier, rewriter, null);
+                null, queryPreprocessor, runner, ruleClassifier, rewriter, null);
 
         // Eligibility checks: clear data queries -> fast-path; chitchat/root-cause/compound/follow-up/meta -> Host
         assertTrue(service.isEligibleForDirectSqlFastPath("总产量是多少？"));
@@ -316,6 +314,15 @@ class ChatFastPathOptimizationTest {
         assertFalse(service.isEligibleForDirectSqlFastPath("总产量是多少？良品率是多少？"));
         assertFalse(service.isEligibleForDirectSqlFastPath("那焊装车间呢？"));
         assertFalse(service.isEligibleForDirectSqlFastPath("刚才那个指标怎么算的？"));
+        // English root-cause / compound / follow-up / meta queries must bypass fast-path to Host
+        assertFalse(service.isEligibleForDirectSqlFastPath("Why did yield rate drop last week?"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("What about welding workshop?"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("How about by month?"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("Change to last 30 days"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("Only for night shift"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("Show total output and also list scrap rate"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("Compare with last quarter"));
+        assertFalse(service.isEligibleForDirectSqlFastPath("Explain how yield rate is calculated"));
 
         // Execute end-to-end SSE stream with ZERO Host LLM & ZERO DSL LLM calls!
         List<String> chunks = service.chat("sid-fast", "u1", "按车间对比总产量", "mfg", Map.of())

@@ -5,9 +5,9 @@ import org.springframework.stereotype.Component;
 /**
  * 记忆归属的 userId 解析器：传入 userId 优先，否则由 sessionId 派生。
  * <p>
- * 派生规则与 A2A Host 现有逻辑一致（"user_" + sessionId 前 8 位），
+ * 派生规则与 Open Data Agent 会话默认逻辑一致（"user_" + sessionId 前 8 位），
  * 收敛到一处避免两套派生结果对不上。演示环境前端不传 userId 时，
- * 5 种编排形态会派生出同一个 user key，画像自然汇聚。
+ * 各编排路径会派生出同一个 user key，画像自然汇聚。
  */
 @Component
 public class UserKeyResolver {

@@ -1,8 +1,9 @@
-# Open Data Agent v0.2.0 — DSL 语义层核心表说明文档
+# Open Data Agent v0.5.0 — DSL 语义层核心表说明文档
 
 > 对应 DDL 文件：[docker/initdb/01_schema_metadata.sql](../docker/initdb/01_schema_metadata.sql)  
-> 对应智能制造示例数据：[docker/initdb/03_demo_manufacturing.sql](../docker/initdb/03_demo_manufacturing.sql)  
-> 默认元数据 Schema：`data_agent`（PostgreSQL + `pgvector`，默认向量维度 `vector(1024)`，对应 `BAAI/bge-m3`）
+> 对应幂等升级脚本：[docker/migrations/v0.4.0_upgrade.sql](../docker/migrations/v0.4.0_upgrade.sql)、[docker/migrations/v0.5.0_upgrade.sql](../docker/migrations/v0.5.0_upgrade.sql)  
+> 对应智能制造示例数据：[docker/initdb/03_demo_manufacturing.sql](../docker/initdb/03_demo_manufacturing.sql)（及等价 YAML 模板 [examples/semantic-model-manufacturing.yaml](../examples/semantic-model-manufacturing.yaml)）  
+> 默认元数据 Schema：`data_agent`（PostgreSQL 16 + `pgvector`，默认向量维度 `vector(1024)`，对应 `BAAI/bge-m3`，已内置 HNSW 余弦索引）
 
 ---
 
@@ -134,25 +135,28 @@ flowchart LR
 | `dependent_entities` | `VARCHAR(500)` | 可空 | **v0.2.0 新增（替代 `dsl_metric_attribute`）**：逗号分隔的额外依赖实体列表（如 `workshop,production_line`）。当指标表达式跨表引用其他实体字段时声明，富化器会将其与表达式自动扫描出的物理表合并，自动补齐所需 JOIN |
 | `unit` | `VARCHAR(32)` | 可空 | 指标展示单位（如 `件`、`%`、`分钟`、`单`） |
 | `precision_value` | `INT` | 可空 | 小数保留位数建议（如 `0`、`2`） |
-| `result_type` | `VARCHAR(32)` | 默认 `'NUMBER'` | 结果值类型：`NUMBER`、`PERCENTAGE`、`CURRENCY`、`DURATION` |
+| `result_type` | `VARCHAR(32)` | 默认 `'NUMBER'` | 结果值类型：`NUMBER`、`INTEGER`、`PERCENTAGE`、`CURRENCY`、`DURATION` |
+| `polarity` | `VARCHAR(16)` | 默认 `'POSITIVE'` | **v0.4.0 新增**：指标极性方向，用于异常归因与自动诊断判断好坏：`POSITIVE`（越大越好，如总产量、良品率）、`NEGATIVE`（越小越好，如不良数、停机时长）、`NEUTRAL`（中性规模指标，如工单数、设备数） |
+| `numerator_expression` | `VARCHAR(500)` | 可空 | **v0.4.0 新增**：比率类指标（`aggregation_type = 'RATIO'`）的分子聚合表达式（如 `SUM(work_orders.good_qty)`），供 `RootCauseAnalysisService` 执行精确一阶「自身变化（Rate）+ 结构变化（Mix）」归因分解 |
+| `denominator_expression` | `VARCHAR(500)` | 可空 | **v0.4.0 新增**：比率类指标的分母聚合表达式（如 `SUM(work_orders.actual_qty)`），配合 `numerator_expression` 消除比率直接求平均造成的小样本偏差 |
 | `description` | `VARCHAR(500)` | 可空 | 业务口径说明（强烈建议写清分子/分母与业务边界，用于向量召回与 LLM 精准选指标） |
-| `embedding` | `vector(1024)` | 可空 | 指标语义向量 |
+| `embedding` | `vector(1024)` | 可空, HNSW 索引 | 指标语义向量 |
 
 ---
 
 ## 四、Tier 2：精度、路由与企业治理表（按需配置）
 
-### 5. `dsl_datasource`（业务数据源注册表，v0.2.0 新增）
+### 5. `dsl_datasource`（PostgreSQL 多业务数据源注册表，v0.2.0 新增）
 
-- **定位与功能**：支持单个 Open Data Agent 实例同时对接多个只读 PostgreSQL 业务库，由 `BusinessDataSourceRouter` 动态创建只读 HikariCP 连接池，统一使用 `PostgreSqlTranslator` 翻译。
+- **定位与功能**：支持单个 Open Data Agent 实例同时对接多个只读 **PostgreSQL** 业务库（如 MES PG 库 + ERP PG 库），由 `BusinessDataSourceRouter` 动态创建只读 HikariCP 连接池，统一使用 `PostgreSqlTranslator` 翻译。
 - **参与环节**：`BusinessDataSourceRouter` 初始化与热重载（`POST /api/v1/metadata/datasources/reload`）、多 PG 库路由、执行限流与超时护栏。
-- **最小接入提示**：如果只有 1 个业务库，本表可以保持为空，所有 `datasource_code = 'default'` 的实体自动走 `application.yaml` 中的默认业务数据源。
+- **最小接入提示**：如果只有 1 个业务库，本表可以保持为空，所有 `datasource_code = 'default'` 的实体自动走 `application.yaml` 中的默认 PostgreSQL 业务数据源。
 
 | 字段名 | 类型 / 默认值 | 约束 / 索引 | 作用与填写说明 |
 |---|---|---|---|
 | `datasource_code` | `VARCHAR(64)` | `NOT NULL`, `UNIQUE` | 数据源唯一标识（如 `mes_pg`、`erp_pg`），与 `dsl_entity.datasource_code` 对应 |
 | `datasource_name` | `VARCHAR(128)` | `NOT NULL` | 数据源展示名称（如 `MES生产执行库(PG)`、`ERP订单库(PG)`） |
-| `dialect` | `VARCHAR(32)` | `NOT NULL`, 默认 `'postgresql'` | SQL 方言，当前仅支持 `postgresql`（兼容别名 `postgres` / `pg`） |
+| `dialect` | `VARCHAR(32)` | `NOT NULL`, 默认 `'postgresql'` | SQL 方言，本项目 100% PostgreSQL 原生，仅支持 `postgresql`（兼容别名 `postgres` / `pg`） |
 | `jdbc_url` | `VARCHAR(512)` | `NOT NULL` | PostgreSQL JDBC 连接串，**支持 `${ENV_VAR}` 环境变量占位符**（如 `jdbc:postgresql://${ERP_DB_HOST}:5432/erp_db`） |
 | `username` | `VARCHAR(128)` | 可空 | 数据库用户名，支持 `${ENV_VAR}` 占位符（强烈建议使用只读账号） |
 | `password` | `VARCHAR(256)` | 可空 | 数据库密码，**强烈建议使用 `${ENV_VAR}` 占位符避免明文入库** |
@@ -307,6 +311,24 @@ flowchart LR
 1. **第一步（必填 4 表）**：录入 `dsl_entity`（配好 `physical_table`、`default_time_column`、`domain_code`）→ `dsl_attribute` → `dsl_relation` → `dsl_metric`。
 2. **第二步（提准 4 表）**：录入常用分组 `dsl_dimension`、编码类枚举 `dsl_dimension_value`、业务黑话 `dsl_synonym`、高频复杂过滤口径 `dsl_filter (NAMED)`。
 3. **第三步（飞轮闭环）**：按核心业务场景预置 5~10 条 `dsl_golden_case`，调用 `POST /api/v1/metadata/reindex` 刷新向量索引；上线后定期审核 `dsl_bad_case` 持续晋升。
+
+### 3. pgvector HNSW 索引与多维度 Embedding 切换（v0.5.0 新增）
+
+自 `v0.5.0` 起，所有 **8 张语义向量表**（`dsl_entity`、`dsl_attribute`、`dsl_metric`、`dsl_dimension`、`dsl_dimension_value`、`dsl_filter`、`dsl_synonym`、`dsl_golden_case`）与长期记忆表 `memory_session_summary` 均默认创建 pgvector **HNSW 余弦距离索引**（`USING hnsw (embedding vector_cosine_ops)`），使 `<=>` 向量召回在数万级元数据规模下保持亚毫秒级响应。
+
+- 新建库通过 `docker/initdb/01_schema_metadata.sql` 与 `02_schema_memory.sql` 自动建索引；
+- 存量升级执行幂等脚本 `docker/migrations/v0.5.0_upgrade.sql` 即可无损补齐所有 HNSW 索引。
+
+**切换 Embedding 模型维度（768 / 1024 / 1536）**：
+默认表结构为 `vector(1024)`（适配 `BAAI/bge-m3`）。如果你使用 768 维（如 `bge-base`、`nomic-embed-text`）或 1536 维（如 OpenAI `text-embedding-3-small`）模型：
+1. 参考 [docker/migrations/v0.5.0_upgrade.sql](../docker/migrations/v0.5.0_upgrade.sql) 底部注释模板，先删除旧 HNSW 索引、将 9 张表的向量列 `ALTER COLUMN ... TYPE vector(<DIM>) USING NULL`，再重建 HNSW 索引；
+2. 更新 `.env` 中的 `EMBEDDING_MODEL` 并调用 `POST /api/v1/metadata/reindex?force=true` 重新生成全部向量。
+
+### 4. 声明式 YAML 语义模型（Semantic Model as Code）
+
+从 `v0.5.0` 起，不再强制手写 `INSERT INTO data_agent.dsl_*` SQL：你可以直接在 Git 中维护一份声明式 YAML 文件（参见 [examples/semantic-model-manufacturing.yaml](../examples/semantic-model-manufacturing.yaml)），通过 `POST /api/v1/metadata/yaml/validate` 校验并通过 `POST /api/v1/metadata/yaml/apply` 幂等同步至 `data_agent` 元数据库。
+
+---
 
 ### 2. 三个高频设计区分（避免用混）
 

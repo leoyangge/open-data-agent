@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.memory.MemorySessionArchiveMapper">
+    <select id="selectRecentBySessionId" resultType="io.opendataagent.model.entity.memory.MemorySessionArchive">
+        SELECT id, session_id, user_id, domain_code, question, effective_question,
+               dsl_json, answer, turn_type, created_at
+        FROM memory_session_archive
+        WHERE session_id = #{sessionId}
+        ORDER BY created_at DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

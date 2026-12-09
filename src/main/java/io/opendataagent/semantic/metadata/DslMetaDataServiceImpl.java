@@ -1,24 +1,37 @@
 package io.opendataagent.semantic.metadata;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONObject;
 import io.opendataagent.mapper.dsl.*;
 import io.opendataagent.model.entity.dsl.*;
-import lombok.RequiredArgsConstructor;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.listener.ChannelTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
  * Semantic metadata service with an in-memory TTL catalog cache to eliminate per-request
- * N+1 PostgreSQL metadata round-trips while supporting explicit invalidation on metadata updates.
+ * N+1 PostgreSQL metadata round-trips while supporting explicit local and cross-node
+ * Redis Pub/Sub cache invalidation ({@value #METADATA_EVICT_CHANNEL}).
  */
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class DslMetaDataServiceImpl implements IDslMetaDataService {
+
+    public static final String METADATA_EVICT_CHANNEL = "data-agent:metadata:evict";
 
     private static final Object NULL_SENTINEL = new Object();
 
@@ -34,21 +47,175 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     private final DslSynonymMapper dslSynonymMapper;
     private final DslGoldenCaseMapper dslGoldenCaseMapper;
 
+    private final StringRedisTemplate redisTemplate;
+    private final boolean redisSyncEnabled;
+    private final RedisMessageListenerContainer listenerContainer;
+    private final String nodeId = UUID.randomUUID().toString();
+    private final List<Runnable> evictListeners = new CopyOnWriteArrayList<>();
+
     @Value("${dsl.metadata.cache-ttl-ms:60000}")
     private long cacheTtlMs = 60_000L;
 
     private final AtomicLong cacheVersion = new AtomicLong(1L);
     private volatile CacheState state = new CacheState(0L);
 
+    public DslMetaDataServiceImpl(
+            DslDataSourceMapper dslDataSourceMapper,
+            DslEntityMapper dslEntityMapper,
+            DslAttributeMapper dslAttributeMapper,
+            DslRelationMapper dslRelationMapper,
+            DslMetricMapper dslMetricMapper,
+            DslDimensionMapper dslDimensionMapper,
+            DslDimensionValueMapper dslDimensionValueMapper,
+            DslMetricDimensionMapper dslMetricDimensionMapper,
+            DslFilterMapper dslFilterMapper,
+            DslSynonymMapper dslSynonymMapper,
+            DslGoldenCaseMapper dslGoldenCaseMapper) {
+        this(dslDataSourceMapper, dslEntityMapper, dslAttributeMapper, dslRelationMapper,
+                dslMetricMapper, dslDimensionMapper, dslDimensionValueMapper, dslMetricDimensionMapper,
+                dslFilterMapper, dslSynonymMapper, dslGoldenCaseMapper, null, null, false);
+    }
+
+    @Autowired
+    public DslMetaDataServiceImpl(
+            DslDataSourceMapper dslDataSourceMapper,
+            DslEntityMapper dslEntityMapper,
+            DslAttributeMapper dslAttributeMapper,
+            DslRelationMapper dslRelationMapper,
+            DslMetricMapper dslMetricMapper,
+            DslDimensionMapper dslDimensionMapper,
+            DslDimensionValueMapper dslDimensionValueMapper,
+            DslMetricDimensionMapper dslMetricDimensionMapper,
+            DslFilterMapper dslFilterMapper,
+            DslSynonymMapper dslSynonymMapper,
+            DslGoldenCaseMapper dslGoldenCaseMapper,
+            @Autowired(required = false) StringRedisTemplate redisTemplate,
+            @Autowired(required = false) RedisConnectionFactory redisConnectionFactory,
+            @Value("${data-agent.distributed.redis-sync-enabled:true}") boolean redisSyncEnabled) {
+        this.dslDataSourceMapper = dslDataSourceMapper;
+        this.dslEntityMapper = dslEntityMapper;
+        this.dslAttributeMapper = dslAttributeMapper;
+        this.dslRelationMapper = dslRelationMapper;
+        this.dslMetricMapper = dslMetricMapper;
+        this.dslDimensionMapper = dslDimensionMapper;
+        this.dslDimensionValueMapper = dslDimensionValueMapper;
+        this.dslMetricDimensionMapper = dslMetricDimensionMapper;
+        this.dslFilterMapper = dslFilterMapper;
+        this.dslSynonymMapper = dslSynonymMapper;
+        this.dslGoldenCaseMapper = dslGoldenCaseMapper;
+        this.redisTemplate = redisTemplate;
+        this.redisSyncEnabled = redisSyncEnabled && redisTemplate != null;
+        this.listenerContainer = initListenerContainer(redisConnectionFactory, this.redisSyncEnabled);
+    }
+
+    private RedisMessageListenerContainer initListenerContainer(
+            RedisConnectionFactory connectionFactory, boolean enabled) {
+        if (!enabled || connectionFactory == null) {
+            return null;
+        }
+        try {
+            RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+            container.setConnectionFactory(connectionFactory);
+            container.addMessageListener(
+                    (message, pattern) -> {
+                        if (message != null && message.getBody() != null) {
+                            onRedisEvictMessage(new String(message.getBody(), StandardCharsets.UTF_8));
+                        }
+                    },
+                    new ChannelTopic(METADATA_EVICT_CHANNEL));
+            container.afterPropertiesSet();
+            container.start();
+            log.info("[Metadata-Sync] Subscribed to Redis Pub/Sub channel {}", METADATA_EVICT_CHANNEL);
+            return container;
+        } catch (Exception e) {
+            log.warn("[Metadata-Sync] Failed to subscribe to Redis channel {}; falling back to local cache eviction: {}",
+                    METADATA_EVICT_CHANNEL, e.getMessage());
+            return null;
+        }
+    }
+
+    @PreDestroy
+    public void destroy() {
+        if (listenerContainer != null) {
+            try {
+                listenerContainer.stop();
+                listenerContainer.destroy();
+            } catch (Exception e) {
+                log.debug("[Metadata-Sync] Error stopping Redis listener container: {}", e.getMessage());
+            }
+        }
+    }
+
+    public String getNodeId() {
+        return nodeId;
+    }
+
+    /**
+     * Registers a local callback invoked whenever the metadata cache is evicted locally or remotely
+     * (e.g. clearing {@code SemanticQueryPipeline}'s compiled DSL cache).
+     */
+    public void addEvictListener(Runnable listener) {
+        if (listener != null) {
+            evictListeners.add(listener);
+        }
+    }
+
     public void setCacheTtlMs(long cacheTtlMs) {
         this.cacheTtlMs = cacheTtlMs;
-        evictCache();
+        evictLocalCache();
+    }
+
+    /**
+     * Evicts only this node's in-memory metadata cache and triggers local eviction listeners.
+     */
+    public void evictLocalCache() {
+        cacheVersion.incrementAndGet();
+        state = new CacheState(0L);
+        for (Runnable listener : evictListeners) {
+            try {
+                listener.run();
+            } catch (Exception e) {
+                log.debug("[Metadata-Sync] Evict listener error: {}", e.getMessage());
+            }
+        }
     }
 
     @Override
     public void evictCache() {
-        cacheVersion.incrementAndGet();
-        state = new CacheState(0L);
+        evictLocalCache();
+        if (redisSyncEnabled) {
+            try {
+                JSONObject msg = new JSONObject();
+                msg.put("nodeId", nodeId);
+                msg.put("ts", System.currentTimeMillis());
+                redisTemplate.convertAndSend(METADATA_EVICT_CHANNEL, msg.toJSONString());
+                log.info("[Metadata-Sync] Broadcast cache eviction to Redis channel {}", METADATA_EVICT_CHANNEL);
+            } catch (Exception e) {
+                log.warn("[Metadata-Sync] Failed to broadcast eviction to Redis (local cache already evicted): {}",
+                        e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Handles an incoming cross-node cache eviction message from Redis Pub/Sub.
+     * Ignores self-originated broadcasts to prevent redundant invalidation.
+     */
+    public void onRedisEvictMessage(String messageBody) {
+        if (messageBody == null || messageBody.isBlank()) {
+            evictLocalCache();
+            return;
+        }
+        try {
+            JSONObject obj = JSON.parseObject(messageBody);
+            if (obj != null && nodeId.equals(obj.getString("nodeId"))) {
+                return;
+            }
+        } catch (Exception ignored) {
+            // Non-JSON payload still triggers safe local eviction
+        }
+        log.info("[Metadata-Sync] Received remote cache eviction from Redis channel {}", METADATA_EVICT_CHANNEL);
+        evictLocalCache();
     }
 
     @Override

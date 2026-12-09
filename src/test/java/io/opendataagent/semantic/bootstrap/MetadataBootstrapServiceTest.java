@@ -1,6 +1,6 @@
 package io.opendataagent.semantic.bootstrap;
 
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.config.BusinessDataSourceRouter;
 import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.mapper.dsl.DslAttributeMapper;
@@ -68,7 +68,7 @@ class MetadataBootstrapServiceTest {
     @Mock
     private DslEmbeddingSeedService embeddingSeedService;
     @Mock
-    private A2aHostModelRouter modelRouter;
+    private DataAgentModelRouter modelRouter;
 
     private MetadataBootstrapService service;
 
@@ -213,14 +213,14 @@ class MetadataBootstrapServiceTest {
         assertEquals("production_line", rel.getTargetEntity());
         assertEquals("MANY_TO_ONE", rel.getRelationType());
         assertEquals("LEFT JOIN", rel.getJoinType());
-        assertEquals("work_orders.line_id = production_lines.id", rel.getJoinCondition());
+        assertEquals("demo_factory.work_orders.line_id = demo_factory.production_lines.id", rel.getJoinCondition());
 
         // Dimensions & Values: shift (2) and work_order_status (3); region_tag skipped (>3), remark/order_no/line_code/line_name never queried
         assertEquals(2, draft.getDimensions().size());
         assertTrue(draft.getDimensions().stream().anyMatch(d ->
-                "shift".equals(d.getDimensionCode()) && "work_orders.shift".equals(d.getPhysicalColumn())));
+                "shift".equals(d.getDimensionCode()) && "demo_factory.work_orders.shift".equals(d.getPhysicalColumn())));
         assertTrue(draft.getDimensions().stream().anyMatch(d ->
-                "work_order_status".equals(d.getDimensionCode()) && "work_orders.status".equals(d.getPhysicalColumn())));
+                "work_order_status".equals(d.getDimensionCode()) && "demo_factory.work_orders.status".equals(d.getPhysicalColumn())));
         assertEquals(5, draft.getDimensionValues().size());
         verify(bizJdbc, never()).queryForList(contains("remark"), eq(String.class));
         verify(bizJdbc, never()).queryForList(contains("order_no"), eq(String.class));
@@ -230,22 +230,22 @@ class MetadataBootstrapServiceTest {
         // Metrics: 2 count metrics + 3 sum metrics (actual_qty, unit_cost, downtime_minutes)
         assertTrue(draft.getMetrics().stream().anyMatch(m ->
                 "production_line_count".equals(m.getMetricCode())
-                        && "COUNT(production_lines.id)".equals(m.getExpression())));
+                        && "COUNT(demo_factory.production_lines.id)".equals(m.getExpression())));
         assertTrue(draft.getMetrics().stream().anyMatch(m ->
                 "work_order_count".equals(m.getMetricCode())
-                        && "COUNT(work_orders.id)".equals(m.getExpression())));
+                        && "COUNT(demo_factory.work_orders.id)".equals(m.getExpression())));
         assertTrue(draft.getMetrics().stream().anyMatch(m ->
                 "total_actual_qty".equals(m.getMetricCode())
-                        && "SUM(work_orders.actual_qty)".equals(m.getExpression())
+                        && "SUM(demo_factory.work_orders.actual_qty)".equals(m.getExpression())
                         && "INTEGER".equals(m.getResultType())));
         assertTrue(draft.getMetrics().stream().anyMatch(m ->
                 "total_unit_cost".equals(m.getMetricCode())
-                        && "SUM(work_orders.unit_cost)".equals(m.getExpression())
+                        && "SUM(demo_factory.work_orders.unit_cost)".equals(m.getExpression())
                         && "NUMBER".equals(m.getResultType())
                         && Integer.valueOf(2).equals(m.getPrecisionValue())));
         assertTrue(draft.getMetrics().stream().anyMatch(m ->
                 "total_downtime_minutes".equals(m.getMetricCode())
-                        && "SUM(work_orders.downtime_minutes)".equals(m.getExpression())));
+                        && "SUM(demo_factory.work_orders.downtime_minutes)".equals(m.getExpression())));
 
         // Deterministic mode never touches LLM router
         verify(modelRouter, never()).resolveTier(anyString());
@@ -292,6 +292,59 @@ class MetadataBootstrapServiceTest {
         assertEquals("biz_date", byCode.get("sales_event").getDefaultTimeColumn());
         assertEquals("created_at", byCode.get("user").getDefaultTimeColumn());
         assertEquals("start_time", byCode.get("batch").getDefaultTimeColumn());
+
+        // Public schema keeps bare table name consistently in count metrics (no "public." prefix)
+        assertTrue(draft.getMetrics().stream().anyMatch(m ->
+                "sales_event_count".equals(m.getMetricCode())
+                        && "COUNT(*)".equals(m.getExpression())));
+    }
+
+    @Test
+    void publicSchemaUsesBareTableInRelationsMetricsAndEnumDimensions() {
+        when(dataSourceRouter.resolveJdbcTemplate("default")).thenReturn(bizJdbc);
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("public")))
+                .thenReturn(List.of(
+                        row("table_name", "customers", "table_comment", "客户表"),
+                        row("table_name", "orders", "table_comment", "订单表")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_COLUMNS), eq("public")))
+                .thenReturn(List.of(
+                        col("customers", "id", "bigint", "int8", null, 1, "主键"),
+                        col("orders", "id", "bigint", "int8", null, 1, "主键"),
+                        col("orders", "customer_id", "bigint", "int8", null, 2, "客户ID"),
+                        col("orders", "status", "character varying", "varchar", 32, 3, "状态"),
+                        col("orders", "order_amount", "numeric", "numeric", null, 4, "订单金额")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_PRIMARY_KEYS), eq("public")))
+                .thenReturn(List.of(
+                        row("table_name", "customers", "column_name", "id", "ordinal_position", 1),
+                        row("table_name", "orders", "column_name", "id", "ordinal_position", 1)
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_FOREIGN_KEYS), eq("public")))
+                .thenReturn(List.of(
+                        row("constraint_name", "fk_orders_customer",
+                                "source_table", "orders", "source_column", "customer_id",
+                                "target_schema", "public", "target_table", "customers", "target_column", "id")
+                ));
+        when(bizJdbc.queryForList(
+                eq("SELECT DISTINCT status FROM public.orders WHERE status IS NOT NULL LIMIT 11"),
+                eq(String.class)))
+                .thenReturn(List.of("PAID", "REFUNDED"));
+
+        BootstrapRequest req = new BootstrapRequest();
+        req.setSchemaName("public");
+        req.setSampleEnumValues(true);
+        req.setMaxEnumCardinality(10);
+        req.setEnrichWithLlm(false);
+
+        BootstrapDraft draft = service.generateDraft(req);
+        assertEquals("orders.customer_id = customers.id", draft.getRelations().get(0).getJoinCondition());
+        assertTrue(draft.getMetrics().stream().anyMatch(m ->
+                "order_count".equals(m.getMetricCode()) && "COUNT(orders.id)".equals(m.getExpression())));
+        assertTrue(draft.getMetrics().stream().anyMatch(m ->
+                "total_order_amount".equals(m.getMetricCode()) && "SUM(orders.order_amount)".equals(m.getExpression())));
+        assertTrue(draft.getDimensions().stream().anyMatch(d ->
+                "order_status".equals(d.getDimensionCode()) && "orders.status".equals(d.getPhysicalColumn())));
     }
 
     @Test

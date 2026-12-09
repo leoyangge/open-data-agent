@@ -16,6 +16,19 @@ data-agent:
     username: data_agent_reader
     password: "data_agent_reader"
     read-only: true
+  security:
+    api-key-required: false
+    api-key: ""
+    # header (local dev) | signed (HMAC-SHA256) | jwt (HS256 Bearer)
+    user-context-mode: header
+    user-context-secret: ""
+  distributed:
+    redis-sync-enabled: true
+
+dsl:
+  dialect: postgresql
+  translator:
+    dialect: postgresql
 
 agentscope:
   openai:

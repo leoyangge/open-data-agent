@@ -10,9 +10,9 @@
     </parent>
     <groupId>io.github.opendataagent</groupId>
     <artifactId>open-data-agent</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <name>open-data-agent</name>
-    <description>Open Data Agent: Production-ready semantic NL2SQL and A2A multi-agent data query platform</description>
+    <description>Open Data Agent: Production-ready semantic NL2DSL2SQL data query and analytics platform</description>
 
     <properties>
         <java.version>21</java.version>
@@ -22,7 +22,7 @@
     </properties>
 
     <dependencies>
-        <!-- AgentScope Core / Harness / OpenAI / A2A -->
+        <!-- AgentScope Core / Harness / OpenAI / AgentCard Server -->
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
@@ -44,7 +44,7 @@
             <version>${agentscope.version}</version>
         </dependency>
 
-        <!-- Spring Boot Web & WebFlux SSE -->
+        <!-- Spring Boot Web, WebFlux SSE & Actuator -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
@@ -52,6 +52,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webflux</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
         <!-- Redis Short-Term Session Memory -->
@@ -101,6 +105,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -1,0 +1,890 @@
+# ==============================================================================
+# Open Data Agent — Declarative Semantic Model ("Semantic Model as Code")
+# ==============================================================================
+# Schema Version : 1.0
+# Domain         : manufacturing (Smart Manufacturing / MES Demo)
+# Equivalent SQL : docker/initdb/03_demo_manufacturing.sql
+#
+# Usage:
+#   1. Validate without writing:
+#      POST /api/v1/metadata/yaml/validate   {"yaml": "<file content>"}
+#   2. Apply idempotently (UPSERT into data_agent.dsl_* + optional embedding reindex):
+#      POST /api/v1/metadata/yaml/apply      {"yaml": "<file content>", "reindex": true}
+#   3. Export current domain metadata as YAML:
+#      GET  /api/v1/metadata/yaml/export?domain=manufacturing
+#
+# Copy and adapt this template to onboard your own PostgreSQL business schema.
+# ==============================================================================
+
+version: "1.0"
+domain: manufacturing
+
+# ------------------------------------------------------------------------------
+# Optional Multi-DataSource Registration (data_agent.dsl_datasource)
+# Leave empty to use the default read-only business datasource from application.yaml.
+# Always use environment variable placeholders (${...}) for passwords — never commit plaintext secrets.
+# ------------------------------------------------------------------------------
+# datasources:
+#   - code: mes_pg_ro
+#     name: Smart Manufacturing MES (Read-Only)
+#     dialect: postgresql
+#     jdbcUrl: jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddemo_factory%2Cpublic
+#     username: data_agent_reader
+#     password: ${BIZ_DB_PASSWORD}
+#     readOnly: true
+#     maxPoolSize: 10
+#     statementTimeoutMs: 10000
+#     maxRows: 500
+#     enabled: true
+#     description: Isolated read-only PostgreSQL datasource for MES tables
+datasources: []
+
+# ------------------------------------------------------------------------------
+# 1. Business Entities (data_agent.dsl_entity)
+# Maps logical business objects to physical database tables.
+# ------------------------------------------------------------------------------
+entities:
+  - code: workshop
+    name: 车间
+    type: ENTITY
+    datasource: default
+    physicalTable: workshops
+    primaryKey: id
+    description: 制造车间主数据，包含车间名称、所属厂区与负责人
+
+  - code: production_line
+    name: 产线
+    type: ENTITY
+    datasource: default
+    physicalTable: production_lines
+    primaryKey: id
+    description: 生产线信息，归属于车间，包含产线类型与运行状态
+
+  - code: equipment
+    name: 设备
+    type: ENTITY
+    datasource: default
+    physicalTable: equipments
+    primaryKey: id
+    description: 生产设备台账，归属于产线，包含设备类型、状态与额定产能
+
+  - code: work_order
+    name: 生产工单
+    type: ENTITY
+    datasource: default
+    physicalTable: work_orders
+    primaryKey: id
+    defaultTimeColumn: order_date
+    description: 车间生产工单执行记录，包含计划产量、实际产量、良品数、不良数、停机时长与班次
+
+# ------------------------------------------------------------------------------
+# 2. Entity Attributes (data_agent.dsl_attribute)
+# Maps entity fields to physical columns with queryability & aggregation semantics.
+# ------------------------------------------------------------------------------
+attributes:
+  # --- workshop ---
+  - entityCode: workshop
+    code: workshop_code
+    name: 车间编码
+    physicalColumn: workshop_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一车间编码
+
+  - entityCode: workshop
+    code: workshop_name
+    name: 车间名称
+    physicalColumn: workshop_name
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 车间名称（冲压车间、焊装车间、总装车间）
+
+  - entityCode: workshop
+    code: plant_area
+    name: 厂区
+    physicalColumn: plant_area
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 所属厂区（EAST_PLANT、WEST_PLANT）
+
+  - entityCode: workshop
+    code: manager
+    name: 车间负责人
+    physicalColumn: manager
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 车间管理员姓名
+
+  # --- production_line ---
+  - entityCode: production_line
+    code: line_code
+    name: 产线编码
+    physicalColumn: line_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一产线编码
+
+  - entityCode: production_line
+    code: line_name
+    name: 产线名称
+    physicalColumn: line_name
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 产线名称
+
+  - entityCode: production_line
+    code: line_type
+    name: 产线类型
+    physicalColumn: line_type
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 工艺类型（STAMPING、WELDING、ASSEMBLY）
+
+  - entityCode: production_line
+    code: line_status
+    name: 产线状态
+    physicalColumn: status
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 产线状态（ACTIVE、MAINTENANCE）
+
+  # --- equipment ---
+  - entityCode: equipment
+    code: equipment_code
+    name: 设备编号
+    physicalColumn: equipment_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一设备台账编号
+
+  - entityCode: equipment
+    code: equipment_name
+    name: 设备名称
+    physicalColumn: equipment_name
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 设备名称
+
+  - entityCode: equipment
+    code: equipment_type
+    name: 设备类型
+    physicalColumn: equipment_type
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 设备类型（PRESS、ROBOT、WELDER、SENSOR、AGV、TORQUE、VISION）
+
+  - entityCode: equipment
+    code: equipment_status
+    name: 设备状态
+    physicalColumn: status
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 设备实时状态（RUNNING、MAINTENANCE、FAULT）
+
+  - entityCode: equipment
+    code: rated_capacity
+    name: 额定产能
+    physicalColumn: rated_capacity
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 设备额定班次产能
+
+  # --- work_order ---
+  - entityCode: work_order
+    code: order_no
+    name: 工单号
+    physicalColumn: order_no
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一生产工单编号
+
+  - entityCode: work_order
+    code: product_code
+    name: 产品编码
+    physicalColumn: product_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 生产物料/产品编码
+
+  - entityCode: work_order
+    code: product_name
+    name: 产品名称
+    physicalColumn: product_name
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 生产产品名称
+
+  - entityCode: work_order
+    code: shift
+    name: 班次
+    physicalColumn: shift
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 生产班次（DAY白班、NIGHT夜班）
+
+  - entityCode: work_order
+    code: order_date
+    name: 生产日期
+    physicalColumn: order_date
+    dataType: date
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 工单生产日期
+
+  - entityCode: work_order
+    code: order_status
+    name: 工单状态
+    physicalColumn: status
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 工单状态（COMPLETED、IN_PROGRESS、DELAYED）
+
+  - entityCode: work_order
+    code: planned_qty
+    name: 计划产量
+    physicalColumn: planned_qty
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单计划生产数量
+
+  - entityCode: work_order
+    code: actual_qty
+    name: 实际产量
+    physicalColumn: actual_qty
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单实际完工数量
+
+  - entityCode: work_order
+    code: good_qty
+    name: 良品数
+    physicalColumn: good_qty
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单合格良品数量
+
+  - entityCode: work_order
+    code: defect_qty
+    name: 不良数
+    physicalColumn: defect_qty
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单不良缺陷数量
+
+  - entityCode: work_order
+    code: downtime_minutes
+    name: 停机时长(分)
+    physicalColumn: downtime_minutes
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单生产期间非计划停机分钟数
+
+# ------------------------------------------------------------------------------
+# 3. Entity Relations / JOIN Graph (data_agent.dsl_relation)
+# Used by SemanticDslEnricher BFS JOIN planner & 1:N fan-out protection.
+# Allowed relationType: ONE_TO_ONE, ONE_TO_MANY, MANY_TO_ONE, MANY_TO_MANY
+# ------------------------------------------------------------------------------
+relations:
+  - code: rel_line_workshop
+    sourceEntity: production_line
+    targetEntity: workshop
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: production_lines.workshop_id = workshops.id
+    priority: 10
+    description: 每条产线归属于一个车间
+
+  - code: rel_equipment_line
+    sourceEntity: equipment
+    targetEntity: production_line
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: equipments.line_id = production_lines.id
+    priority: 10
+    description: 每台设备归属于一条产线
+
+  - code: rel_work_order_line
+    sourceEntity: work_order
+    targetEntity: production_line
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: work_orders.line_id = production_lines.id
+    priority: 10
+    description: 每张生产工单在一条产线上执行
+
+# ------------------------------------------------------------------------------
+# 4. Semantic Metrics (data_agent.dsl_metric)
+# Supports metric-scoped filterExpression (PG FILTER WHERE), cross-table
+# dependentEntities, polarity (POSITIVE/NEGATIVE/NEUTRAL), and exact RATIO
+# numeratorExpression/denominatorExpression for root-cause decomposition.
+# ------------------------------------------------------------------------------
+metrics:
+  - code: total_output
+    name: 总产量
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: SUM
+    expression: SUM(work_orders.actual_qty)
+    unit: 件
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: POSITIVE
+    description: 生产工单实际总产量汇总
+
+  - code: completed_output
+    name: 已完工产量
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: SUM
+    expression: SUM(work_orders.actual_qty)
+    filterExpression: "work_orders.status = 'COMPLETED'"
+    unit: 件
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: POSITIVE
+    description: 仅统计已完工状态生产工单的实际产量（指标级口径过滤示例）
+
+  - code: good_output
+    name: 良品产量
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: SUM
+    expression: SUM(work_orders.good_qty)
+    unit: 件
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: POSITIVE
+    description: 生产工单合格良品总数量
+
+  - code: total_defect_qty
+    name: 不良品总数
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: SUM
+    expression: SUM(work_orders.defect_qty)
+    unit: 件
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEGATIVE
+    description: 生产工单不良品/缺陷总数量
+
+  - code: yield_rate
+    name: 良品率
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: POSITIVE
+    numeratorExpression: SUM(work_orders.good_qty)
+    denominatorExpression: SUM(work_orders.actual_qty)
+    description: 生产合格率/良品率百分比（良品数/实际产量*100）
+
+  - code: total_downtime
+    name: 总停机时长
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: SUM
+    expression: SUM(work_orders.downtime_minutes)
+    unit: 分钟
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEGATIVE
+    description: 生产工单累计停机分钟数
+
+  - code: work_order_count
+    name: 工单数量
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: COUNT
+    expression: COUNT(work_orders.id)
+    unit: 单
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEUTRAL
+    description: 生产工单总数
+
+  - code: equipment_count
+    name: 设备数量
+    type: STATISTICS
+    entityCode: equipment
+    aggregationType: COUNT
+    expression: COUNT(equipments.id)
+    unit: 台
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEUTRAL
+    description: 生产设备台账总数
+
+# ------------------------------------------------------------------------------
+# 5. Dimensions (data_agent.dsl_dimension)
+# ------------------------------------------------------------------------------
+dimensions:
+  - code: workshop_name
+    name: 车间
+    entityCode: workshop
+    attributeCode: workshop_name
+    type: ENUM
+    physicalColumn: workshops.workshop_name
+    queryable: true
+    description: 制造车间名称：冲压车间、焊装车间、总装车间
+
+  - code: plant_area
+    name: 厂区
+    entityCode: workshop
+    attributeCode: plant_area
+    type: ENUM
+    physicalColumn: workshops.plant_area
+    queryable: true
+    description: 厂区：EAST_PLANT(东厂区)、WEST_PLANT(西厂区)
+
+  - code: line_name
+    name: 产线
+    entityCode: production_line
+    attributeCode: line_name
+    type: ATTRIBUTE
+    physicalColumn: production_lines.line_name
+    queryable: true
+    description: 生产线名称
+
+  - code: line_type
+    name: 产线类型
+    entityCode: production_line
+    attributeCode: line_type
+    type: ENUM
+    physicalColumn: production_lines.line_type
+    queryable: true
+    description: 工艺类型：STAMPING、WELDING、ASSEMBLY
+
+  - code: shift
+    name: 班次
+    entityCode: work_order
+    attributeCode: shift
+    type: ENUM
+    physicalColumn: work_orders.shift
+    queryable: true
+    description: 生产班次：DAY(白班)、NIGHT(夜班)
+
+  - code: order_status
+    name: 工单状态
+    entityCode: work_order
+    attributeCode: order_status
+    type: ENUM
+    physicalColumn: work_orders.status
+    queryable: true
+    description: 工单执行状态：COMPLETED、IN_PROGRESS、DELAYED
+
+  - code: product_name
+    name: 产品名称
+    entityCode: work_order
+    attributeCode: product_name
+    type: ATTRIBUTE
+    physicalColumn: work_orders.product_name
+    queryable: true
+    description: 生产品名
+
+  - code: equipment_status
+    name: 设备状态
+    entityCode: equipment
+    attributeCode: equipment_status
+    type: ENUM
+    physicalColumn: equipments.status
+    queryable: true
+    description: 设备状态：RUNNING、MAINTENANCE、FAULT
+
+# ------------------------------------------------------------------------------
+# 6. Dimension Enum Values (data_agent.dsl_dimension_value)
+# Maps natural-language enum names to physical DB codes.
+# ------------------------------------------------------------------------------
+dimensionValues:
+  - dimensionCode: workshop_name
+    valueCode: 冲压车间
+    valueName: 冲压车间
+    physicalValue: 冲压车间
+    description: 冲压车间
+
+  - dimensionCode: workshop_name
+    valueCode: 焊装车间
+    valueName: 焊装车间
+    physicalValue: 焊装车间
+    description: 焊装车间
+
+  - dimensionCode: workshop_name
+    valueCode: 总装车间
+    valueName: 总装车间
+    physicalValue: 总装车间
+    description: 总装车间
+
+  - dimensionCode: plant_area
+    valueCode: EAST_PLANT
+    valueName: 东厂区
+    physicalValue: EAST_PLANT
+    description: 东厂区
+
+  - dimensionCode: plant_area
+    valueCode: WEST_PLANT
+    valueName: 西厂区
+    physicalValue: WEST_PLANT
+    description: 西厂区
+
+  - dimensionCode: line_type
+    valueCode: STAMPING
+    valueName: 冲压工艺
+    physicalValue: STAMPING
+    description: 冲压工艺产线
+
+  - dimensionCode: line_type
+    valueCode: WELDING
+    valueName: 焊装工艺
+    physicalValue: WELDING
+    description: 焊装工艺产线
+
+  - dimensionCode: line_type
+    valueCode: ASSEMBLY
+    valueName: 总装工艺
+    physicalValue: ASSEMBLY
+    description: 总装工艺产线
+
+  - dimensionCode: shift
+    valueCode: DAY
+    valueName: 白班
+    physicalValue: DAY
+    description: 白班生产
+
+  - dimensionCode: shift
+    valueCode: NIGHT
+    valueName: 夜班
+    physicalValue: NIGHT
+    description: 夜班生产
+
+  - dimensionCode: order_status
+    valueCode: COMPLETED
+    valueName: 已完工
+    physicalValue: COMPLETED
+    description: 已完成工单
+
+  - dimensionCode: order_status
+    valueCode: IN_PROGRESS
+    valueName: 生产中
+    physicalValue: IN_PROGRESS
+    description: 进行中工单
+
+  - dimensionCode: order_status
+    valueCode: DELAYED
+    valueName: 已延期
+    physicalValue: DELAYED
+    description: 延期/异常工单
+
+  - dimensionCode: equipment_status
+    valueCode: RUNNING
+    valueName: 运行中
+    physicalValue: RUNNING
+    description: 正常运行设备
+
+  - dimensionCode: equipment_status
+    valueCode: MAINTENANCE
+    valueName: 维保中
+    physicalValue: MAINTENANCE
+    description: 计划维保设备
+
+  - dimensionCode: equipment_status
+    valueCode: FAULT
+    valueName: 故障
+    physicalValue: FAULT
+    description: 故障停机设备
+
+# ------------------------------------------------------------------------------
+# 7. Metric-Dimension Compatibility Whitelist (data_agent.dsl_metric_dimension)
+# ------------------------------------------------------------------------------
+metricDimensions:
+  - metricCode: total_output
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计总产量
+
+  - metricCode: total_output
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计总产量
+
+  - metricCode: total_output
+    dimensionCode: shift
+    relationType: GROUP
+    required: false
+    description: 按班次统计总产量
+
+  - metricCode: total_output
+    dimensionCode: product_name
+    relationType: GROUP
+    required: false
+    description: 按产品统计总产量
+
+  - metricCode: yield_rate
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计良品率
+
+  - metricCode: yield_rate
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计良品率
+
+  - metricCode: yield_rate
+    dimensionCode: shift
+    relationType: GROUP
+    required: false
+    description: 按班次统计良品率
+
+  - metricCode: total_defect_qty
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计不良品数
+
+  - metricCode: total_defect_qty
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计不良品数
+
+  - metricCode: total_downtime
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计停机时长
+
+  - metricCode: total_downtime
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计停机时长
+
+  - metricCode: work_order_count
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计工单数
+
+  - metricCode: work_order_count
+    dimensionCode: order_status
+    relationType: GROUP
+    required: false
+    description: 按状态统计工单数
+
+  - metricCode: equipment_count
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计设备数
+
+  - metricCode: equipment_count
+    dimensionCode: equipment_status
+    relationType: GROUP
+    required: false
+    description: 按状态统计设备数
+
+# ------------------------------------------------------------------------------
+# 8. Business Filters & Row-Level Security (data_agent.dsl_filter)
+# Allowed scope:
+#   - SYSTEM         : Always enforced for the entity (e.g. is_deleted = false)
+#   - NAMED          : Semantically recalled named business rules
+#   - ROW_PERMISSION : Dynamic fail-closed RLS using :user.<key> context bindings
+#
+# Example RLS filter (uncomment to enforce per-plant-area data isolation):
+#   - code: rls_plant_area
+#     name: 厂区数据隔离
+#     entityCode: workshop
+#     attributeCode: plant_area
+#     operatorType: EQ
+#     scope: ROW_PERMISSION
+#     expression: "workshops.plant_area = :user.plantArea"
+#     description: 按登录用户所属厂区隔离数据
+# ------------------------------------------------------------------------------
+filters:
+  - code: abnormal_work_order
+    name: 异常工单
+    entityCode: work_order
+    attributeCode: order_status
+    operatorType: CUSTOM
+    scope: NAMED
+    expression: "work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60"
+    description: 延期或非计划停机达到60分钟及以上的异常生产工单
+
+  - code: high_volume_order
+    name: 大批量工单
+    entityCode: work_order
+    attributeCode: planned_qty
+    operatorType: GTE
+    scope: NAMED
+    expression: "work_orders.planned_qty >= 400"
+    description: 计划产量大于等于400件的大批量生产工单
+
+# ------------------------------------------------------------------------------
+# 9. Business Synonyms (data_agent.dsl_synonym)
+# Allowed objectType: ENTITY, ATTRIBUTE, METRIC, DIMENSION, DIMENSION_VALUE, FILTER
+# ------------------------------------------------------------------------------
+synonyms:
+  - synonymText: 产出量
+    objectType: METRIC
+    objectCode: total_output
+    standardName: 总产量
+    description: 产量/产出/完工数映射 total_output
+
+  - synonymText: 总产量
+    objectType: METRIC
+    objectCode: total_output
+    standardName: 总产量
+    description: 总产出映射 total_output
+
+  - synonymText: 合格率
+    objectType: METRIC
+    objectCode: yield_rate
+    standardName: 良品率
+    description: 良率/合格率/直通率映射 yield_rate
+
+  - synonymText: 良率
+    objectType: METRIC
+    objectCode: yield_rate
+    standardName: 良品率
+    description: 良品率简称映射 yield_rate
+
+  - synonymText: 不良数
+    objectType: METRIC
+    objectCode: total_defect_qty
+    standardName: 不良品总数
+    description: 次品数/缺陷数映射 total_defect_qty
+
+  - synonymText: 停机时间
+    objectType: METRIC
+    objectCode: total_downtime
+    standardName: 总停机时长
+    description: 异常停机分钟数映射 total_downtime
+
+  - synonymText: 工单数
+    objectType: METRIC
+    objectCode: work_order_count
+    standardName: 工单数量
+    description: 生产工单数量映射 work_order_count
+
+  - synonymText: 设备数
+    objectType: METRIC
+    objectCode: equipment_count
+    standardName: 设备数量
+    description: 机台数/设备总数映射 equipment_count
+
+  - synonymText: 车间
+    objectType: DIMENSION
+    objectCode: workshop_name
+    standardName: 车间
+    description: 制造车间映射 workshop_name
+
+  - synonymText: 生产线
+    objectType: DIMENSION
+    objectCode: line_name
+    standardName: 产线
+    description: 产线名称映射 line_name
+
+  - synonymText: 白班夜班
+    objectType: DIMENSION
+    objectCode: shift
+    standardName: 班次
+    description: 班次映射 shift
+
+  - synonymText: 机台状态
+    objectType: DIMENSION
+    objectCode: equipment_status
+    standardName: 设备状态
+    description: 设备运行状态映射 equipment_status
+
+# ------------------------------------------------------------------------------
+# 10. Golden Cases (data_agent.dsl_golden_case)
+# Verified Question -> SemanticQueryDSL few-shot & 0-LLM fast-path library.
+# ------------------------------------------------------------------------------
+goldenCases:
+  - code: gc_total_output
+    question: 总产量是多少？
+    intent: METRIC_QUERY
+    dslJson: '{"metric":"total_output","entity":"work_order","dimensions":[],"filters":[]}'
+    description: 单指标全厂总产量汇总
+    source: SEED
+
+  - code: gc_workshop_compare
+    question: 按车间对比总产量和良品率
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metrics":["total_output","yield_rate"],"entity":"work_order","dimensions":["workshop_name"],"orderBy":[{"field":"total_output","direction":"DESC"}]}'
+    description: 跨2跳表(work_order->production_line->workshop)按车间对比多指标
+    source: SEED
+
+  - code: gc_daily_trend
+    question: 按天查看总产量和良品率趋势
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metrics":["total_output","yield_rate"],"entity":"work_order","timeDimension":{"field":"work_order.order_date","granularity":"DAY","alias":"time_bucket"},"orderBy":[{"field":"time_bucket","direction":"ASC"}]}'
+    description: 按天时间粒度趋势查询
+    source: SEED
+
+  - code: gc_high_downtime_line
+    question: 哪个产线的停机时长超过50分钟？
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metric":"total_downtime","entity":"work_order","dimensions":["line_name"],"having":[{"metric":"total_downtime","operator":"GT","value":"50"}],"orderBy":[{"field":"total_downtime","direction":"DESC"}]}'
+    description: 聚合后HAVING阈值筛选
+    source: SEED
+
+  - code: gc_delayed_wo_detail
+    question: 列出已延期的生产工单明细
+    intent: DETAIL_QUERY
+    dslJson: '{"entity":"work_order","attributes":["order_no","product_name","order_date","planned_qty","actual_qty","downtime_minutes"],"dimensions":["line_name","shift"],"filters":[{"dimension":"order_status","value":"DELAYED"}],"orderBy":[{"field":"downtime_minutes","direction":"DESC"}],"limit":50}'
+    description: 按工单状态过滤的明细列表查询
+    source: SEED

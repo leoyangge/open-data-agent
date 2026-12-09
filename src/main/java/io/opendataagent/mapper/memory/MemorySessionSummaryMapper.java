@@ -15,6 +15,16 @@ import java.util.List;
 public interface MemorySessionSummaryMapper extends BaseMapper<MemorySessionSummary> {
 
     /**
+     * 按 sessionId 查询单条会话摘要（显式 XML PG SQL）。
+     */
+    MemorySessionSummary selectBySessionId(@Param("sessionId") String sessionId);
+
+    /**
+     * 删除指定用户的全部会话摘要（显式 XML PG SQL）。
+     */
+    int deleteByUserId(@Param("userId") String userId);
+
+    /**
      * 覆盖式写入会话摘要（session_id 冲突则更新）。
      */
     @Insert("""

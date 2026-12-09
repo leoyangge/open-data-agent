@@ -12,6 +12,7 @@ import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
 import io.opendataagent.model.dto.dsl.SemanticTimeRange;
+import io.opendataagent.model.dto.dsl.SemanticWindowRank;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
@@ -46,6 +47,8 @@ public class SemanticDslEnricher {
 
     public static final int MAX_LIMIT = 500;
     private static final int DEFAULT_DETAIL_COLUMNS = 10;
+    private static final int MAX_FILTER_NESTING_DEPTH = 8;
+    private static final String SAFE_ALIAS_REGEX = "^[a-zA-Z_][a-zA-Z0-9_]*$";
     private static final Pattern AGG_PATTERN = Pattern.compile(
             "\\b(COUNT|SUM|AVG|MAX|MIN|STRING_AGG|ARRAY_AGG|BOOL_AND|BOOL_OR|JSON_AGG|JSONB_AGG)\\s*\\(",
             Pattern.CASE_INSENSITIVE);
@@ -77,8 +80,251 @@ public class SemanticDslEnricher {
         DslCandidate safeCandidate = candidate != null ? candidate : new DslCandidate();
         Map<String, String> safeUserCtx = userContext != null ? userContext : Map.of();
 
+        List<String> metricCodes = semanticDSL.resolveMetrics();
+        if (metricCodes.size() >= 2) {
+            Map<String, List<DslMetric>> metricsByEntity = groupMetricsByEntity(metricCodes, safeCandidate);
+            if (metricsByEntity.size() >= 2) {
+                return enrichDrillAcross(semanticDSL, metricCodes, metricsByEntity, safeCandidate, safeUserCtx);
+            }
+        }
+        return enrichSingleEntity(semanticDSL, safeCandidate, safeUserCtx);
+    }
+
+    private Map<String, List<DslMetric>> groupMetricsByEntity(
+            List<String> metricCodes, DslCandidate candidate) {
+        Map<String, List<DslMetric>> grouped = new LinkedHashMap<>();
+        for (String metricCode : metricCodes) {
+            DslMetric metric = findMetric(metricCode, candidate);
+            if (metric != null && metric.getEntityCode() != null && !metric.getEntityCode().isBlank()) {
+                grouped.computeIfAbsent(metric.getEntityCode().trim(), k -> new ArrayList<>()).add(metric);
+            }
+        }
+        return grouped;
+    }
+
+    private EnrichedQueryDSL enrichDrillAcross(
+            SemanticQueryDSL semanticDSL,
+            List<String> allMetricCodes,
+            Map<String, List<DslMetric>> metricsByEntity,
+            DslCandidate candidate,
+            Map<String, String> userContext) {
+        boolean hasDims = semanticDSL.getDimensions() != null && !semanticDSL.getDimensions().isEmpty();
+        boolean hasTimeDim = semanticDSL.getTimeDimension() != null;
+        if (!hasDims && !hasTimeDim) {
+            throw new DataAgentException("跨实体多指标查询" + metricsByEntity.keySet()
+                    + "必须指定共享的 dimensions 或 timeDimension");
+        }
+        if (semanticDSL.getEntity() != null && !semanticDSL.getEntity().isBlank()
+                && !metricsByEntity.containsKey(semanticDSL.getEntity().trim())) {
+            throw new DataAgentException("DSL中实体[" + semanticDSL.getEntity().trim()
+                    + "]不属于跨实体指标集合" + metricsByEntity.keySet());
+        }
+
+        Set<String> allBranchEntities = metricsByEntity.keySet();
+        List<EnrichedQueryDSL> branches = new ArrayList<>(metricsByEntity.size());
+        Map<String, EnrichedQueryDSL.SelectColumn> metricColsByAlias = new LinkedHashMap<>();
+        String sharedDatasource = null;
+
+        for (Map.Entry<String, List<DslMetric>> entry : metricsByEntity.entrySet()) {
+            String branchEntity = entry.getKey();
+            List<String> branchMetricCodes = entry.getValue().stream()
+                    .map(DslMetric::getMetricCode)
+                    .toList();
+
+            SemanticQueryDSL branchDsl = new SemanticQueryDSL();
+            branchDsl.setEntity(branchEntity);
+            branchDsl.setMetrics(branchMetricCodes);
+            branchDsl.setDimensions(semanticDSL.getDimensions());
+            branchDsl.setTimeDimension(semanticDSL.getTimeDimension());
+            branchDsl.setTimeRange(semanticDSL.getTimeRange());
+            branchDsl.setFilters(selectFiltersForBranch(semanticDSL.getFilters(), branchEntity, allBranchEntities));
+            branchDsl.setPresetFilters(selectPresetFiltersForBranch(
+                    semanticDSL.getPresetFilters(), branchEntity, allBranchEntities, candidate));
+            branchDsl.setHaving(selectHavingForBranch(semanticDSL.getHaving(), branchEntity, candidate));
+
+            // Fail-closed: any branch failure (missing JOIN, 1:N fan-out, missing RLS) aborts immediately
+            EnrichedQueryDSL branchEnriched = enrichSingleEntity(branchDsl, candidate, userContext);
+            if (sharedDatasource == null) {
+                sharedDatasource = branchEnriched.getDatasourceCode();
+            } else if (!sharedDatasource.equals(branchEnriched.getDatasourceCode())) {
+                throw new DataAgentException("跨事实表查询涉及不同数据源("
+                        + sharedDatasource + " vs " + branchEnriched.getDatasourceCode()
+                        + ")，无法在单条SQL中合并，请拆分为独立查询");
+            }
+            if (branchEnriched.getSelectColumns() != null) {
+                for (EnrichedQueryDSL.SelectColumn sc : branchEnriched.getSelectColumns()) {
+                    if (sc != null && sc.isMetric() && sc.getAlias() != null) {
+                        metricColsByAlias.put(sc.getAlias(), sc);
+                    }
+                }
+            }
+            branches.add(branchEnriched);
+        }
+
+        EnrichedQueryDSL primaryBranch = branches.get(0);
+        EnrichedQueryDSL composite = new EnrichedQueryDSL();
+        composite.setDatasourceCode(sharedDatasource);
+        composite.setMainEntity(primaryBranch.getMainEntity());
+        composite.setMainPhysicalTable(primaryBranch.getMainPhysicalTable());
+        composite.setMainPrimaryKey(primaryBranch.getMainPrimaryKey());
+        composite.setDetailQuery(false);
+        composite.setTimeBucket(primaryBranch.getTimeBucket());
+        composite.setDrillAcrossBranches(branches);
+
+        List<String> sharedDimAliases = new ArrayList<>();
+        List<EnrichedQueryDSL.SelectColumn> combinedSelectCols = new ArrayList<>();
+        if (primaryBranch.getSelectColumns() != null) {
+            for (EnrichedQueryDSL.SelectColumn sc : primaryBranch.getSelectColumns()) {
+                if (sc != null && !sc.isMetric() && sc.getAlias() != null) {
+                    sharedDimAliases.add(sc.getAlias());
+                    EnrichedQueryDSL.SelectColumn dimCol = new EnrichedQueryDSL.SelectColumn();
+                    dimCol.setExpression(sc.getAlias());
+                    dimCol.setAlias(sc.getAlias());
+                    dimCol.setMetric(false);
+                    combinedSelectCols.add(dimCol);
+                }
+            }
+        }
+        for (String metricCode : allMetricCodes) {
+            EnrichedQueryDSL.SelectColumn mCol = metricColsByAlias.get(metricCode);
+            if (mCol != null) {
+                EnrichedQueryDSL.SelectColumn outCol = new EnrichedQueryDSL.SelectColumn();
+                outCol.setExpression(mCol.getAlias());
+                outCol.setAlias(mCol.getAlias());
+                outCol.setMetric(true);
+                combinedSelectCols.add(outCol);
+            }
+        }
+        composite.setDrillAcrossSharedDimensionAliases(sharedDimAliases);
+        composite.setSelectColumns(combinedSelectCols);
+        composite.setJoins(List.of());
+        composite.setWhereConditions(List.of());
+        composite.setGroupBy(List.of());
+        composite.setHavingConditions(List.of());
+        composite.setLimit(resolveLimit(semanticDSL));
+        composite.setOffset(resolveOffset(semanticDSL));
+
+        if (Boolean.TRUE.equals(semanticDSL.getFillMissingBuckets())) {
+            if (composite.getTimeBucket() == null) {
+                throw new DataAgentException("fillMissingBuckets=true 必须配合 timeDimension 使用");
+            }
+            composite.setFillMissingBuckets(true);
+        }
+
+        List<EnrichedQueryDSL.OrderByColumn> outerOrders = enrichDrillAcrossOrderBy(
+                semanticDSL.getOrderBy(), combinedSelectCols,
+                semanticDSL.getTimeDimension(), composite.getTimeBucket());
+        composite.setOrderBy(outerOrders);
+
+        composite.setWindowRank(enrichWindowRank(
+                semanticDSL.getWindowRank(), semanticDSL, combinedSelectCols, composite.getTimeBucket()));
+
+        log.info("━━━ DSL Enricher Drill-Across 完成: branches={}, sharedDims={}, metrics={} ━━━",
+                branches.size(), sharedDimAliases.size(), metricColsByAlias.size());
+        return composite;
+    }
+
+    private List<SemanticFilter> selectFiltersForBranch(
+            List<SemanticFilter> filters, String branchEntity, Set<String> allBranchEntities) {
+        if (filters == null || filters.isEmpty()) {
+            return null;
+        }
+        List<SemanticFilter> selected = new ArrayList<>();
+        for (SemanticFilter f : filters) {
+            if (f == null) {
+                continue;
+            }
+            if (!f.isGroup()) {
+                String explicitOwner = extractExplicitEntityPrefix(f.resolveTargetCode());
+                if (explicitOwner != null && allBranchEntities.contains(explicitOwner)
+                        && !explicitOwner.equals(branchEntity)) {
+                    continue;
+                }
+            }
+            selected.add(f);
+        }
+        return selected;
+    }
+
+    private String extractExplicitEntityPrefix(String targetCode) {
+        if (targetCode == null) {
+            return null;
+        }
+        int dot = targetCode.indexOf('.');
+        return (dot > 0 && dot < targetCode.length() - 1) ? targetCode.substring(0, dot).trim() : null;
+    }
+
+    private List<String> selectPresetFiltersForBranch(
+            List<String> presetCodes, String branchEntity, Set<String> allBranchEntities, DslCandidate candidate) {
+        if (presetCodes == null || presetCodes.isEmpty()) {
+            return null;
+        }
+        List<String> selected = new ArrayList<>();
+        for (String code : presetCodes) {
+            if (code == null || code.isBlank()) {
+                continue;
+            }
+            DslFilter filter = findNamedFilter(code.trim(), candidate);
+            if (filter != null && filter.getEntityCode() != null && !filter.getEntityCode().isBlank()
+                    && allBranchEntities.contains(filter.getEntityCode().trim())
+                    && !branchEntity.equals(filter.getEntityCode().trim())) {
+                continue;
+            }
+            selected.add(code.trim());
+        }
+        return selected;
+    }
+
+    private List<SemanticHaving> selectHavingForBranch(
+            List<SemanticHaving> havings, String branchEntity, DslCandidate candidate) {
+        if (havings == null || havings.isEmpty()) {
+            return null;
+        }
+        List<SemanticHaving> selected = new ArrayList<>();
+        for (SemanticHaving h : havings) {
+            if (h == null || h.getMetric() == null || h.getMetric().isBlank()) {
+                continue;
+            }
+            DslMetric metric = findMetric(h.getMetric().trim(), candidate);
+            if (metric != null && branchEntity.equals(metric.getEntityCode())) {
+                selected.add(h);
+            }
+        }
+        return selected;
+    }
+
+    private List<EnrichedQueryDSL.OrderByColumn> enrichDrillAcrossOrderBy(
+            List<SemanticOrderBy> orderBys,
+            List<EnrichedQueryDSL.SelectColumn> combinedSelectCols,
+            SemanticTimeDimension timeDimension,
+            EnrichedQueryDSL.TimeBucket timeBucket) {
+        if (orderBys == null || orderBys.isEmpty()) {
+            return List.of();
+        }
+        List<EnrichedQueryDSL.OrderByColumn> result = new ArrayList<>();
+        for (SemanticOrderBy order : orderBys) {
+            if (order == null || order.getField() == null || order.getField().isBlank()) {
+                continue;
+            }
+            String alias = resolveOutputAlias(order.getField().trim(), combinedSelectCols, timeDimension, timeBucket);
+            if (alias == null) {
+                throw new DataAgentException("跨实体查询 ORDER BY 字段不在输出列中: " + order.getField());
+            }
+            EnrichedQueryDSL.OrderByColumn col = new EnrichedQueryDSL.OrderByColumn();
+            col.setExpression(alias);
+            col.setDirection("ASC".equalsIgnoreCase(
+                    order.getDirection() == null ? "" : order.getDirection().trim()) ? "ASC" : "DESC");
+            result.add(col);
+        }
+        return result;
+    }
+
+    private EnrichedQueryDSL enrichSingleEntity(SemanticQueryDSL semanticDSL,
+                                                DslCandidate safeCandidate,
+                                                Map<String, String> safeUserCtx) {
         EnrichedQueryDSL enriched = new EnrichedQueryDSL();
         enriched.setLimit(resolveLimit(semanticDSL));
+        enriched.setOffset(resolveOffset(semanticDSL));
 
         List<String> metricCodes = semanticDSL.resolveMetrics();
         DslEntity mainEntity = resolveMainEntity(semanticDSL, metricCodes, safeCandidate);
@@ -97,6 +343,7 @@ public class SemanticDslEnricher {
         List<String> groupBy = new ArrayList<>();
         Set<String> joinedEntities = new LinkedHashSet<>();
         joinedEntities.add(mainEntity.getEntityCode());
+        Map<String, String> entityTableAliases = new HashMap<>();
 
         List<DslMetric> selectedMetrics = new ArrayList<>();
         Set<String> unrewritableMetricFilters = new LinkedHashSet<>();
@@ -114,6 +361,7 @@ public class SemanticDslEnricher {
                 EnrichedQueryDSL.SelectColumn col = new EnrichedQueryDSL.SelectColumn();
                 col.setExpression(built.expression());
                 col.setAlias(metric.getMetricCode());
+                col.setMetric(true);
                 selectColumns.add(col);
             }
         }
@@ -136,7 +384,7 @@ public class SemanticDslEnricher {
 
         for (DslMetric metric : selectedMetrics) {
             ensureMetricDependencyJoins(metric, mainEntity, safeCandidate,
-                    joins, joinedEntities, fanOutSensitive);
+                    joins, joinedEntities, entityTableAliases, fanOutSensitive);
         }
 
         if (semanticDSL.getDimensions() != null) {
@@ -146,8 +394,8 @@ public class SemanticDslEnricher {
                     continue;
                 }
                 ensureJoinsForEntity(dim.getEntityCode(), mainEntity, safeCandidate,
-                        joins, joinedEntities, fanOutSensitive);
-                String qualifiedCol = qualifyDimensionColumn(dim, safeCandidate);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                String qualifiedCol = qualifyDimensionColumn(dim, safeCandidate, entityTableAliases);
                 EnrichedQueryDSL.SelectColumn col = new EnrichedQueryDSL.SelectColumn();
                 col.setExpression(qualifiedCol);
                 col.setAlias(dim.getDimensionCode());
@@ -161,7 +409,7 @@ public class SemanticDslEnricher {
         Map<String, List<DslAttribute>> attributeCache = new HashMap<>();
         EnrichedQueryDSL.TimeBucket timeBucket = enrichTimeBucket(
                 semanticDSL.getTimeDimension(), mainEntity, safeCandidate,
-                joins, joinedEntities, attributeCache, fanOutSensitive);
+                joins, joinedEntities, entityTableAliases, attributeCache, fanOutSensitive);
         enriched.setTimeBucket(timeBucket);
 
         if (semanticDSL.getAttributes() != null) {
@@ -177,8 +425,8 @@ public class SemanticDslEnricher {
                     continue;
                 }
                 ensureJoinsForEntity(attr.getEntityCode(), mainEntity, safeCandidate,
-                        joins, joinedEntities, fanOutSensitive);
-                String qualifiedCol = qualifyAttributeColumn(attr, mainEntity, safeCandidate);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                String qualifiedCol = qualifyAttributeColumn(attr, mainEntity, safeCandidate, entityTableAliases);
                 EnrichedQueryDSL.SelectColumn col = new EnrichedQueryDSL.SelectColumn();
                 col.setExpression(qualifiedCol);
                 col.setAlias(attr.getAttributeCode());
@@ -191,40 +439,55 @@ public class SemanticDslEnricher {
 
         if (!isAggregateQuery && selectColumns.isEmpty() && timeBucket == null) {
             appendDefaultDetailColumns(
-                    mainEntity, safeCandidate, attributeCache, selectColumns);
+                    mainEntity, safeCandidate, attributeCache, selectColumns, entityTableAliases);
         }
         enriched.setGroupBy(groupBy);
 
         enrichFilters(semanticDSL, mainEntity, safeCandidate, joins,
-                joinedEntities, whereConditions, attributeCache, fanOutSensitive);
+                joinedEntities, entityTableAliases, whereConditions, attributeCache, fanOutSensitive);
 
         TimeRangeEnrichResult timeRangeResult = enrichTimeRange(
                 semanticDSL.getTimeRange(), mainEntity, safeCandidate,
-                joins, joinedEntities, whereConditions, attributeCache, fanOutSensitive);
+                joins, joinedEntities, entityTableAliases, whereConditions, attributeCache, fanOutSensitive);
+
+        if (timeBucket != null && timeRangeResult != null) {
+            timeBucket.setRangeStart(java.sql.Date.valueOf(timeRangeResult.bounds().startInclusive()));
+            timeBucket.setRangeEnd(java.sql.Date.valueOf(timeRangeResult.bounds().endExclusive()));
+        }
+
+        if (Boolean.TRUE.equals(semanticDSL.getFillMissingBuckets())) {
+            if (timeBucket == null) {
+                throw new DataAgentException("fillMissingBuckets=true 必须配合 timeDimension 使用");
+            }
+            enriched.setFillMissingBuckets(true);
+        }
 
         enrichPresetFilters(semanticDSL.getPresetFilters(), mainEntity, safeCandidate,
-                joins, joinedEntities, whereConditions, fanOutSensitive);
+                joins, joinedEntities, entityTableAliases, whereConditions, fanOutSensitive);
 
         List<EnrichedQueryDSL.WhereColumn> havingConditions =
                 enrichHaving(semanticDSL.getHaving(), mainEntity, safeCandidate,
-                        joins, joinedEntities, fanOutSensitive);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
         enriched.setHavingConditions(havingConditions);
 
         List<EnrichedQueryDSL.OrderByColumn> orderByColumns = enrichOrderBy(
                 semanticDSL.getOrderBy(), metricCodes, isAggregateQuery,
                 groupBy, semanticDSL.getTimeDimension(), timeBucket,
-                mainEntity, safeCandidate, joins, joinedEntities, attributeCache, fanOutSensitive);
+                mainEntity, safeCandidate, joins, joinedEntities, entityTableAliases, attributeCache, fanOutSensitive);
         enriched.setOrderBy(orderByColumns);
 
         appendSystemFiltersForJoinedEntities(
-                joinedEntities, safeCandidate, whereConditions);
+                joinedEntities, entityTableAliases, safeCandidate, whereConditions);
 
         appendRowPermissionFiltersForJoinedEntities(
-                joinedEntities, safeCandidate, safeUserCtx, whereConditions);
+                joinedEntities, entityTableAliases, safeCandidate, safeUserCtx, whereConditions);
 
         enriched.setComparison(enrichComparison(
                 semanticDSL.getComparison(), metricCodes, semanticDSL.getDimensions(),
                 timeBucket, timeRangeResult));
+
+        enriched.setWindowRank(enrichWindowRank(
+                semanticDSL.getWindowRank(), semanticDSL, selectColumns, timeBucket));
 
         enriched.setSelectColumns(selectColumns);
         enriched.setJoins(joins);
@@ -249,6 +512,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             List<EnrichedQueryDSL.WhereColumn> whereConditions,
             Map<String, List<DslAttribute>> attributeCache,
             boolean fanOutSensitive) {
@@ -275,8 +539,8 @@ public class SemanticDslEnricher {
             DslDimension dim = field.contains(".") ? null : findDimension(field, candidate);
             if (dim != null) {
                 ensureJoinsForEntity(dim.getEntityCode(), mainEntity, candidate,
-                        joins, joinedEntities, fanOutSensitive);
-                qualifiedCol = qualifyDimensionColumn(dim, candidate);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                qualifiedCol = qualifyDimensionColumn(dim, candidate, entityTableAliases);
             } else {
                 DslAttribute attr = findAttribute(
                         field, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
@@ -284,8 +548,8 @@ public class SemanticDslEnricher {
                     throw new DataAgentException("timeRange.field 不存在: " + field);
                 }
                 ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
-                        joins, joinedEntities, fanOutSensitive);
-                qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases);
             }
         }
 
@@ -367,11 +631,117 @@ public class SemanticDslEnricher {
         return MAX_LIMIT;
     }
 
+    private Integer resolveOffset(SemanticQueryDSL dsl) {
+        if (dsl.getOffset() == null) {
+            return null;
+        }
+        if (dsl.getOffset() < 0) {
+            throw new DataAgentException("offset 不能小于 0");
+        }
+        return dsl.getOffset();
+    }
+
+    private EnrichedQueryDSL.EnrichedWindowRank enrichWindowRank(
+            SemanticWindowRank wr,
+            SemanticQueryDSL semanticDSL,
+            List<EnrichedQueryDSL.SelectColumn> selectColumns,
+            EnrichedQueryDSL.TimeBucket timeBucket) {
+        if (wr == null) {
+            return null;
+        }
+        String fn = wr.resolvedRankFunction();
+        if (!SemanticWindowRank.SUPPORTED_RANK_FUNCTIONS.contains(fn)) {
+            throw new DataAgentException("不支持的窗口排名函数: " + wr.getRankFunction());
+        }
+        String rankAlias = wr.resolvedRankAlias();
+        if (!rankAlias.matches(SAFE_ALIAS_REGEX)) {
+            throw new DataAgentException("windowRank.rankAlias 非法标识符: " + rankAlias);
+        }
+        if (wr.getTopN() == null || wr.getTopN() <= 0) {
+            throw new DataAgentException("windowRank.topN 必须大于 0");
+        }
+        if (wr.getOrderBy() == null || wr.getOrderBy().isEmpty()) {
+            throw new DataAgentException("windowRank.orderBy 不能为空");
+        }
+
+        List<String> partitionAliases = new ArrayList<>();
+        if (wr.getPartitionBy() != null) {
+            for (String p : wr.getPartitionBy()) {
+                if (p == null || p.isBlank()) {
+                    continue;
+                }
+                String resolved = resolveOutputAlias(
+                        p.trim(), selectColumns, semanticDSL.getTimeDimension(), timeBucket);
+                if (resolved == null) {
+                    throw new DataAgentException("windowRank.partitionBy 字段不在查询输出列中: " + p);
+                }
+                partitionAliases.add(resolved);
+            }
+        }
+
+        List<EnrichedQueryDSL.OrderByColumn> rankOrders = new ArrayList<>();
+        for (SemanticOrderBy o : wr.getOrderBy()) {
+            if (o == null || o.getField() == null || o.getField().isBlank()) {
+                continue;
+            }
+            String resolved = resolveOutputAlias(
+                    o.getField().trim(), selectColumns, semanticDSL.getTimeDimension(), timeBucket);
+            if (resolved == null) {
+                throw new DataAgentException("windowRank.orderBy 字段不在查询输出列中: " + o.getField());
+            }
+            EnrichedQueryDSL.OrderByColumn col = new EnrichedQueryDSL.OrderByColumn();
+            col.setExpression(resolved);
+            col.setDirection("ASC".equalsIgnoreCase(
+                    o.getDirection() == null ? "" : o.getDirection().trim()) ? "ASC" : "DESC");
+            rankOrders.add(col);
+        }
+        if (rankOrders.isEmpty()) {
+            throw new DataAgentException("windowRank.orderBy 不能为空");
+        }
+
+        EnrichedQueryDSL.EnrichedWindowRank enrichedWr = new EnrichedQueryDSL.EnrichedWindowRank();
+        enrichedWr.setPartitionByAliases(partitionAliases);
+        enrichedWr.setOrderBy(rankOrders);
+        enrichedWr.setTopN(Math.min(wr.getTopN(), MAX_LIMIT));
+        enrichedWr.setRankFunction(fn);
+        enrichedWr.setRankAlias(rankAlias);
+        return enrichedWr;
+    }
+
+    private String resolveOutputAlias(
+            String fieldRef,
+            List<EnrichedQueryDSL.SelectColumn> selectColumns,
+            SemanticTimeDimension timeDimension,
+            EnrichedQueryDSL.TimeBucket timeBucket) {
+        if (fieldRef == null || fieldRef.isBlank()) {
+            return null;
+        }
+        if (timeBucket != null) {
+            if (fieldRef.equals(timeBucket.getAlias())
+                    || (timeDimension != null && fieldRef.equals(timeDimension.getField()))) {
+                return timeBucket.getAlias();
+            }
+        }
+        String bare = stripTablePrefix(fieldRef);
+        if (selectColumns != null) {
+            for (EnrichedQueryDSL.SelectColumn col : selectColumns) {
+                if (col == null || col.getAlias() == null) {
+                    continue;
+                }
+                if (fieldRef.equals(col.getAlias()) || bare.equals(col.getAlias())) {
+                    return col.getAlias();
+                }
+            }
+        }
+        return null;
+    }
+
     private void appendDefaultDetailColumns(
             DslEntity mainEntity,
             DslCandidate candidate,
             Map<String, List<DslAttribute>> attributeCache,
-            List<EnrichedQueryDSL.SelectColumn> selectColumns) {
+            List<EnrichedQueryDSL.SelectColumn> selectColumns,
+            Map<String, String> entityTableAliases) {
         List<DslAttribute> attrs = loadEntityAttributes(
                 mainEntity.getEntityCode(), candidate, attributeCache);
         int count = 0;
@@ -383,7 +753,7 @@ public class SemanticDslEnricher {
                 continue;
             }
             EnrichedQueryDSL.SelectColumn col = new EnrichedQueryDSL.SelectColumn();
-            col.setExpression(qualifyAttributeColumn(attr, mainEntity, candidate));
+            col.setExpression(qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases));
             col.setAlias(attr.getAttributeCode());
             selectColumns.add(col);
             count++;
@@ -399,6 +769,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             List<EnrichedQueryDSL.WhereColumn> whereConditions,
             Map<String, List<DslAttribute>> attributeCache,
             boolean fanOutSensitive) {
@@ -406,18 +777,20 @@ public class SemanticDslEnricher {
             return;
         }
         Map<String, List<SemanticFilter>> eqGrouped = new LinkedHashMap<>();
-        List<SemanticFilter> nonEqFilters = new ArrayList<>();
+        List<SemanticFilter> otherFilters = new ArrayList<>();
 
         for (SemanticFilter filter : semanticDSL.getFilters()) {
             if (filter == null) {
                 continue;
             }
-            if ("EQ".equals(filter.resolvedOperator())) {
+            if (filter.isGroup()) {
+                otherFilters.add(filter);
+            } else if ("EQ".equals(filter.resolvedOperator())) {
                 String key = (filter.isAttributeFilter() ? "attr:" : "dim:")
                         + filter.resolveTargetCode();
                 eqGrouped.computeIfAbsent(key, k -> new ArrayList<>()).add(filter);
             } else {
-                nonEqFilters.add(filter);
+                otherFilters.add(filter);
             }
         }
 
@@ -429,7 +802,8 @@ public class SemanticDslEnricher {
                 continue;
             }
             ensureJoinsForEntity(target.entityCode(), mainEntity, candidate,
-                    joins, joinedEntities, fanOutSensitive);
+                    joins, joinedEntities, entityTableAliases, fanOutSensitive);
+            String qualifiedCol = qualifyFilterTarget(target, mainEntity, candidate, entityTableAliases);
 
             List<Object> params = new ArrayList<>();
             for (SemanticFilter filter : filters) {
@@ -441,37 +815,109 @@ public class SemanticDslEnricher {
             }
             EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
             if (params.size() == 1) {
-                where.setExpression(target.qualifiedColumn() + " = ?");
+                where.setExpression(qualifiedCol + " = ?");
             } else {
                 String placeholders = String.join(", ",
                         Collections.nCopies(params.size(), "?"));
-                where.setExpression(target.qualifiedColumn() + " IN (" + placeholders + ")");
+                where.setExpression(qualifiedCol + " IN (" + placeholders + ")");
             }
             where.setParameters(params);
             where.setSystemFilter(false);
             whereConditions.add(where);
         }
 
-        for (SemanticFilter filter : nonEqFilters) {
-            FilterTarget target = resolveFilterTarget(
-                    filter, mainEntity, joinedEntities, candidate, attributeCache);
-            if (target == null) {
-                continue;
-            }
-            ensureJoinsForEntity(target.entityCode(), mainEntity, candidate,
-                    joins, joinedEntities, fanOutSensitive);
-            EnrichedQueryDSL.WhereColumn where =
-                    buildNonEqWhere(filter, target, candidate);
+        for (SemanticFilter filter : otherFilters) {
+            EnrichedQueryDSL.WhereColumn where = filter.isGroup()
+                    ? enrichFilterGroup(filter, mainEntity, candidate, joins,
+                    joinedEntities, entityTableAliases, attributeCache, fanOutSensitive, 0)
+                    : enrichSingleLeafFilter(filter, mainEntity, candidate, joins,
+                    joinedEntities, entityTableAliases, attributeCache, fanOutSensitive);
             if (where != null) {
                 whereConditions.add(where);
             }
         }
     }
 
+    private EnrichedQueryDSL.WhereColumn enrichFilterGroup(
+            SemanticFilter group,
+            DslEntity mainEntity,
+            DslCandidate candidate,
+            List<EnrichedQueryDSL.EnrichedJoin> joins,
+            Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
+            Map<String, List<DslAttribute>> attributeCache,
+            boolean fanOutSensitive,
+            int depth) {
+        if (depth > MAX_FILTER_NESTING_DEPTH) {
+            throw new DataAgentException("过滤条件嵌套层级过深（最多支持 " + MAX_FILTER_NESTING_DEPTH + " 层）");
+        }
+        String logic = group.resolvedLogic();
+        if (!SemanticFilter.VALID_LOGICS.contains(logic)) {
+            throw new DataAgentException("不支持的逻辑组合符: " + group.getLogic());
+        }
+        List<String> childExprs = new ArrayList<>();
+        List<Object> childParams = new ArrayList<>();
+        for (SemanticFilter child : group.getChildren()) {
+            if (child == null) {
+                continue;
+            }
+            EnrichedQueryDSL.WhereColumn compiled = child.isGroup()
+                    ? enrichFilterGroup(child, mainEntity, candidate, joins,
+                    joinedEntities, entityTableAliases, attributeCache, fanOutSensitive, depth + 1)
+                    : enrichSingleLeafFilter(child, mainEntity, candidate, joins,
+                    joinedEntities, entityTableAliases, attributeCache, fanOutSensitive);
+            if (compiled == null || compiled.getExpression() == null || compiled.getExpression().isBlank()) {
+                continue;
+            }
+            childExprs.add(compiled.getExpression());
+            if (compiled.getParameters() != null && !compiled.getParameters().isEmpty()) {
+                childParams.addAll(compiled.getParameters());
+            }
+        }
+        if (childExprs.isEmpty()) {
+            return null;
+        }
+        EnrichedQueryDSL.WhereColumn combined = new EnrichedQueryDSL.WhereColumn();
+        combined.setExpression("(" + String.join(" " + logic + " ", childExprs) + ")");
+        combined.setParameters(childParams.isEmpty() ? null : childParams);
+        combined.setSystemFilter(false);
+        return combined;
+    }
+
+    private EnrichedQueryDSL.WhereColumn enrichSingleLeafFilter(
+            SemanticFilter filter,
+            DslEntity mainEntity,
+            DslCandidate candidate,
+            List<EnrichedQueryDSL.EnrichedJoin> joins,
+            Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
+            Map<String, List<DslAttribute>> attributeCache,
+            boolean fanOutSensitive) {
+        FilterTarget target = resolveFilterTarget(
+                filter, mainEntity, joinedEntities, candidate, attributeCache);
+        if (target == null) {
+            return null;
+        }
+        ensureJoinsForEntity(target.entityCode(), mainEntity, candidate,
+                joins, joinedEntities, entityTableAliases, fanOutSensitive);
+        String qualifiedCol = qualifyFilterTarget(target, mainEntity, candidate, entityTableAliases);
+        if ("EQ".equals(filter.resolvedOperator())) {
+            String rawVal = filter.getValue();
+            String physicalVal = target.isDimension()
+                    ? resolvePhysicalValue(target.code(), rawVal, candidate)
+                    : rawVal;
+            EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
+            where.setExpression(qualifiedCol + " = ?");
+            where.setParameters(List.of(SqlParameterCoercer.coerce(physicalVal, target.dataType())));
+            where.setSystemFilter(false);
+            return where;
+        }
+        return buildNonEqWhere(filter, target, qualifiedCol, candidate);
+    }
+
     private EnrichedQueryDSL.WhereColumn buildNonEqWhere(
-            SemanticFilter filter, FilterTarget target, DslCandidate candidate) {
+            SemanticFilter filter, FilterTarget target, String col, DslCandidate candidate) {
         String op = filter.resolvedOperator();
-        String col = target.qualifiedColumn();
         EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
         where.setSystemFilter(false);
 
@@ -518,11 +964,17 @@ public class SemanticDslEnricher {
             }
             case "LIKE" -> {
                 String raw = filter.getValue() == null ? "" : filter.getValue().trim();
-                String pattern = (raw.contains("%") || raw.contains("_"))
-                        ? raw
-                        : "%" + raw + "%";
-                where.setExpression(col + " LIKE ?");
-                where.setParameters(List.of(pattern));
+                if (raw.contains("%")) {
+                    where.setExpression(col + " LIKE ?");
+                    where.setParameters(List.of(raw));
+                } else if (raw.contains("_") || raw.contains("\\")) {
+                    String escaped = raw.replace("\\", "\\\\").replace("_", "\\_");
+                    where.setExpression(col + " LIKE ? ESCAPE '\\'");
+                    where.setParameters(List.of("%" + escaped + "%"));
+                } else {
+                    where.setExpression(col + " LIKE ?");
+                    where.setParameters(List.of("%" + raw + "%"));
+                }
             }
             default -> {
                 log.warn("忽略不支持的过滤操作符: {}", op);
@@ -560,10 +1012,9 @@ public class SemanticDslEnricher {
         if (!filter.isAttributeFilter() && !code.contains(".")) {
             DslDimension dim = findDimension(code, candidate);
             if (dim != null) {
-                String col = qualifyDimensionColumn(dim, candidate);
                 String dataType = resolveDimensionDataType(dim, candidate, attributeCache);
                 return new FilterTarget(true, dim.getDimensionCode(),
-                        dim.getEntityCode(), col, dataType);
+                        dim.getEntityCode(), dim.getPhysicalColumn(), dataType);
             }
         }
         String attrCode = (filter.getAttribute() != null && !filter.getAttribute().isBlank())
@@ -572,19 +1023,28 @@ public class SemanticDslEnricher {
         DslAttribute attr = findAttribute(
                 attrCode, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
         if (attr != null) {
-            String col = qualifyAttributeColumn(attr, mainEntity, candidate);
             return new FilterTarget(false, attr.getAttributeCode(),
-                    attr.getEntityCode(), col, attr.getDataType());
+                    attr.getEntityCode(), attr.getPhysicalColumn(), attr.getDataType());
         }
         log.warn("过滤目标不在元数据中: {}", code);
         return null;
+    }
+
+    private String qualifyFilterTarget(
+            FilterTarget target,
+            DslEntity mainEntity,
+            DslCandidate candidate,
+            Map<String, String> entityTableAliases) {
+        DslEntity known = (mainEntity != null && mainEntity.getEntityCode().equals(target.entityCode()))
+                ? mainEntity : null;
+        return qualifyRawColumn(target.rawColumn(), target.entityCode(), known, candidate, entityTableAliases);
     }
 
     private record FilterTarget(
             boolean isDimension,
             String code,
             String entityCode,
-            String qualifiedColumn,
+            String rawColumn,
             String dataType) {
     }
 
@@ -594,6 +1054,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             Map<String, List<DslAttribute>> attributeCache,
             boolean fanOutSensitive) {
         if (td == null) {
@@ -611,30 +1072,26 @@ public class SemanticDslEnricher {
         } else {
             throw new DataAgentException("timeDimension.field 不能为空（主实体也未配置 default_time_column）");
         }
-        String physicalCol = null;
-        String targetEntity = null;
-        if (!field.contains(".")) {
-            DslDimension dim = findDimension(field, candidate);
-            if (dim != null) {
-                targetEntity = dim.getEntityCode();
-                physicalCol = qualifyDimensionColumn(dim, candidate);
-            }
-        }
-        if (physicalCol == null) {
+        DslDimension dim = !field.contains(".") ? findDimension(field, candidate) : null;
+        String physicalCol;
+        if (dim != null) {
+            ensureJoinsForEntity(dim.getEntityCode(), mainEntity, candidate,
+                    joins, joinedEntities, entityTableAliases, fanOutSensitive);
+            physicalCol = qualifyDimensionColumn(dim, candidate, entityTableAliases);
+        } else {
             DslAttribute attr = findAttribute(
                     field, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
             if (attr != null) {
-                targetEntity = attr.getEntityCode();
-                physicalCol = qualifyAttributeColumn(attr, mainEntity, candidate);
+                ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                physicalCol = qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases);
             } else if (mainEntity.getDefaultTimeColumn() != null
                     && field.equals(mainEntity.getDefaultTimeColumn().trim())) {
-                targetEntity = mainEntity.getEntityCode();
-                physicalCol = qualifyRawColumn(field, mainEntity.getEntityCode(), mainEntity, candidate);
+                physicalCol = qualifyRawColumn(field, mainEntity.getEntityCode(), mainEntity, candidate, entityTableAliases);
             } else {
                 throw new DataAgentException("timeDimension.field 不存在: " + field);
             }
         }
-        ensureJoinsForEntity(targetEntity, mainEntity, candidate, joins, joinedEntities, fanOutSensitive);
 
         EnrichedQueryDSL.TimeBucket bucket = new EnrichedQueryDSL.TimeBucket();
         bucket.setPhysicalColumn(physicalCol);
@@ -649,6 +1106,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             boolean fanOutSensitive) {
         if (havings == null || havings.isEmpty()) {
             return List.of();
@@ -668,7 +1126,8 @@ public class SemanticDslEnricher {
                         + "]属于实体[" + metric.getEntityCode()
                         + "]，与主实体[" + mainEntity.getEntityCode() + "]不一致");
             }
-            ensureMetricDependencyJoins(metric, mainEntity, candidate, joins, joinedEntities, fanOutSensitive);
+            ensureMetricDependencyJoins(metric, mainEntity, candidate,
+                    joins, joinedEntities, entityTableAliases, fanOutSensitive);
 
             String op = h.getOperator() == null
                     ? "GT"
@@ -700,6 +1159,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             Map<String, List<DslAttribute>> attributeCache,
             boolean fanOutSensitive) {
         if (orderBys == null || orderBys.isEmpty()) {
@@ -733,14 +1193,18 @@ public class SemanticDslEnricher {
             if (!field.contains(".")) {
                 DslDimension dim = findDimension(field, candidate);
                 if (dim != null) {
-                    String qualifiedCol = qualifyDimensionColumn(dim, candidate);
-                    if (isAggregateQuery && !groupByColumns.contains(qualifiedCol)) {
-                        throw new DataAgentException("聚合查询的 ORDER BY 字段[" + field
-                                + "]不在已选指标或 GROUP BY 维度中");
+                    if (isAggregateQuery) {
+                        String qualifiedCol = qualifyDimensionColumn(dim, candidate, entityTableAliases);
+                        if (!groupByColumns.contains(qualifiedCol)) {
+                            throw new DataAgentException("聚合查询的 ORDER BY 字段[" + field
+                                    + "]不在已选指标或 GROUP BY 维度中");
+                        }
+                        col.setExpression(qualifiedCol);
+                    } else {
+                        ensureJoinsForEntity(dim.getEntityCode(), mainEntity, candidate,
+                                joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                        col.setExpression(qualifyDimensionColumn(dim, candidate, entityTableAliases));
                     }
-                    ensureJoinsForEntity(dim.getEntityCode(), mainEntity, candidate,
-                            joins, joinedEntities, fanOutSensitive);
-                    col.setExpression(qualifiedCol);
                     result.add(col);
                     continue;
                 }
@@ -748,14 +1212,18 @@ public class SemanticDslEnricher {
             DslAttribute attr = findAttribute(
                     field, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
             if (attr != null) {
-                String qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate);
-                if (isAggregateQuery && !groupByColumns.contains(qualifiedCol)) {
-                    throw new DataAgentException("聚合查询的 ORDER BY 字段[" + field
-                            + "]不在已选指标或 GROUP BY 维度中");
+                if (isAggregateQuery) {
+                    String qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases);
+                    if (!groupByColumns.contains(qualifiedCol)) {
+                        throw new DataAgentException("聚合查询的 ORDER BY 字段[" + field
+                                + "]不在已选指标或 GROUP BY 维度中");
+                    }
+                    col.setExpression(qualifiedCol);
+                } else {
+                    ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
+                            joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                    col.setExpression(qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases));
                 }
-                ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
-                        joins, joinedEntities, fanOutSensitive);
-                col.setExpression(qualifiedCol);
                 result.add(col);
                 continue;
             }
@@ -782,6 +1250,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             boolean fanOutSensitive) {
         Set<String> depEntities = new LinkedHashSet<>();
 
@@ -801,7 +1270,7 @@ public class SemanticDslEnricher {
         for (String depEntity : depEntities) {
             if (!depEntity.equals(mainEntity.getEntityCode())) {
                 ensureJoinsForEntity(depEntity, mainEntity, candidate,
-                        joins, joinedEntities, fanOutSensitive);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
             }
         }
     }
@@ -859,6 +1328,7 @@ public class SemanticDslEnricher {
             DslCandidate candidate,
             List<EnrichedQueryDSL.EnrichedJoin> joins,
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             List<EnrichedQueryDSL.WhereColumn> whereConditions,
             boolean fanOutSensitive) {
         if (presetFilterCodes == null || presetFilterCodes.isEmpty()) {
@@ -884,12 +1354,15 @@ public class SemanticDslEnricher {
             if (expr == null || expr.isBlank()) {
                 continue;
             }
+            String rewrittenExpr = expr.trim();
             if (filter.getEntityCode() != null && !filter.getEntityCode().isBlank()) {
                 ensureJoinsForEntity(filter.getEntityCode(), mainEntity, candidate,
-                        joins, joinedEntities, fanOutSensitive);
+                        joins, joinedEntities, entityTableAliases, fanOutSensitive);
+                rewrittenExpr = rewriteExpressionWithEntityAlias(
+                        rewrittenExpr, filter.getEntityCode(), entityTableAliases, candidate);
             }
             EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
-            where.setExpression("(" + expr.trim() + ")");
+            where.setExpression("(" + rewrittenExpr + ")");
             where.setSystemFilter(false);
             whereConditions.add(where);
         }
@@ -908,6 +1381,7 @@ public class SemanticDslEnricher {
 
     private void appendSystemFiltersForJoinedEntities(
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             DslCandidate candidate,
             List<EnrichedQueryDSL.WhereColumn> whereConditions) {
         Set<String> seenExprs = new HashSet<>();
@@ -931,12 +1405,14 @@ public class SemanticDslEnricher {
                     log.info("跳过无意义系统过滤: {}", expr);
                     continue;
                 }
-                String normalized = expr.trim().replaceAll("\\s+", " ");
+                String rewritten = rewriteExpressionWithEntityAlias(
+                        expr.trim(), entityCode, entityTableAliases, candidate);
+                String normalized = rewritten.replaceAll("\\s+", " ");
                 if (!seenExprs.add(normalized)) {
                     continue;
                 }
                 EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
-                where.setExpression(expr.trim());
+                where.setExpression(rewritten);
                 where.setSystemFilter(true);
                 whereConditions.add(where);
             }
@@ -949,10 +1425,11 @@ public class SemanticDslEnricher {
      */
     private void appendRowPermissionFiltersForJoinedEntities(
             Set<String> joinedEntities,
+            Map<String, String> entityTableAliases,
             DslCandidate candidate,
             Map<String, String> userContext,
             List<EnrichedQueryDSL.WhereColumn> whereConditions) {
-        Set<String> seenCodes = new HashSet<>();
+        Set<String> seenKeys = new HashSet<>();
         for (String entityCode : joinedEntities) {
             List<DslFilter> rlsFilters = collectCandidateRowPermissionFilters(entityCode, candidate);
             if (rlsFilters.isEmpty()) {
@@ -969,11 +1446,13 @@ public class SemanticDslEnricher {
                 if (expr == null || expr.isBlank()) {
                     continue;
                 }
-                String dedupKey = rls.getFilterCode() != null ? rls.getFilterCode() : expr.trim();
-                if (!seenCodes.add(dedupKey)) {
+                String rewritten = rewriteExpressionWithEntityAlias(
+                        expr.trim(), entityCode, entityTableAliases, candidate);
+                String dedupKey = entityCode + "|" + (rls.getFilterCode() != null ? rls.getFilterCode() : rewritten);
+                if (!seenKeys.add(dedupKey)) {
                     continue;
                 }
-                Matcher matcher = USER_PARAM_PATTERN.matcher(expr.trim());
+                Matcher matcher = USER_PARAM_PATTERN.matcher(rewritten);
                 StringBuilder sqlExpr = new StringBuilder();
                 List<Object> params = new ArrayList<>();
                 while (matcher.find()) {
@@ -995,6 +1474,36 @@ public class SemanticDslEnricher {
                 whereConditions.add(where);
             }
         }
+    }
+
+    private String rewriteExpressionWithEntityAlias(
+            String expr,
+            String entityCode,
+            Map<String, String> entityTableAliases,
+            DslCandidate candidate) {
+        if (expr == null || entityCode == null || entityTableAliases == null) {
+            return expr;
+        }
+        String alias = entityTableAliases.get(entityCode);
+        if (alias == null || alias.isBlank()) {
+            return expr;
+        }
+        DslEntity entity = findEntity(entityCode, candidate);
+        if (entity == null) {
+            entity = metaDataService.getEntityByCode(entityCode);
+        }
+        if (entity == null || entity.getPhysicalTable() == null || entity.getPhysicalTable().isBlank()) {
+            return expr;
+        }
+        String physTable = entity.getPhysicalTable().trim();
+        String out = expr.replaceAll("(?<![a-zA-Z0-9_])" + Pattern.quote(physTable) + "\\.",
+                Matcher.quoteReplacement(alias + "."));
+        String bareTable = stripTablePrefix(physTable);
+        if (bareTable != null && !bareTable.equals(physTable)) {
+            out = out.replaceAll("(?<![a-zA-Z0-9_.])" + Pattern.quote(bareTable) + "\\.",
+                    Matcher.quoteReplacement(alias + "."));
+        }
+        return out;
     }
 
     private List<DslFilter> collectCandidateSystemFilters(
@@ -1351,7 +1860,15 @@ public class SemanticDslEnricher {
         if (expression == null) {
             return false;
         }
-        return expression.toUpperCase(Locale.ROOT).matches(".*\\bIS\\s+NOT\\s+NULL\\s*$");
+        String s = expression.trim();
+        while (s.startsWith("(") && s.endsWith(")") && findMatchingParen(s, 0) == s.length() - 1) {
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        String upper = s.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        return "TRUE".equals(upper)
+                || upper.matches("^1\\s*=\\s*1$")
+                || upper.matches("^0\\s*=\\s*0$")
+                || upper.matches("^'1'\\s*=\\s*'1'$");
     }
 
     private DslEntity resolveMainEntity(
@@ -1387,6 +1904,7 @@ public class SemanticDslEnricher {
                                       DslCandidate candidate,
                                       List<EnrichedQueryDSL.EnrichedJoin> joins,
                                       Set<String> joinedEntities,
+                                      Map<String, String> entityTableAliases,
                                       boolean fanOutSensitive) {
         if (targetEntityCode == null
                 || targetEntityCode.equals(mainEntity.getEntityCode())
@@ -1448,7 +1966,11 @@ public class SemanticDslEnricher {
                 join.setJoinType(resolveDirectionalJoinType(relation, current));
                 join.setPhysicalTable(target.getPhysicalTable());
                 if (relation.getTableAlias() != null && !relation.getTableAlias().isBlank()) {
-                    join.setTableAlias(relation.getTableAlias().trim());
+                    String alias = relation.getTableAlias().trim();
+                    join.setTableAlias(alias);
+                    if (entityTableAliases != null) {
+                        entityTableAliases.put(next, alias);
+                    }
                 }
                 join.setOnCondition(relation.getJoinCondition());
                 join.setSourceRelation(relation);
@@ -1561,22 +2083,33 @@ public class SemanticDslEnricher {
         return trimmed + " JOIN";
     }
 
-    private String qualifyDimensionColumn(DslDimension dim, DslCandidate candidate) {
-        return qualifyRawColumn(dim.getPhysicalColumn(), dim.getEntityCode(), null, candidate);
+    private String qualifyDimensionColumn(
+            DslDimension dim, DslCandidate candidate, Map<String, String> entityTableAliases) {
+        return qualifyRawColumn(dim.getPhysicalColumn(), dim.getEntityCode(), null, candidate, entityTableAliases);
     }
 
     private String qualifyAttributeColumn(
-            DslAttribute attr, DslEntity mainEntity, DslCandidate candidate) {
+            DslAttribute attr, DslEntity mainEntity, DslCandidate candidate, Map<String, String> entityTableAliases) {
         DslEntity fallback = (mainEntity != null
                 && mainEntity.getEntityCode().equals(attr.getEntityCode()))
                 ? mainEntity : null;
-        return qualifyRawColumn(attr.getPhysicalColumn(), attr.getEntityCode(), fallback, candidate);
+        return qualifyRawColumn(attr.getPhysicalColumn(), attr.getEntityCode(), fallback, candidate, entityTableAliases);
     }
 
     private String qualifyRawColumn(
-            String col, String entityCode, DslEntity knownEntity, DslCandidate candidate) {
+            String col,
+            String entityCode,
+            DslEntity knownEntity,
+            DslCandidate candidate,
+            Map<String, String> entityTableAliases) {
         if (col == null) {
             return null;
+        }
+        String tableAlias = (entityCode != null && entityTableAliases != null)
+                ? entityTableAliases.get(entityCode)
+                : null;
+        if (tableAlias != null && !tableAlias.isBlank()) {
+            return tableAlias + "." + stripTablePrefix(col);
         }
         if (col.contains(".")) {
             return col;

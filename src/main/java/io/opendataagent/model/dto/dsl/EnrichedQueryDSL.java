@@ -20,7 +20,27 @@ public class EnrichedQueryDSL {
     private List<WhereColumn> havingConditions;
     private List<OrderByColumn> orderBy;
     private Integer limit;
+    private Integer offset;
+    private EnrichedWindowRank windowRank;
+    private boolean fillMissingBuckets;
+    private List<EnrichedQueryDSL> drillAcrossBranches;
+    /** Shared grouping dimension aliases (excluding timeBucket) across drillAcrossBranches */
+    private List<String> drillAcrossSharedDimensionAliases;
     private boolean detailQuery;
+
+    @Data
+    public static class EnrichedWindowRank {
+        /** Output column aliases to PARTITION BY (may include timeBucket alias, dimension/attribute aliases) */
+        private List<String> partitionByAliases;
+        /** Ordering columns (expressions are output column aliases on the inner CTE) */
+        private List<OrderByColumn> orderBy;
+        /** Maximum rank to retain (rank <= topN) */
+        private Integer topN;
+        /** ROW_NUMBER | RANK | DENSE_RANK */
+        private String rankFunction;
+        /** Output alias for rank column (defaults to "rn") */
+        private String rankAlias;
+    }
 
     @Data
     public static class EnrichedComparison {
@@ -45,6 +65,7 @@ public class EnrichedQueryDSL {
     public static class SelectColumn {
         private String expression;
         private String alias;
+        private boolean metric;
     }
 
     @Data
@@ -52,6 +73,10 @@ public class EnrichedQueryDSL {
         private String physicalColumn;
         private String granularity;
         private String alias;
+        /** Optional inclusive start bound from timeRange (for fillMissingBuckets calendar series) */
+        private java.sql.Date rangeStart;
+        /** Optional exclusive end bound from timeRange (for fillMissingBuckets calendar series) */
+        private java.sql.Date rangeEnd;
     }
 
     @Data

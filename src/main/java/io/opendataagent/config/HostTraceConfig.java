@@ -12,15 +12,15 @@ import java.io.IOException;
  */
 @Configuration
 @ConditionalOnProperty(
-        prefix = "a2a.host.trace",
+        prefix = "data-agent.trace",
         name = "enabled",
         havingValue = "true",
         matchIfMissing = true)
 public class HostTraceConfig {
 
     @Bean(destroyMethod = "close")
-    public JsonlTraceMiddleware a2aHostJsonlTraceMiddleware(
-            A2aHostTraceProperties properties) throws IOException {
+    public JsonlTraceMiddleware dataAgentJsonlTraceMiddleware(
+            DataAgentTraceProperties properties) throws IOException {
         return new JsonlTraceMiddleware(
                 properties.getJsonlFile(), true, properties.isFlushEveryLine());
     }

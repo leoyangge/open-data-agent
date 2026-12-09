@@ -9,6 +9,7 @@
             --bg: #0f172a;
             --surface: #1e293b;
             --surface-2: #273449;
+            --surface-3: #13203a;
             --border: #334155;
             --text: #e2e8f0;
             --muted: #94a3b8;
@@ -17,6 +18,7 @@
             --green: #22c55e;
             --red: #ef4444;
             --amber: #f59e0b;
+            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         }
         * { box-sizing: border-box; }
         body {
@@ -27,17 +29,25 @@
             height: 100vh;
             display: flex;
             flex-direction: column;
+            overflow: hidden;
         }
         header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 12px 20px;
+            padding: 10px 18px;
             background: var(--surface);
             border-bottom: 1px solid var(--border);
-            gap: 12px;
+            gap: 10px;
+            flex-wrap: wrap;
         }
-        .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 700;
+            font-size: 16px;
+        }
         .badge {
             font-size: 11px;
             padding: 2px 8px;
@@ -45,29 +55,77 @@
             background: rgba(56, 189, 248, 0.15);
             color: var(--accent);
             border: 1px solid rgba(56, 189, 248, 0.35);
+            font-weight: 500;
         }
-        .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .session-label {
+            font-size: 12px;
+            color: var(--muted);
+            font-weight: 400;
+            font-family: var(--mono);
+        }
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            flex-wrap: wrap;
+        }
         .btn {
             background: var(--surface-2);
             color: var(--text);
             border: 1px solid var(--border);
             border-radius: 8px;
-            padding: 6px 12px;
-            font-size: 13px;
+            padding: 6px 11px;
+            font-size: 12px;
             cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: border-color 0.15s, background 0.15s;
         }
-        .btn:hover { border-color: var(--accent); }
+        .btn:hover:not(:disabled) { border-color: var(--accent); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
         .btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+        .btn-primary:hover:not(:disabled) { background: #0369a1; border-color: var(--accent); }
         .btn-success { background: #15803d; border-color: #15803d; color: #fff; }
+        .btn-success:hover:not(:disabled) { background: #166534; }
         .btn-danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
-        input.api-key {
+        .btn-danger:hover:not(:disabled) { background: #991b1b; }
+        .btn-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+        .btn-active { border-color: var(--accent); background: rgba(56, 189, 248, 0.15); color: #e0f2fe; }
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--muted);
+            display: inline-block;
+        }
+        .status-dot.on { background: var(--green); box-shadow: 0 0 6px rgba(34, 197, 94, 0.7); }
+        input.toolbar-input, select.field-input, input.field-input, textarea.field-input {
             background: var(--bg);
             color: var(--text);
             border: 1px solid var(--border);
             border-radius: 8px;
             padding: 6px 10px;
             font-size: 12px;
-            width: 170px;
+            outline: none;
+        }
+        input.toolbar-input:focus, select.field-input:focus, input.field-input:focus, textarea.field-input:focus {
+            border-color: var(--accent);
+        }
+        input.api-key { width: 155px; }
+        input.domain-input { width: 130px; }
+        textarea.code-area {
+            width: 100%;
+            font-family: var(--mono);
+            font-size: 11.5px;
+            line-height: 1.45;
+            resize: vertical;
+            background: #0b1120;
+            color: #e2e8f0;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 10px;
         }
         main {
             flex: 1;
@@ -81,10 +139,11 @@
             min-width: 0;
         }
         .quick-bar {
-            padding: 10px 20px;
+            padding: 9px 18px;
             display: flex;
             gap: 8px;
             flex-wrap: wrap;
+            align-items: center;
             border-bottom: 1px solid var(--border);
             background: rgba(30, 41, 59, 0.55);
         }
@@ -107,7 +166,7 @@
             gap: 14px;
         }
         .msg {
-            max-width: 85%;
+            max-width: 88%;
             padding: 12px 16px;
             border-radius: 12px;
             line-height: 1.55;
@@ -124,11 +183,13 @@
             align-self: flex-start;
             background: var(--surface);
             border: 1px solid var(--border);
+            width: min(100%, 880px);
         }
         .meta-line {
             font-size: 11px;
             color: var(--muted);
             margin-bottom: 6px;
+            font-family: var(--mono);
         }
         .hitl-card {
             margin-top: 10px;
@@ -145,10 +206,11 @@
             overflow-x: auto;
             font-size: 12px;
             color: #93c5fd;
+            font-family: var(--mono);
         }
-        .hitl-actions { display: flex; gap: 8px; }
+        .hitl-actions { display: flex; gap: 8px; flex-wrap: wrap; }
         .composer {
-            padding: 14px 20px;
+            padding: 12px 18px;
             background: var(--surface);
             border-top: 1px solid var(--border);
             display: flex;
@@ -162,9 +224,15 @@
             border-radius: 10px;
             padding: 10px 14px;
             font-size: 14px;
+            outline: none;
         }
+        .composer input:focus { border-color: var(--accent); }
+
+        /* 6-tab Side Drawer Workbench */
         .side-drawer {
-            width: 380px;
+            width: 500px;
+            max-width: 52vw;
+            min-width: 340px;
             border-left: 1px solid var(--border);
             background: var(--surface);
             display: none;
@@ -172,7 +240,7 @@
         }
         .side-drawer.open { display: flex; }
         .drawer-head {
-            padding: 12px 16px;
+            padding: 10px 14px;
             border-bottom: 1px solid var(--border);
             display: flex;
             justify-content: space-between;
@@ -180,11 +248,67 @@
             font-weight: 600;
             font-size: 14px;
         }
+        .drawer-tabs {
+            display: flex;
+            gap: 4px;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--border);
+            background: rgba(15, 23, 42, 0.45);
+            flex-wrap: wrap;
+        }
+        .drawer-tab {
+            background: transparent;
+            color: var(--muted);
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 5px 9px;
+            font-size: 11.5px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        .drawer-tab:hover { color: var(--text); background: var(--surface-2); }
+        .drawer-tab.active {
+            color: #e0f2fe;
+            background: rgba(56, 189, 248, 0.16);
+            border-color: rgba(56, 189, 248, 0.4);
+        }
         .drawer-body {
             flex: 1;
             overflow-y: auto;
-            padding: 12px 16px;
+            padding: 12px 14px;
             font-size: 12px;
+        }
+        .section-title {
+            font-size: 12px;
+            font-weight: 600;
+            color: #cbd5e1;
+            margin: 12px 0 6px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .section-title:first-child { margin-top: 0; }
+        .stat-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 7px;
+            margin-bottom: 10px;
+        }
+        .stat-card {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+        .stat-card .k { font-size: 10.5px; color: var(--muted); }
+        .stat-card .v { font-size: 17px; font-weight: 700; color: var(--accent); margin-top: 2px; }
+        .panel-card {
+            padding: 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 8px;
+            background: var(--bg);
         }
         .trace-item {
             padding: 10px;
@@ -193,8 +317,23 @@
             margin-bottom: 8px;
             cursor: pointer;
             background: var(--bg);
+            transition: border-color 0.15s;
         }
         .trace-item:hover { border-color: var(--accent); }
+        .pill {
+            display: inline-block;
+            font-size: 10.5px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-weight: 600;
+            border: 1px solid var(--border);
+            background: var(--surface-2);
+            color: var(--text);
+        }
+        .pill-green { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.4); color: #86efac; }
+        .pill-red { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
+        .pill-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.4); color: #fde68a; }
+        .pill-sky { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.4); color: #bae6fd; }
         pre.json-box {
             background: #0b1120;
             padding: 10px;
@@ -202,13 +341,70 @@
             overflow-x: auto;
             font-size: 11px;
             color: #cbd5e1;
+            font-family: var(--mono);
+            border: 1px solid #1e293b;
+            margin: 6px 0;
+            white-space: pre-wrap;
+            word-break: break-word;
         }
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .form-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin-bottom: 8px;
+        }
+        .form-field label {
+            font-size: 11px;
+            color: var(--muted);
+        }
+        .check-row {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin: 6px 0 10px;
+            font-size: 12px;
+            color: #cbd5e1;
+        }
+        .check-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+        .notice {
+            padding: 7px 10px;
+            border-radius: 7px;
+            font-size: 11.5px;
+            margin: 8px 0;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .notice-info { background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: #bae6fd; }
+        .notice-ok { background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.35); color: #86efac; }
+        .notice-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; }
+        .notice-err { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
+        .row-actions {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        /* Result Card & Inline Flywheel Forms */
         .result-card {
             margin-top: 12px;
             padding: 12px;
             border-radius: 10px;
             background: #0d1629;
             border: 1px solid #26354f;
+            white-space: normal;
         }
         .result-head {
             display: flex;
@@ -241,6 +437,14 @@
             background: rgba(245, 158, 11, 0.1);
             border: 1px solid rgba(245, 158, 11, 0.25);
             color: #fde68a;
+        }
+        .flywheel-box {
+            margin: 8px 0 10px;
+            padding: 10px;
+            border-radius: 8px;
+            background: #111c33;
+            border: 1px solid #334155;
+            font-size: 12px;
         }
         .chart-box {
             margin: 10px 0;
@@ -283,28 +487,71 @@
         table.data-table th {
             position: sticky;
             top: 0;
-            background: #13203a;
+            background: var(--surface-3);
             color: #cbd5e1;
             cursor: pointer;
             user-select: none;
         }
         table.data-table th:hover { color: var(--accent); }
         table.data-table tr:hover td { background: rgba(56, 189, 248, 0.05); }
+
+        /* Modal for X-User-Context */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(2, 6, 23, 0.72);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            padding: 16px;
+        }
+        .modal-backdrop.open { display: flex; }
+        .modal {
+            width: min(520px, 100%);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 16px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+        }
+        .modal-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: 600;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+        details > summary {
+            cursor: pointer;
+            color: var(--accent);
+            font-weight: 500;
+            user-select: none;
+            margin: 4px 0;
+        }
     </style>
 </head>
 <body>
 <header>
     <div class="brand">
         <span>Open Data Agent</span>
-        <span class="badge">v0.3.0 · Semantic NL2SQL + A2A</span>
-        <span id="sessionLabel" style="font-size:12px;color:var(--muted);font-weight:400;"></span>
+        <span class="badge">v0.5.0 · Semantic NL2DSL2SQL</span>
+        <span id="sessionLabel" class="session-label"></span>
     </div>
     <div class="toolbar">
-        <input id="apiKeyInput" class="api-key" type="password" placeholder="Optional X-API-KEY" onchange="saveApiKey(); loadMetadataSuggestions();">
-        <button class="btn" onclick="toggleDrawer('metadata')">Metadata</button>
-        <button class="btn" onclick="toggleDrawer('trace')">Traces</button>
-        <button class="btn" onclick="toggleDrawer('memory')">Memory</button>
-        <button class="btn" onclick="newSession()">New Session</button>
+        <input id="domainInput" class="toolbar-input domain-input" type="text" placeholder="Domain (default)" title="Optional business domain code (refreshes suggestions)">
+        <button id="userCtxBtn" class="btn" type="button" title="Configure X-User-Context JSON header for RLS :user.<key> testing">
+            <span id="userCtxDot" class="status-dot"></span>
+            <span>User Context</span>
+        </button>
+        <input id="apiKeyInput" class="toolbar-input api-key" type="password" placeholder="Optional X-API-KEY" title="Optional API Key header">
+        <button id="btnDrawerMetadata" class="btn" type="button">Metadata</button>
+        <button id="btnDrawerBadCases" class="btn" type="button">Bad Cases</button>
+        <button id="btnDrawerModeling" class="btn" type="button">Modeling</button>
+        <button id="btnDrawerTrace" class="btn" type="button">Traces</button>
+        <button id="btnDrawerMemory" class="btn" type="button">Memory</button>
+        <button id="newSessionBtn" class="btn" type="button">New Session</button>
     </div>
 </header>
 
@@ -315,72 +562,271 @@
         </div>
         <div id="messages" class="messages"></div>
         <div class="composer">
-            <input id="questionInput" type="text" placeholder="Ask a question about your business data..." onkeydown="if(event.key==='Enter') sendQuestion()">
-            <button id="sendBtn" class="btn btn-primary" onclick="sendQuestion()">Send</button>
+            <input id="questionInput" type="text" placeholder="Ask a question about your business data...">
+            <button id="sendBtn" class="btn btn-primary" type="button">Send</button>
         </div>
     </section>
 
     <aside id="sideDrawer" class="side-drawer">
         <div class="drawer-head">
-            <span id="drawerTitle">Details</span>
-            <button class="btn" onclick="closeDrawer()">Close</button>
+            <span id="drawerTitle">Workbench</span>
+            <button id="closeDrawerBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <div id="drawerTabs" class="drawer-tabs">
+            <button class="drawer-tab" type="button" data-tab="metadata">Metadata</button>
+            <button class="drawer-tab" type="button" data-tab="bad-cases">Bad Cases</button>
+            <button class="drawer-tab" type="button" data-tab="bootstrap">Bootstrap</button>
+            <button class="drawer-tab" type="button" data-tab="yaml">YAML Model</button>
+            <button class="drawer-tab" type="button" data-tab="trace">Traces</button>
+            <button class="drawer-tab" type="button" data-tab="memory">Memory</button>
         </div>
         <div id="drawerBody" class="drawer-body"></div>
     </aside>
 </main>
 
-<script>
-    const SESSION_KEY = 'open_data_agent.sessionId';
-    const API_KEY_STORAGE = 'open_data_agent.apiKey';
-    let sessionId = localStorage.getItem(SESSION_KEY) || generateSessionId();
-    localStorage.setItem(SESSION_KEY, sessionId);
-    document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
-    document.getElementById('apiKeyInput').value = localStorage.getItem(API_KEY_STORAGE) || '';
+<div id="userCtxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="userCtxModalTitle">
+    <div class="modal">
+        <div class="modal-head">
+            <span id="userCtxModalTitle">X-User-Context (RLS Local Testing)</span>
+            <button id="userCtxCloseBtn" class="btn btn-sm" type="button">Close</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+            Optional JSON key-value object sent via <code>X-User-Context</code> header to bind <code>:user.&lt;key&gt;</code> row-level security filters. Leave empty to disable.
+        </div>
+        <textarea id="userCtxTextarea" class="code-area" rows="6" placeholder='{"tenantId": "T01", "plantArea": "A1", "department": "OPS"}'></textarea>
+        <div id="userCtxMsg"></div>
+        <div class="row-actions" style="justify-content:space-between;margin-top:10px;">
+            <div class="row-actions">
+                <button id="userCtxFormatBtn" class="btn btn-sm" type="button">Format JSON</button>
+                <button id="userCtxClearBtn" class="btn btn-sm btn-danger" type="button">Clear</button>
+            </div>
+            <div class="row-actions">
+                <button id="userCtxCancelBtn" class="btn btn-sm" type="button">Cancel</button>
+                <button id="userCtxSaveBtn" class="btn btn-sm btn-primary" type="button">Save</button>
+            </div>
+        </div>
+    </div>
+</div>
 
-    let activeEventSource = null;
+<script>
+(() => {
+    'use strict';
+
+    const STORAGE_KEYS = {
+        sessionId: 'open_data_agent.sessionId',
+        apiKey: 'open_data_agent.apiKey',
+        domain: 'open_data_agent.domain',
+        userContext: 'open_data_agent.userContext'
+    };
+
+    const DRAWER_TITLES = {
+        metadata: 'Semantic DSL Metadata',
+        'bad-cases': 'Bad Cases Flywheel',
+        bootstrap: 'Metadata Auto-Bootstrap',
+        yaml: 'Declarative YAML Model',
+        trace: 'Execution Traces',
+        memory: 'Session Memory'
+    };
+
+    let sessionId = localStorage.getItem(STORAGE_KEYS.sessionId) || generateSessionId();
+    localStorage.setItem(STORAGE_KEYS.sessionId, sessionId);
+
+    let activeAbortController = null;
     let currentDrawer = null;
+    let bootstrapDraftText = '';
+    let yamlEditorText = '';
+
+    const el = {
+        sessionLabel: document.getElementById('sessionLabel'),
+        domainInput: document.getElementById('domainInput'),
+        userCtxBtn: document.getElementById('userCtxBtn'),
+        userCtxDot: document.getElementById('userCtxDot'),
+        apiKeyInput: document.getElementById('apiKeyInput'),
+        quickBar: document.getElementById('quickBar'),
+        messages: document.getElementById('messages'),
+        questionInput: document.getElementById('questionInput'),
+        sendBtn: document.getElementById('sendBtn'),
+        sideDrawer: document.getElementById('sideDrawer'),
+        drawerTitle: document.getElementById('drawerTitle'),
+        drawerTabs: document.getElementById('drawerTabs'),
+        drawerBody: document.getElementById('drawerBody'),
+        userCtxModal: document.getElementById('userCtxModal'),
+        userCtxTextarea: document.getElementById('userCtxTextarea'),
+        userCtxMsg: document.getElementById('userCtxMsg')
+    };
 
     function generateSessionId() {
         return 'oda-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
     }
 
-    function saveApiKey() {
-        localStorage.setItem(API_KEY_STORAGE, document.getElementById('apiKeyInput').value.trim());
+    function updateSessionLabel() {
+        el.sessionLabel.textContent = 'session: ' + sessionId.slice(0, 8);
+        el.sessionLabel.title = sessionId;
     }
 
-    function apiHeaders() {
-        const key = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
-        return key ? { 'X-API-KEY': key } : {};
+    function getApiKey() {
+        return (localStorage.getItem(STORAGE_KEYS.apiKey) || '').trim();
+    }
+
+    function getDomain() {
+        return (localStorage.getItem(STORAGE_KEYS.domain) || '').trim();
+    }
+
+    function getUserContextRaw() {
+        return (localStorage.getItem(STORAGE_KEYS.userContext) || '').trim();
+    }
+
+    function updateUserContextIndicator() {
+        const raw = getUserContextRaw();
+        el.userCtxDot.classList.toggle('on', raw.length > 0);
+        el.userCtxBtn.classList.toggle('btn-active', raw.length > 0);
+    }
+
+    function apiHeaders(includeUserContext = false) {
+        const headers = {};
+        const key = getApiKey();
+        if (key) headers['X-API-KEY'] = key;
+        if (includeUserContext) {
+            const ctx = getUserContextRaw();
+            if (ctx) headers['X-User-Context'] = ctx;
+        }
+        return headers;
+    }
+
+    // Strict HTML escaping covering &, <, >, ", '
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function createNotice(kind, text) {
+        const div = document.createElement('div');
+        div.className = 'notice notice-' + kind;
+        div.textContent = text;
+        return div;
+    }
+
+    function formatJsonSafe(raw) {
+        if (!raw) return '';
+        if (typeof raw === 'object') return JSON.stringify(raw, null, 2);
+        try {
+            return JSON.stringify(JSON.parse(String(raw)), null, 2);
+        } catch (_) {
+            return String(raw);
+        }
+    }
+
+    async function extractErrorMessage(resp) {
+        let text = '';
+        try {
+            text = await resp.text();
+        } catch (_) {
+            text = '';
+        }
+        if (text) {
+            try {
+                const obj = JSON.parse(text);
+                if (obj && typeof obj === 'object') {
+                    const msg = obj.message || obj.error || text;
+                    const code = obj.code ? ` (${obj.code})` : '';
+                    return `HTTP ${resp.status}${code}: ${msg}`;
+                }
+            } catch (_) {
+                // plain text fallback
+            }
+            return `HTTP ${resp.status}: ${text}`;
+        }
+        return `HTTP ${resp.status} ${resp.statusText || ''}`.trim();
+    }
+
+    async function apiJson(url, options = {}) {
+        const headers = { ...apiHeaders(Boolean(options.includeUserContext)), ...(options.headers || {}) };
+        if (options.body !== undefined && !headers['Content-Type']) {
+            headers['Content-Type'] = 'application/json';
+        }
+        const resp = await fetch(url, {
+            method: options.method || 'GET',
+            headers,
+            body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+        });
+        if (!resp.ok) {
+            throw new Error(await extractErrorMessage(resp));
+        }
+        const text = await resp.text();
+        return text ? JSON.parse(text) : {};
+    }
+
+    async function apiText(url, options = {}) {
+        const headers = { ...apiHeaders(Boolean(options.includeUserContext)), ...(options.headers || {}) };
+        const resp = await fetch(url, {
+            method: options.method || 'GET',
+            headers
+        });
+        if (!resp.ok) {
+            throw new Error(await extractErrorMessage(resp));
+        }
+        return resp.text();
+    }
+
+    // -------------------------------------------------------------------------
+    // Standard SSE Multi-Line Event Parser (handles \n\n and \r\n\r\n)
+    // -------------------------------------------------------------------------
+    function parseSseEventBlock(block) {
+        if (!block) return null;
+        const lines = block.split(/\r?\n/);
+        const dataLines = [];
+        for (const line of lines) {
+            if (line.startsWith('data:')) {
+                let val = line.slice(5);
+                if (val.startsWith(' ')) val = val.slice(1);
+                dataLines.push(val);
+            } else if (line === 'data') {
+                dataLines.push('');
+            }
+        }
+        return dataLines.length > 0 ? dataLines.join('\n') : null;
+    }
+
+    function abortActiveStream() {
+        if (activeAbortController) {
+            activeAbortController.abort();
+            activeAbortController = null;
+        }
     }
 
     function newSession() {
-        if (activeEventSource) {
-            activeEventSource.close();
-            activeEventSource = null;
-        }
+        abortActiveStream();
         sessionId = generateSessionId();
-        localStorage.setItem(SESSION_KEY, sessionId);
-        document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
-        document.getElementById('messages').innerHTML = '';
+        localStorage.setItem(STORAGE_KEYS.sessionId, sessionId);
+        updateSessionLabel();
+        el.messages.textContent = '';
+        if (currentDrawer === 'memory') {
+            loadMemoryTab();
+        }
     }
 
     function askPreset(q) {
-        document.getElementById('questionInput').value = q;
+        el.questionInput.value = q;
         sendQuestion();
     }
 
-    function escapeHtml(str) {
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
+    function appendMessage(role, text) {
+        const node = document.createElement('div');
+        node.className = 'msg ' + role;
+        if (text) node.textContent = text;
+        el.messages.appendChild(node);
+        el.messages.scrollTop = el.messages.scrollHeight;
+        return node;
     }
 
     function sendQuestion() {
-        const input = document.getElementById('questionInput');
-        const question = input.value.trim();
+        const question = el.questionInput.value.trim();
         if (!question) return;
-        input.value = '';
+        el.questionInput.value = '';
 
         appendMessage('user', question);
         const assistantEl = appendMessage('assistant', '');
@@ -391,85 +837,108 @@
         assistantEl.appendChild(metaEl);
         assistantEl.appendChild(bodyEl);
 
-        if (activeEventSource) {
-            activeEventSource.close();
-        }
-
-        const params = new URLSearchParams({ sessionId, question });
-        const key = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
-        let url = `/api/v1/chat?${params.toString()}`;
-
-        // Use fetch streaming when X-API-KEY header is configured; otherwise EventSource
-        if (key) {
-            streamWithFetch(url, key, metaEl, bodyEl, assistantEl);
-        } else {
-            streamWithEventSource(url, metaEl, bodyEl, assistantEl);
-        }
+        abortActiveStream();
+        streamWithPost(question, metaEl, bodyEl, assistantEl);
     }
 
-    function streamWithEventSource(url, metaEl, bodyEl, assistantEl) {
-        const es = new EventSource(url);
-        activeEventSource = es;
+    async function streamWithPost(question, metaEl, bodyEl, assistantEl) {
+        const controller = new AbortController();
+        activeAbortController = controller;
         let fullText = '';
-        let renderedConfirmIds = new Set();
-        let renderedResults = new Set();
+        const renderedConfirmIds = new Set();
+        const renderedResults = new Set();
 
-        es.onmessage = (evt) => {
-            fullText += evt.data;
-            renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults);
-        };
-        es.onerror = () => {
-            es.close();
-            activeEventSource = null;
-            if (!fullText) {
-                bodyEl.textContent = 'Stream ended or connection failed.';
-            }
-        };
-    }
+        const payloadBody = { sessionId, question };
+        const domain = getDomain();
+        if (domain) payloadBody.domain = domain;
 
-    async function streamWithFetch(url, key, metaEl, bodyEl, assistantEl) {
-        let fullText = '';
-        let renderedConfirmIds = new Set();
-        let renderedResults = new Set();
         try {
-            const resp = await fetch(url, { headers: { 'X-API-KEY': key } });
+            const resp = await fetch('/api/v1/chat', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'text/event-stream',
+                    ...apiHeaders(true)
+                },
+                body: JSON.stringify(payloadBody),
+                signal: controller.signal
+            });
+
             if (!resp.ok) {
-                bodyEl.textContent = `HTTP ${resp.status}: ${await resp.text()}`;
+                metaEl.textContent = 'Request failed';
+                bodyEl.textContent = await extractErrorMessage(resp);
                 return;
             }
+            if (!resp.body) {
+                metaEl.textContent = 'Error';
+                bodyEl.textContent = 'Streaming response body is unavailable in this browser.';
+                return;
+            }
+
             const reader = resp.body.getReader();
-            const decoder = new TextDecoder();
+            const decoder = new TextDecoder('utf-8');
             let buffer = '';
+
+            const processEvent = (block) => {
+                const data = parseSseEventBlock(block);
+                if (data !== null) {
+                    fullText += data;
+                    renderAssistantStream(
+                        fullText, metaEl, bodyEl, assistantEl,
+                        renderedConfirmIds, renderedResults, question
+                    );
+                }
+            };
+
             while (true) {
                 const { value, done } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop();
-                for (const line of lines) {
-                    if (line.startsWith('data:')) {
-                        fullText += line.slice(5);
-                    }
+                if (done) {
+                    buffer += decoder.decode();
+                    break;
                 }
-                renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults);
+                buffer += decoder.decode(value, { stream: true });
+                const events = buffer.split(/\r?\n\r?\n/);
+                buffer = events.pop();
+                for (const evt of events) {
+                    processEvent(evt);
+                }
+            }
+            if (buffer.length > 0) {
+                processEvent(buffer);
+            }
+            if (metaEl.textContent === 'Connecting...') {
+                metaEl.textContent = 'Completed';
             }
         } catch (err) {
-            bodyEl.textContent = 'Error: ' + err.message;
+            if (err && err.name === 'AbortError') {
+                if (metaEl.textContent === 'Connecting...') {
+                    metaEl.textContent = 'Cancelled';
+                }
+                return;
+            }
+            metaEl.textContent = 'Connection error';
+            bodyEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        } finally {
+            if (activeAbortController === controller) {
+                activeAbortController = null;
+            }
         }
     }
 
-    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults) {
+    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults, userQuestion) {
         const sidMatch = fullText.match(/sessionId:\s*([^\s\n]+)/);
         const tierMatch = fullText.match(/tier:\s*([^\s\n]+)/);
         const modelMatch = fullText.match(/model:\s*([^\s\n]+)/);
         if (sidMatch) {
             sessionId = sidMatch[1].trim();
-            localStorage.setItem(SESSION_KEY, sessionId);
-            document.getElementById('sessionLabel').textContent = 'session: ' + sessionId.slice(0, 8);
+            localStorage.setItem(STORAGE_KEYS.sessionId, sessionId);
+            updateSessionLabel();
         }
         const metaParts = [];
         if (tierMatch) metaParts.push('tier: ' + tierMatch[1]);
         if (modelMatch) metaParts.push('model: ' + modelMatch[1]);
+        const activeDomain = getDomain();
+        if (activeDomain) metaParts.push('domain: ' + activeDomain);
         if (metaParts.length > 0) metaEl.textContent = metaParts.join(' · ');
 
         const cleanText = fullText
@@ -478,8 +947,7 @@
             .replace(/\n?\[QUERY_RESULT_JSON\][\s\S]*?\[\/QUERY_RESULT_JSON\]\n?/g, '\n');
 
         bodyEl.textContent = cleanText;
-        const container = document.getElementById('messages');
-        container.scrollTop = container.scrollHeight;
+        el.messages.scrollTop = el.messages.scrollHeight;
 
         const pendingRegex = /========== \[SQL确认待审批\] ==========\nsessionId: ([^\n]*)\nconfirmId: ([^\n]*)\nsql:\n([\s\S]*?)\n========== \[请输入 yes 或 确认\] ==========/g;
         let match;
@@ -501,7 +969,7 @@
                 renderedResults.add(key);
                 try {
                     const payload = JSON.parse(rMatch[1]);
-                    appendStructuredResultCard(assistantEl, payload);
+                    appendStructuredResultCard(assistantEl, payload, userQuestion);
                 } catch (e) {
                     console.warn('Failed to parse QUERY_RESULT_JSON', e);
                 }
@@ -509,56 +977,130 @@
         }
     }
 
-    function appendStructuredResultCard(parent, payload) {
+    // Fetch latest matching DSL snapshot from session memory (for Golden/BadCase convenience)
+    async function fetchLatestSessionDsl(question) {
+        try {
+            const data = await apiJson(`/api/v1/memory/session/${encodeURIComponent(sessionId)}`);
+            const snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+            for (let i = snapshots.length - 1; i >= 0; i--) {
+                const s = snapshots[i];
+                if (s && s.dsl && question && (s.question === question || s.effectiveQuestion === question)) {
+                    return JSON.stringify(s.dsl, null, 2);
+                }
+            }
+            if (data.snapshot && data.snapshot.dsl) {
+                return JSON.stringify(data.snapshot.dsl, null, 2);
+            }
+        } catch (_) {
+            // Optional helper: ignore failures
+        }
+        return '';
+    }
+
+    function appendStructuredResultCard(parent, payload, fallbackQuestion) {
         const card = document.createElement('div');
         card.className = 'result-card';
+        const effectiveQuestion = payload.question || fallbackQuestion || '';
 
         const explainMeta = (payload.explainCost >= 0)
             ? ` · EXPLAIN cost=${Number(payload.explainCost).toFixed(1)}, rows=${payload.explainRows}`
             : '';
+
         const head = document.createElement('div');
         head.className = 'result-head';
-        head.innerHTML = `
-            <span><strong style="color:var(--accent);">${escapeHtml(payload.chartHint || 'TABLE')}</strong> · ${payload.rowCount || 0} rows · ds=${escapeHtml(payload.datasourceCode || 'default')}${escapeHtml(explainMeta)}</span>
-            <div style="display:flex;gap:6px;">
-                <button class="btn" style="padding:3px 8px;font-size:11px;" data-action="sql">SQL</button>
-                <button class="btn" style="padding:3px 8px;font-size:11px;" data-action="csv">Export CSV</button>
-            </div>
-        `;
+
+        const summarySpan = document.createElement('span');
+        const chartStrong = document.createElement('strong');
+        chartStrong.style.color = 'var(--accent)';
+        chartStrong.textContent = payload.chartHint || 'TABLE';
+        summarySpan.appendChild(chartStrong);
+        summarySpan.appendChild(document.createTextNode(
+            ` · ${payload.rowCount || 0} rows · ds=${payload.datasourceCode || 'default'}${explainMeta}`
+        ));
+
+        const btnGroup = document.createElement('div');
+        btnGroup.className = 'row-actions';
+
+        const sqlBtn = document.createElement('button');
+        sqlBtn.type = 'button';
+        sqlBtn.className = 'btn btn-sm';
+        sqlBtn.textContent = 'SQL';
+
+        const csvBtn = document.createElement('button');
+        csvBtn.type = 'button';
+        csvBtn.className = 'btn btn-sm';
+        csvBtn.textContent = 'Export CSV';
+
+        const goldenBtn = document.createElement('button');
+        goldenBtn.type = 'button';
+        goldenBtn.className = 'btn btn-sm btn-amber';
+        goldenBtn.textContent = '★ Save Golden';
+
+        const issueBtn = document.createElement('button');
+        issueBtn.type = 'button';
+        issueBtn.className = 'btn btn-sm';
+        issueBtn.textContent = '👎 Report Issue';
+
+        btnGroup.append(sqlBtn, csvBtn, goldenBtn, issueBtn);
+        head.append(summarySpan, btnGroup);
         card.appendChild(head);
 
         const pills = document.createElement('div');
         pills.className = 'result-pills';
         (payload.metricDefinitions || []).forEach(m => {
-            const el = document.createElement('span');
-            el.className = 'formula-pill';
+            const p = document.createElement('span');
+            p.className = 'formula-pill';
             const fTxt = m.filterExpression ? ` [FILTER: ${m.filterExpression}]` : '';
-            el.textContent = `${m.metricName || m.metricCode}: ${m.expression}${fTxt}`;
-            pills.appendChild(el);
+            p.textContent = `${m.metricName || m.metricCode}: ${m.expression}${fTxt}`;
+            pills.appendChild(p);
         });
         (payload.appliedFilters || []).forEach(f => {
-            const el = document.createElement('span');
-            el.className = 'filter-pill';
-            el.textContent = f;
-            pills.appendChild(el);
+            const p = document.createElement('span');
+            p.className = 'filter-pill';
+            p.textContent = f;
+            pills.appendChild(p);
         });
         if (pills.childNodes.length > 0) card.appendChild(pills);
 
         if (payload.truncationNotice) {
-            const warn = document.createElement('div');
-            warn.style.cssText = 'margin-bottom:8px;padding:6px 10px;border-radius:6px;font-size:11px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fde68a;';
-            warn.textContent = '⚠ ' + payload.truncationNotice;
-            card.appendChild(warn);
+            card.appendChild(createNotice('warn', '⚠ ' + payload.truncationNotice));
         }
 
         const sqlPre = document.createElement('pre');
+        sqlPre.className = 'json-box';
         sqlPre.style.display = 'none';
-        sqlPre.textContent = payload.sql || '';
+        const paramsText = Array.isArray(payload.params) && payload.params.length > 0
+            ? '\n-- params: ' + JSON.stringify(payload.params)
+            : '';
+        sqlPre.textContent = (payload.sql || '') + paramsText;
         card.appendChild(sqlPre);
-        head.querySelector('[data-action="sql"]').onclick = () => {
+
+        // Inline flywheel panels (Save Golden / Report Issue)
+        const goldenBox = buildSaveGoldenBox(payload, effectiveQuestion);
+        goldenBox.style.display = 'none';
+        card.appendChild(goldenBox);
+
+        const issueBox = buildReportIssueBox(payload, effectiveQuestion);
+        issueBox.style.display = 'none';
+        card.appendChild(issueBox);
+
+        sqlBtn.addEventListener('click', () => {
             sqlPre.style.display = sqlPre.style.display === 'none' ? 'block' : 'none';
-        };
-        head.querySelector('[data-action="csv"]').onclick = () => exportCsv(payload);
+        });
+        csvBtn.addEventListener('click', () => exportCsv(payload));
+        goldenBtn.addEventListener('click', () => {
+            const show = goldenBox.style.display === 'none';
+            goldenBox.style.display = show ? 'block' : 'none';
+            if (show) {
+                issueBox.style.display = 'none';
+                goldenBox.dispatchEvent(new CustomEvent('oda:open'));
+            }
+        });
+        issueBtn.addEventListener('click', () => {
+            const show = issueBox.style.display === 'none';
+            issueBox.style.display = show ? 'block' : 'none';
+            if (show) goldenBox.style.display = 'none';
+        });
 
         const chartHtml = renderAutoChart(payload);
         if (chartHtml) {
@@ -578,17 +1120,14 @@
             const rowsCopy = [...payload.rows];
 
             const renderTable = () => {
-                const thead = '<thead><tr>' + payload.columns.map(c => {
-                    const arrow = sortCol === c ? (sortAsc ? ' ▲' : ' ▼') : '';
-                    return `<th data-col="${escapeHtml(c)}">${escapeHtml(c)}${arrow}</th>`;
-                }).join('') + '</tr></thead>';
-                const tbody = '<tbody>' + rowsCopy.map(r =>
-                    '<tr>' + payload.columns.map(c => `<td>${escapeHtml(r[c] ?? '')}</td>`).join('') + '</tr>'
-                ).join('') + '</tbody>';
-                table.innerHTML = thead + tbody;
-                table.querySelectorAll('th').forEach(th => {
-                    th.onclick = () => {
-                        const col = th.getAttribute('data-col');
+                table.textContent = '';
+                const thead = document.createElement('thead');
+                const htr = document.createElement('tr');
+                payload.columns.forEach(col => {
+                    const th = document.createElement('th');
+                    const arrow = sortCol === col ? (sortAsc ? ' ▲' : ' ▼') : '';
+                    th.textContent = col + arrow;
+                    th.addEventListener('click', () => {
                         if (sortCol === col) sortAsc = !sortAsc;
                         else { sortCol = col; sortAsc = true; }
                         rowsCopy.sort((a, b) => {
@@ -602,14 +1141,211 @@
                                 : String(vb ?? '').localeCompare(String(va ?? ''));
                         });
                         renderTable();
-                    };
+                    });
+                    htr.appendChild(th);
                 });
+                thead.appendChild(htr);
+
+                const tbody = document.createElement('tbody');
+                rowsCopy.forEach(r => {
+                    const tr = document.createElement('tr');
+                    payload.columns.forEach(col => {
+                        const td = document.createElement('td');
+                        td.textContent = r[col] ?? '';
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                table.append(thead, tbody);
             };
             renderTable();
             wrap.appendChild(table);
             card.appendChild(wrap);
         }
         parent.appendChild(card);
+        el.messages.scrollTop = el.messages.scrollHeight;
+    }
+
+    function buildSaveGoldenBox(payload, question) {
+        const box = document.createElement('div');
+        box.className = 'flywheel-box';
+
+        const heading = document.createElement('div');
+        heading.style.cssText = 'font-weight:600;color:#fde68a;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;';
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = '★ Save as Golden Case';
+        const loadDslBtn = document.createElement('button');
+        loadDslBtn.type = 'button';
+        loadDslBtn.className = 'btn btn-sm';
+        loadDslBtn.textContent = 'Load Session Snapshot DSL';
+        heading.append(titleSpan, loadDslBtn);
+        box.appendChild(heading);
+
+        const qField = makeField('Question', 'input', question);
+        const grid = document.createElement('div');
+        grid.className = 'form-grid';
+        const codeField = makeField('Case Code (optional)', 'input', '', 'Auto-generated if empty');
+        const descField = makeField('Description (optional)', 'input', '', 'Verified business query');
+        grid.append(codeField.wrap, descField.wrap);
+
+        const dslField = makeField('Semantic DSL JSON (required for validation)', 'textarea', formatJsonSafe(payload.dslJson || ''), '{"metrics":[...], "dimensions":[...]}');
+        dslField.input.rows = 5;
+
+        const statusWrap = document.createElement('div');
+        const actions = document.createElement('div');
+        actions.className = 'row-actions';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-sm btn-success';
+        saveBtn.textContent = 'Confirm & Save Golden';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        actions.append(saveBtn, cancelBtn);
+
+        box.append(qField.wrap, grid, dslField.wrap, actions, statusWrap);
+
+        let autoLoaded = false;
+        const loadSnapshotIntoField = async (silent) => {
+            if (!silent) {
+                statusWrap.textContent = '';
+                statusWrap.appendChild(createNotice('info', 'Loading DSL snapshot from session memory...'));
+            }
+            const dslStr = await fetchLatestSessionDsl(qField.input.value.trim());
+            if (dslStr) {
+                dslField.input.value = dslStr;
+                if (!silent) {
+                    statusWrap.textContent = '';
+                    statusWrap.appendChild(createNotice('ok', 'Loaded DSL from latest session snapshot.'));
+                }
+            } else if (!silent) {
+                statusWrap.textContent = '';
+                statusWrap.appendChild(createNotice('warn', 'No DSL snapshot found in current session memory; please paste SemanticQueryDSL JSON manually.'));
+            }
+        };
+
+        box.addEventListener('oda:open', () => {
+            if (!autoLoaded && !dslField.input.value.trim()) {
+                autoLoaded = true;
+                loadSnapshotIntoField(true);
+            }
+        });
+        loadDslBtn.addEventListener('click', () => loadSnapshotIntoField(false));
+        cancelBtn.addEventListener('click', () => { box.style.display = 'none'; });
+
+        saveBtn.addEventListener('click', async () => {
+            const q = qField.input.value.trim();
+            const dslJson = dslField.input.value.trim();
+            statusWrap.textContent = '';
+            if (!q) {
+                statusWrap.appendChild(createNotice('err', 'Question is required.'));
+                return;
+            }
+            if (!dslJson) {
+                statusWrap.appendChild(createNotice('err', 'Semantic DSL JSON is required (click "Load Session Snapshot DSL" or paste valid DSL JSON).'));
+                return;
+            }
+            saveBtn.disabled = true;
+            try {
+                const res = await apiJson('/api/v1/metadata/golden-cases', {
+                    method: 'POST',
+                    body: {
+                        caseCode: codeField.input.value.trim() || undefined,
+                        question: q,
+                        dslJson,
+                        description: descField.input.value.trim() || undefined,
+                        creator: 'web-ui'
+                    }
+                });
+                const gc = res.goldenCase || {};
+                statusWrap.appendChild(createNotice('ok', `Saved Golden Case: ${gc.caseCode || 'OK'} (intent=${gc.intent || 'auto'})`));
+                if (currentDrawer === 'metadata') loadMetadataTab();
+            } catch (err) {
+                statusWrap.appendChild(createNotice('err', err.message));
+            } finally {
+                saveBtn.disabled = false;
+            }
+        });
+
+        return box;
+    }
+
+    function buildReportIssueBox(payload, question) {
+        const box = document.createElement('div');
+        box.className = 'flywheel-box';
+
+        const heading = document.createElement('div');
+        heading.style.cssText = 'font-weight:600;color:#fca5a5;margin-bottom:8px;';
+        heading.textContent = '👎 Report Issue (Record Bad Case)';
+        box.appendChild(heading);
+
+        const reasonField = makeField('What went wrong?', 'input', '', 'e.g. Wrong metric formula, missing date filter, or wrong grouping');
+        const statusWrap = document.createElement('div');
+        const actions = document.createElement('div');
+        actions.className = 'row-actions';
+        const submitBtn = document.createElement('button');
+        submitBtn.type = 'button';
+        submitBtn.className = 'btn btn-sm btn-danger';
+        submitBtn.textContent = 'Submit Bad Case';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        actions.append(submitBtn, cancelBtn);
+
+        box.append(reasonField.wrap, actions, statusWrap);
+
+        cancelBtn.addEventListener('click', () => { box.style.display = 'none'; });
+        submitBtn.addEventListener('click', async () => {
+            const reason = reasonField.input.value.trim() || 'User flagged answer as incorrect';
+            statusWrap.textContent = '';
+            submitBtn.disabled = true;
+            try {
+                const dslJson = payload.dslJson || (await fetchLatestSessionDsl(question)) || '';
+                const res = await apiJson('/api/v1/metadata/bad-cases/feedback', {
+                    method: 'POST',
+                    body: {
+                        sessionId,
+                        question,
+                        intent: payload.intent || '',
+                        dslJson,
+                        generatedSql: payload.sql || '',
+                        reason
+                    }
+                });
+                const bc = res.badCase || {};
+                statusWrap.appendChild(createNotice('ok', `Recorded Bad Case${bc.id ? ' #' + bc.id : ''}. Review it in the Bad Cases tab.`));
+                reasonField.input.value = '';
+                if (currentDrawer === 'bad-cases') loadBadCasesTab();
+            } catch (err) {
+                statusWrap.appendChild(createNotice('err', err.message));
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+
+        return box;
+    }
+
+    function makeField(labelText, type, initialValue = '', placeholder = '') {
+        const wrap = document.createElement('div');
+        wrap.className = 'form-field';
+        const label = document.createElement('label');
+        label.textContent = labelText;
+        let input;
+        if (type === 'textarea') {
+            input = document.createElement('textarea');
+            input.className = 'code-area';
+        } else {
+            input = document.createElement('input');
+            input.type = type;
+            input.className = 'field-input';
+        }
+        input.value = initialValue;
+        if (placeholder) input.placeholder = placeholder;
+        wrap.append(label, input);
+        return { wrap, input };
     }
 
     function renderAutoChart(payload) {
@@ -629,7 +1365,7 @@
         const numCols = cols.slice(1).filter(c => rows.some(r => r[c] !== null && r[c] !== '' && !Number.isNaN(Number(r[c]))));
         if (numCols.length === 0) return '';
 
-        const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#a78bfa'];
+        const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#a78bfa', '#f472b6', '#2dd4bf'];
         if (hint === 'LINE' && rows.length >= 2) {
             const w = 580, h = 190, padL = 48, padR = 16, padT = 18, padB = 34;
             const plotW = w - padL - padR, plotH = h - padT - padB;
@@ -696,150 +1432,1195 @@
         URL.revokeObjectURL(a.href);
     }
 
+    // XSS-safe HITL card built strictly with DOM APIs + addEventListener
     function appendHitlCard(parent, confirmId, sql) {
         const card = document.createElement('div');
         card.className = 'hitl-card';
-        card.innerHTML = `
-            <div style="font-weight:600;color:var(--amber);">SQL Execution Approval Required</div>
-            <pre>${escapeHtml(sql)}</pre>
-            <div class="hitl-actions">
-                <button class="btn btn-success" onclick="submitConfirm(this, '${escapeHtml(confirmId)}', 'yes')">Approve &amp; Execute</button>
-                <button class="btn btn-danger" onclick="submitConfirm(this, '${escapeHtml(confirmId)}', 'no')">Reject</button>
-            </div>
-        `;
+
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight:600;color:var(--amber);';
+        title.textContent = 'SQL Execution Approval Required';
+
+        const pre = document.createElement('pre');
+        pre.textContent = sql;
+
+        const actions = document.createElement('div');
+        actions.className = 'hitl-actions';
+
+        const approveBtn = document.createElement('button');
+        approveBtn.type = 'button';
+        approveBtn.className = 'btn btn-success';
+        approveBtn.textContent = 'Approve & Execute';
+        approveBtn.addEventListener('click', () => submitConfirm(actions, confirmId, 'yes'));
+
+        const rejectBtn = document.createElement('button');
+        rejectBtn.type = 'button';
+        rejectBtn.className = 'btn btn-danger';
+        rejectBtn.textContent = 'Reject';
+        rejectBtn.addEventListener('click', () => submitConfirm(actions, confirmId, 'no'));
+
+        actions.append(approveBtn, rejectBtn);
+        card.append(title, pre, actions);
         parent.appendChild(card);
+        el.messages.scrollTop = el.messages.scrollHeight;
     }
 
-    async function submitConfirm(btn, confirmId, rawInput) {
-        const actions = btn.parentElement;
-        actions.querySelectorAll('button').forEach(b => b.disabled = true);
+    async function submitConfirm(actionsEl, confirmId, rawInput) {
+        actionsEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
         try {
-            const resp = await fetch('/api/v1/chat/confirm', {
+            const data = await apiJson('/api/v1/chat/confirm', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...apiHeaders() },
-                body: JSON.stringify({ sessionId, confirmId, rawInput })
+                body: { sessionId, confirmId, rawInput }
             });
-            const data = await resp.json();
-            const status = document.createElement('div');
-            status.style.marginTop = '8px';
-            status.style.fontSize = '12px';
-            status.textContent = data.message || (rawInput === 'yes' ? 'Approved' : 'Rejected');
-            actions.parentElement.appendChild(status);
+            const status = createNotice(rawInput === 'yes' ? 'ok' : 'warn', data.message || (rawInput === 'yes' ? 'Approved' : 'Rejected'));
+            actionsEl.parentElement.appendChild(status);
         } catch (err) {
-            actions.parentElement.appendChild(document.createTextNode('Confirm error: ' + err.message));
+            actionsEl.parentElement.appendChild(createNotice('err', 'Confirm error: ' + err.message));
         }
     }
 
-    function appendMessage(role, text) {
-        const container = document.getElementById('messages');
-        const el = document.createElement('div');
-        el.className = 'msg ' + role;
-        if (text) el.textContent = text;
-        container.appendChild(el);
-        container.scrollTop = container.scrollHeight;
-        return el;
-    }
-
-    async function toggleDrawer(type) {
-        const drawer = document.getElementById('sideDrawer');
-        if (currentDrawer === type && drawer.classList.contains('open')) {
+    // -------------------------------------------------------------------------
+    // 6-Tab Workbench Drawer
+    // -------------------------------------------------------------------------
+    function openDrawerTab(tab, allowToggle = false) {
+        if (allowToggle && currentDrawer === tab && el.sideDrawer.classList.contains('open')) {
             closeDrawer();
             return;
         }
-        currentDrawer = type;
-        drawer.classList.add('open');
-        const title = document.getElementById('drawerTitle');
-        const body = document.getElementById('drawerBody');
-        body.innerHTML = 'Loading...';
+        currentDrawer = tab;
+        el.sideDrawer.classList.add('open');
+        el.drawerTitle.textContent = DRAWER_TITLES[tab] || 'Workbench';
+        el.drawerTabs.querySelectorAll('.drawer-tab').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
 
-        if (type === 'metadata') {
-            title.textContent = 'Semantic DSL Metadata';
-            const resp = await fetch('/api/v1/metadata/overview', { headers: apiHeaders() });
-            const data = await resp.json();
-            body.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:10px;">
-                <button class="btn btn-primary" onclick="triggerReindex(false)">Seed Missing Embeddings</button>
-                <button class="btn" onclick="triggerReindex(true)">Force Reindex All</button>
-            </div>
-            <div id="reindexStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
-            <pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
-        } else if (type === 'trace') {
-            title.textContent = 'Recent Traces';
-            const resp = await fetch('/api/v1/traces', { headers: apiHeaders() });
-            const list = await resp.json();
-            if (!Array.isArray(list) || list.length === 0) {
-                body.innerHTML = '<div style="color:var(--muted);">No traces yet.</div>';
-                return;
-            }
-            body.innerHTML = list.map(t => `
-                <div class="trace-item" onclick="loadTraceDetail('${encodeURIComponent(t.sessionId)}')">
-                    <div><b>${escapeHtml(t.status || '')}</b> · ${escapeHtml(t.modelName || '')} (${t.totalDurationMs || 0} ms)</div>
-                    <div style="color:var(--muted);margin-top:4px;">${escapeHtml(t.question || '')}</div>
-                </div>
-            `).join('');
-        } else {
-            title.textContent = 'Session Memory';
-            const resp = await fetch(`/api/v1/memory/session/${encodeURIComponent(sessionId)}`, { headers: apiHeaders() });
-            const data = await resp.json();
-            body.innerHTML = `<pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
-        }
-    }
-
-    async function loadTraceDetail(encodedSid) {
-        const body = document.getElementById('drawerBody');
-        const resp = await fetch(`/api/v1/traces/${encodedSid}`, { headers: apiHeaders() });
-        const data = await resp.json();
-        body.innerHTML = `<button class="btn" style="margin-bottom:10px;" onclick="toggleDrawer('trace')">Back</button>
-            <pre class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+        if (tab === 'metadata') loadMetadataTab();
+        else if (tab === 'bad-cases') loadBadCasesTab();
+        else if (tab === 'bootstrap') renderBootstrapTab();
+        else if (tab === 'yaml') renderYamlTab();
+        else if (tab === 'trace') loadTracesTab();
+        else if (tab === 'memory') loadMemoryTab();
     }
 
     function closeDrawer() {
-        document.getElementById('sideDrawer').classList.remove('open');
+        el.sideDrawer.classList.remove('open');
         currentDrawer = null;
     }
 
-    async function loadMetadataSuggestions() {
-        const bar = document.getElementById('quickBar');
+    // Tab 1: Metadata (Overview + Embeddings Reindex + DataSources & Reload Pools)
+    async function loadMetadataTab() {
+        el.drawerBody.textContent = 'Loading metadata...';
+        const domain = getDomain();
+        const overviewUrl = domain
+            ? `/api/v1/metadata/overview?domain=${encodeURIComponent(domain)}`
+            : '/api/v1/metadata/overview';
         try {
-            const resp = await fetch('/api/v1/metadata/overview', { headers: apiHeaders() });
+            const [overview, datasources] = await Promise.all([
+                apiJson(overviewUrl),
+                apiJson('/api/v1/metadata/datasources').catch(() => null)
+            ]);
+            const dsList = Array.isArray(datasources)
+                ? datasources
+                : (Array.isArray(overview.datasources) ? overview.datasources : []);
+
+            el.drawerBody.textContent = '';
+
+            if (domain) {
+                el.drawerBody.appendChild(createNotice('info', `Scoped to domain: ${domain}`));
+            }
+
+            // Counts grid
+            const counts = overview.counts || {};
+            const countTitle = document.createElement('div');
+            countTitle.className = 'section-title';
+            countTitle.textContent = 'Semantic Catalog Overview';
+            el.drawerBody.appendChild(countTitle);
+
+            const grid = document.createElement('div');
+            grid.className = 'stat-grid';
+            const metricItems = [
+                ['Entities', counts.entities],
+                ['Metrics', counts.metrics],
+                ['Dimensions', counts.dimensions],
+                ['Relations', counts.relations],
+                ['Named Filters', counts.namedFilters],
+                ['Synonyms', counts.synonyms],
+                ['Golden Cases', counts.goldenCases],
+                ['Pending Bad', counts.pendingBadCases],
+                ['DataSources', counts.datasources ?? dsList.length]
+            ];
+            metricItems.forEach(([k, v]) => {
+                const c = document.createElement('div');
+                c.className = 'stat-card';
+                const ke = document.createElement('div');
+                ke.className = 'k';
+                ke.textContent = k;
+                const ve = document.createElement('div');
+                ve.className = 'v';
+                ve.textContent = String(v ?? 0);
+                c.append(ke, ve);
+                grid.appendChild(c);
+            });
+            el.drawerBody.appendChild(grid);
+
+            // Embedding reindex actions
+            const embTitle = document.createElement('div');
+            embTitle.className = 'section-title';
+            embTitle.textContent = 'Vector Embeddings (pgvector)';
+            el.drawerBody.appendChild(embTitle);
+
+            const embRow = document.createElement('div');
+            embRow.className = 'row-actions';
+            const seedBtn = document.createElement('button');
+            seedBtn.type = 'button';
+            seedBtn.className = 'btn btn-sm btn-primary';
+            seedBtn.textContent = 'Seed Missing Embeddings';
+            const forceBtn = document.createElement('button');
+            forceBtn.type = 'button';
+            forceBtn.className = 'btn btn-sm';
+            forceBtn.textContent = 'Force Reindex All';
+            embRow.append(seedBtn, forceBtn);
+            el.drawerBody.appendChild(embRow);
+
+            const reindexStatus = document.createElement('div');
+            el.drawerBody.appendChild(reindexStatus);
+
+            const runReindex = async (force) => {
+                seedBtn.disabled = true;
+                forceBtn.disabled = true;
+                reindexStatus.textContent = '';
+                reindexStatus.appendChild(createNotice('info', force ? 'Force reindexing all embeddings...' : 'Seeding missing embeddings...'));
+                try {
+                    const data = await apiJson(`/api/v1/metadata/reindex?force=${force}`, { method: 'POST' });
+                    reindexStatus.textContent = '';
+                    reindexStatus.appendChild(createNotice('ok', 'Reindex completed: ' + JSON.stringify(data.seeded || data)));
+                } catch (err) {
+                    reindexStatus.textContent = '';
+                    reindexStatus.appendChild(createNotice('err', 'Reindex failed: ' + err.message));
+                } finally {
+                    seedBtn.disabled = false;
+                    forceBtn.disabled = false;
+                }
+            };
+            seedBtn.addEventListener('click', () => runReindex(false));
+            forceBtn.addEventListener('click', () => runReindex(true));
+
+            // DataSources section & Reload Pools
+            const dsTitle = document.createElement('div');
+            dsTitle.className = 'section-title';
+            const dsHeading = document.createElement('span');
+            dsHeading.textContent = `Business DataSources (${dsList.length})`;
+            const reloadBtn = document.createElement('button');
+            reloadBtn.type = 'button';
+            reloadBtn.className = 'btn btn-sm';
+            reloadBtn.textContent = 'Reload Pools';
+            dsTitle.append(dsHeading, reloadBtn);
+            el.drawerBody.appendChild(dsTitle);
+
+            const dsStatus = document.createElement('div');
+            el.drawerBody.appendChild(dsStatus);
+
+            reloadBtn.addEventListener('click', async () => {
+                reloadBtn.disabled = true;
+                dsStatus.textContent = '';
+                dsStatus.appendChild(createNotice('info', 'Reloading datasource pools...'));
+                try {
+                    const res = await apiJson('/api/v1/metadata/datasources/reload', { method: 'POST' });
+                    dsStatus.textContent = '';
+                    dsStatus.appendChild(createNotice('ok', `Reloaded pools (closed=${res.reloadedPools ?? 0}).`));
+                    loadMetadataTab();
+                } catch (err) {
+                    dsStatus.textContent = '';
+                    dsStatus.appendChild(createNotice('err', 'Reload failed: ' + err.message));
+                    reloadBtn.disabled = false;
+                }
+            });
+
+            if (dsList.length === 0) {
+                el.drawerBody.appendChild(createNotice('info', 'No datasources reported.'));
+            } else {
+                dsList.forEach(ds => {
+                    const card = document.createElement('div');
+                    card.className = 'panel-card';
+                    const top = document.createElement('div');
+                    top.className = 'row-actions';
+                    top.style.justifyContent = 'space-between';
+
+                    const nameEl = document.createElement('strong');
+                    nameEl.textContent = ds.datasourceCode || 'default';
+                    const pills = document.createElement('div');
+                    pills.className = 'row-actions';
+                    if (ds.dialect) {
+                        const dp = document.createElement('span');
+                        dp.className = 'pill pill-sky';
+                        dp.textContent = ds.dialect;
+                        pills.appendChild(dp);
+                    }
+                    const ro = document.createElement('span');
+                    ro.className = 'pill ' + (ds.readOnly === false ? 'pill-amber' : 'pill-green');
+                    ro.textContent = ds.readOnly === false ? 'RW' : 'READ-ONLY';
+                    pills.appendChild(ro);
+                    top.append(nameEl, pills);
+
+                    const sub = document.createElement('div');
+                    sub.style.cssText = 'color:var(--muted);margin-top:4px;font-size:11px;';
+                    const metaBits = [];
+                    if (ds.datasourceName) metaBits.push(ds.datasourceName);
+                    if (ds.source) metaBits.push(`src=${ds.source}`);
+                    if (ds.maxRows) metaBits.push(`maxRows=${ds.maxRows}`);
+                    if (ds.statementTimeoutMs) metaBits.push(`timeout=${ds.statementTimeoutMs}ms`);
+                    if (ds.poolInitialized !== undefined) metaBits.push(`pool=${ds.poolInitialized ? 'active' : 'lazy'}`);
+                    sub.textContent = metaBits.join(' · ');
+
+                    card.append(top, sub);
+                    el.drawerBody.appendChild(card);
+                });
+            }
+
+            // Raw JSON details
+            const details = document.createElement('details');
+            details.style.marginTop = '10px';
+            const sum = document.createElement('summary');
+            sum.textContent = 'Raw Metadata Overview JSON';
+            const pre = document.createElement('pre');
+            pre.className = 'json-box';
+            pre.textContent = JSON.stringify(overview, null, 2);
+            details.append(sum, pre);
+            el.drawerBody.appendChild(details);
+        } catch (err) {
+            el.drawerBody.textContent = '';
+            el.drawerBody.appendChild(createNotice('err', 'Failed to load metadata: ' + err.message));
+        }
+    }
+
+    // Tab 2: Bad Cases Flywheel
+    let badCaseStatusFilter = 'PENDING';
+
+    async function loadBadCasesTab() {
+        el.drawerBody.textContent = '';
+
+        const bar = document.createElement('div');
+        bar.className = 'row-actions';
+        bar.style.cssText = 'justify-content:space-between;margin-bottom:10px;';
+
+        const left = document.createElement('div');
+        left.className = 'row-actions';
+        const sel = document.createElement('select');
+        sel.className = 'field-input';
+        ['PENDING', 'PROMOTED', 'DISMISSED'].forEach(st => {
+            const opt = document.createElement('option');
+            opt.value = st;
+            opt.textContent = st;
+            if (st === badCaseStatusFilter) opt.selected = true;
+            sel.appendChild(opt);
+        });
+        sel.addEventListener('change', () => {
+            badCaseStatusFilter = sel.value;
+            loadBadCasesTab();
+        });
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'btn btn-sm';
+        refreshBtn.textContent = 'Refresh';
+        refreshBtn.addEventListener('click', loadBadCasesTab);
+        left.append(sel, refreshBtn);
+
+        const countSpan = document.createElement('span');
+        countSpan.style.color = 'var(--muted)';
+        countSpan.textContent = 'Loading...';
+        bar.append(left, countSpan);
+        el.drawerBody.appendChild(bar);
+
+        const listWrap = document.createElement('div');
+        el.drawerBody.appendChild(listWrap);
+
+        try {
+            const list = await apiJson(`/api/v1/metadata/bad-cases?status=${encodeURIComponent(badCaseStatusFilter)}&limit=50`);
+            const items = Array.isArray(list) ? list : [];
+            countSpan.textContent = `${items.length} item(s)`;
+            if (items.length === 0) {
+                listWrap.appendChild(createNotice('info', `No ${badCaseStatusFilter} bad cases found.`));
+                return;
+            }
+            items.forEach(bc => listWrap.appendChild(renderBadCaseCard(bc)));
+        } catch (err) {
+            countSpan.textContent = 'Error';
+            listWrap.appendChild(createNotice('err', 'Failed to load bad cases: ' + err.message));
+        }
+    }
+
+    function renderBadCaseCard(bc) {
+        const card = document.createElement('div');
+        card.className = 'panel-card';
+
+        const header = document.createElement('div');
+        header.className = 'row-actions';
+        header.style.justifyContent = 'space-between';
+
+        const leftMeta = document.createElement('div');
+        leftMeta.className = 'row-actions';
+        const idSpan = document.createElement('strong');
+        idSpan.textContent = `#${bc.id ?? '?'}`;
+        const stagePill = document.createElement('span');
+        stagePill.className = 'pill pill-amber';
+        stagePill.textContent = bc.failureStage || 'UNKNOWN';
+        const statusPill = document.createElement('span');
+        statusPill.className = 'pill ' + (bc.status === 'PROMOTED' ? 'pill-green' : bc.status === 'DISMISSED' ? 'pill-red' : 'pill-sky');
+        statusPill.textContent = bc.status || 'PENDING';
+        leftMeta.append(idSpan, stagePill, statusPill);
+
+        const timeSpan = document.createElement('span');
+        timeSpan.style.cssText = 'font-size:10.5px;color:var(--muted);';
+        timeSpan.textContent = bc.createdAt ? String(bc.createdAt).slice(0, 19).replace('T', ' ') : '';
+        header.append(leftMeta, timeSpan);
+
+        const qDiv = document.createElement('div');
+        qDiv.style.cssText = 'margin-top:6px;font-weight:500;color:var(--text);';
+        qDiv.textContent = bc.question || '(no question)';
+
+        const reasonDiv = document.createElement('div');
+        reasonDiv.style.cssText = 'margin-top:4px;color:#fca5a5;font-size:11.5px;';
+        reasonDiv.textContent = bc.failureReason || '';
+
+        const details = document.createElement('details');
+        details.style.marginTop = '8px';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Inspect DSL / SQL & Review Actions';
+        details.appendChild(summary);
+
+        const metaInfo = document.createElement('div');
+        metaInfo.style.cssText = 'font-size:11px;color:var(--muted);margin:6px 0;font-family:var(--mono);';
+        metaInfo.textContent = `session=${bc.sessionId || '-'} · intent=${bc.intent || '-'}`;
+        details.appendChild(metaInfo);
+
+        const dslLabel = document.createElement('div');
+        dslLabel.style.cssText = 'font-size:11px;color:var(--muted);margin-top:6px;';
+        dslLabel.textContent = 'Original DSL:';
+        const dslPre = document.createElement('pre');
+        dslPre.className = 'json-box';
+        dslPre.textContent = formatJsonSafe(bc.dslJson) || '(empty)';
+        details.append(dslLabel, dslPre);
+
+        const sqlLabel = document.createElement('div');
+        sqlLabel.style.cssText = 'font-size:11px;color:var(--muted);margin-top:6px;';
+        sqlLabel.textContent = 'Original SQL:';
+        const sqlPre = document.createElement('pre');
+        sqlPre.className = 'json-box';
+        sqlPre.textContent = bc.generatedSql || '(empty)';
+        details.append(sqlLabel, sqlPre);
+
+        if (bc.status === 'PENDING') {
+            const corrField = makeField('Corrected DSL JSON (validated before promotion)', 'textarea', formatJsonSafe(bc.correctedDsl || bc.dslJson || ''));
+            corrField.input.rows = 6;
+            const metaGrid = document.createElement('div');
+            metaGrid.className = 'form-grid';
+            const intentField = makeField('Intent (optional)', 'input', bc.intent || '', 'METRIC_QUERY / DIMENSION_ANALYSIS');
+            const reviewerField = makeField('Reviewer', 'input', 'web-ui');
+            metaGrid.append(intentField.wrap, reviewerField.wrap);
+
+            const descField = makeField('Description (optional)', 'input', '', 'Promoted from web workbench');
+            const actionStatus = document.createElement('div');
+
+            const btnRow = document.createElement('div');
+            btnRow.className = 'row-actions';
+            const promoteBtn = document.createElement('button');
+            promoteBtn.type = 'button';
+            promoteBtn.className = 'btn btn-sm btn-success';
+            promoteBtn.textContent = 'Promote to Golden';
+            const dismissBtn = document.createElement('button');
+            dismissBtn.type = 'button';
+            dismissBtn.className = 'btn btn-sm btn-danger';
+            dismissBtn.textContent = 'Dismiss';
+            btnRow.append(promoteBtn, dismissBtn);
+
+            promoteBtn.addEventListener('click', async () => {
+                actionStatus.textContent = '';
+                promoteBtn.disabled = true;
+                dismissBtn.disabled = true;
+                try {
+                    const res = await apiJson(`/api/v1/metadata/bad-cases/${encodeURIComponent(bc.id)}/promote`, {
+                        method: 'POST',
+                        body: {
+                            correctedDsl: corrField.input.value.trim(),
+                            intent: intentField.input.value.trim() || undefined,
+                            description: descField.input.value.trim() || undefined,
+                            reviewer: reviewerField.input.value.trim() || 'web-ui'
+                        }
+                    });
+                    const gc = res.goldenCase || {};
+                    actionStatus.appendChild(createNotice('ok', `Promoted to Golden Case: ${gc.caseCode || 'OK'}`));
+                    setTimeout(loadBadCasesTab, 650);
+                } catch (err) {
+                    actionStatus.appendChild(createNotice('err', 'Promote failed: ' + err.message));
+                    promoteBtn.disabled = false;
+                    dismissBtn.disabled = false;
+                }
+            });
+
+            dismissBtn.addEventListener('click', async () => {
+                actionStatus.textContent = '';
+                promoteBtn.disabled = true;
+                dismissBtn.disabled = true;
+                try {
+                    const reviewer = reviewerField.input.value.trim() || 'web-ui';
+                    await apiJson(`/api/v1/metadata/bad-cases/${encodeURIComponent(bc.id)}/dismiss?reviewer=${encodeURIComponent(reviewer)}`, {
+                        method: 'POST'
+                    });
+                    actionStatus.appendChild(createNotice('ok', `Dismissed Bad Case #${bc.id}.`));
+                    setTimeout(loadBadCasesTab, 500);
+                } catch (err) {
+                    actionStatus.appendChild(createNotice('err', 'Dismiss failed: ' + err.message));
+                    promoteBtn.disabled = false;
+                    dismissBtn.disabled = false;
+                }
+            });
+
+            details.append(corrField.wrap, metaGrid, descField.wrap, btnRow, actionStatus);
+        } else if (bc.correctedDsl) {
+            const cLabel = document.createElement('div');
+            cLabel.style.cssText = 'font-size:11px;color:var(--muted);margin-top:6px;';
+            cLabel.textContent = `Corrected DSL (reviewed by ${bc.reviewedBy || '-'}):`;
+            const cPre = document.createElement('pre');
+            cPre.className = 'json-box';
+            cPre.textContent = formatJsonSafe(bc.correctedDsl);
+            details.append(cLabel, cPre);
+        }
+
+        card.append(header, qDiv, reasonDiv, details);
+        return card;
+    }
+
+    // Tab 3: Metadata Auto-Bootstrap
+    function renderBootstrapTab() {
+        el.drawerBody.textContent = '';
+
+        const title = document.createElement('div');
+        title.className = 'section-title';
+        title.textContent = 'PostgreSQL Cold-Start Schema Scanner';
+        el.drawerBody.appendChild(title);
+
+        const grid = document.createElement('div');
+        grid.className = 'form-grid';
+        const dsField = makeField('datasourceCode', 'input', 'default');
+        const schemaField = makeField('schemaName', 'input', 'public');
+        grid.append(dsField.wrap, schemaField.wrap);
+
+        const domainField = makeField('domainCode', 'input', getDomain() || 'default');
+
+        const checks = document.createElement('div');
+        checks.className = 'check-row';
+        const sampleCb = makeCheckbox('sampleEnumValues', true);
+        const enrichCb = makeCheckbox('enrichWithLlm', false);
+        checks.append(sampleCb.label, enrichCb.label);
+
+        const genBtn = document.createElement('button');
+        genBtn.type = 'button';
+        genBtn.className = 'btn btn-primary';
+        genBtn.textContent = 'Generate Draft';
+
+        const statusArea = document.createElement('div');
+        const summaryArea = document.createElement('div');
+
+        const draftField = makeField('Editable Bootstrap Draft JSON', 'textarea', bootstrapDraftText, 'Click "Generate Draft" to inspect schema tables and generate a reviewable draft...');
+        draftField.input.rows = 14;
+        draftField.input.addEventListener('input', () => {
+            bootstrapDraftText = draftField.input.value;
+        });
+
+        const applyRow = document.createElement('div');
+        applyRow.className = 'row-actions';
+        applyRow.style.justifyContent = 'space-between';
+        const reindexCb = makeCheckbox('Reindex embeddings', true);
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn btn-success';
+        applyBtn.textContent = 'Apply & Reindex';
+        applyRow.append(reindexCb.label, applyBtn);
+
+        const applyStatus = document.createElement('div');
+
+        el.drawerBody.append(grid, domainField.wrap, checks, genBtn, statusArea, summaryArea, draftField.wrap, applyRow, applyStatus);
+
+        genBtn.addEventListener('click', async () => {
+            genBtn.disabled = true;
+            statusArea.textContent = '';
+            summaryArea.textContent = '';
+            statusArea.appendChild(createNotice('info', 'Scanning database metadata and generating draft...'));
+            try {
+                const draft = await apiJson('/api/v1/metadata/bootstrap', {
+                    method: 'POST',
+                    body: {
+                        datasourceCode: dsField.input.value.trim() || 'default',
+                        schemaName: schemaField.input.value.trim() || 'public',
+                        domainCode: domainField.input.value.trim() || 'default',
+                        sampleEnumValues: sampleCb.input.checked,
+                        enrichWithLlm: enrichCb.input.checked
+                    }
+                });
+                bootstrapDraftText = JSON.stringify(draft, null, 2);
+                draftField.input.value = bootstrapDraftText;
+                statusArea.textContent = '';
+                statusArea.appendChild(createNotice('ok',
+                    `Draft ready: ${(draft.entities || []).length} entities, ${(draft.attributes || []).length} attributes, `
+                    + `${(draft.relations || []).length} relations, ${(draft.dimensions || []).length} dimensions, `
+                    + `${(draft.dimensionValues || []).length} enum values, ${(draft.metrics || []).length} metrics.`
+                ));
+                if (Array.isArray(draft.warnings) && draft.warnings.length > 0) {
+                    summaryArea.appendChild(createNotice('warn', 'Warnings:\n- ' + draft.warnings.join('\n- ')));
+                }
+            } catch (err) {
+                statusArea.textContent = '';
+                statusArea.appendChild(createNotice('err', 'Generate draft failed: ' + err.message));
+            } finally {
+                genBtn.disabled = false;
+            }
+        });
+
+        applyBtn.addEventListener('click', async () => {
+            applyStatus.textContent = '';
+            const raw = draftField.input.value.trim();
+            if (!raw) {
+                applyStatus.appendChild(createNotice('err', 'Draft JSON is empty. Generate or paste a draft first.'));
+                return;
+            }
+            let parsedDraft;
+            try {
+                parsedDraft = JSON.parse(raw);
+            } catch (e) {
+                applyStatus.appendChild(createNotice('err', 'Invalid Draft JSON: ' + e.message));
+                return;
+            }
+            applyBtn.disabled = true;
+            applyStatus.appendChild(createNotice('info', 'Applying draft to dsl_* tables...'));
+            try {
+                const res = await apiJson('/api/v1/metadata/bootstrap/apply', {
+                    method: 'POST',
+                    body: {
+                        draft: parsedDraft,
+                        reindex: reindexCb.input.checked
+                    }
+                });
+                applyStatus.textContent = '';
+                applyStatus.appendChild(createNotice('ok', 'Bootstrap applied successfully!'));
+                const pre = document.createElement('pre');
+                pre.className = 'json-box';
+                pre.textContent = JSON.stringify(res, null, 2);
+                applyStatus.appendChild(pre);
+                loadMetadataSuggestions();
+            } catch (err) {
+                applyStatus.textContent = '';
+                applyStatus.appendChild(createNotice('err', 'Apply failed: ' + err.message));
+            } finally {
+                applyBtn.disabled = false;
+            }
+        });
+    }
+
+    function makeCheckbox(text, checked) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = Boolean(checked);
+        label.append(input, document.createTextNode(text));
+        return { label, input };
+    }
+
+    // Tab 4: Declarative YAML Semantic Model
+    function renderYamlTab() {
+        el.drawerBody.textContent = '';
+
+        const title = document.createElement('div');
+        title.className = 'section-title';
+        title.textContent = 'Semantic Model as Code (YAML)';
+        el.drawerBody.appendChild(title);
+
+        const bar = document.createElement('div');
+        bar.className = 'row-actions';
+        bar.style.marginBottom = '8px';
+
+        const exportBtn = document.createElement('button');
+        exportBtn.type = 'button';
+        exportBtn.className = 'btn btn-sm btn-primary';
+        exportBtn.textContent = 'Export Current YAML';
+
+        const validateBtn = document.createElement('button');
+        validateBtn.type = 'button';
+        validateBtn.className = 'btn btn-sm';
+        validateBtn.textContent = 'Validate';
+
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn btn-sm btn-success';
+        applyBtn.textContent = 'Apply';
+
+        const reindexCb = makeCheckbox('Reindex', false);
+        bar.append(exportBtn, validateBtn, applyBtn, reindexCb.label);
+        el.drawerBody.appendChild(bar);
+
+        const editorField = makeField('YAML Model Definition', 'textarea', yamlEditorText, 'Click "Export Current YAML" or paste a declarative semantic model YAML...');
+        editorField.input.rows = 16;
+        editorField.input.addEventListener('input', () => {
+            yamlEditorText = editorField.input.value;
+        });
+        el.drawerBody.appendChild(editorField.wrap);
+
+        const outputArea = document.createElement('div');
+        el.drawerBody.appendChild(outputArea);
+
+        exportBtn.addEventListener('click', async () => {
+            exportBtn.disabled = true;
+            outputArea.textContent = '';
+            outputArea.appendChild(createNotice('info', 'Exporting current semantic model as YAML...'));
+            const domain = getDomain();
+            const url = domain
+                ? `/api/v1/metadata/yaml/export?domain=${encodeURIComponent(domain)}`
+                : '/api/v1/metadata/yaml/export';
+            try {
+                const yaml = await apiText(url);
+                yamlEditorText = yaml;
+                editorField.input.value = yaml;
+                outputArea.textContent = '';
+                outputArea.appendChild(createNotice('ok', `Exported YAML (${yaml.length} chars)${domain ? ' for domain=' + domain : ''}.`));
+            } catch (err) {
+                outputArea.textContent = '';
+                outputArea.appendChild(createNotice('err', 'Export failed: ' + err.message));
+            } finally {
+                exportBtn.disabled = false;
+            }
+        });
+
+        validateBtn.addEventListener('click', async () => {
+            const yaml = editorField.input.value;
+            outputArea.textContent = '';
+            if (!yaml.trim()) {
+                outputArea.appendChild(createNotice('err', 'YAML content is empty.'));
+                return;
+            }
+            validateBtn.disabled = true;
+            outputArea.appendChild(createNotice('info', 'Validating YAML model...'));
+            try {
+                const res = await apiJson('/api/v1/metadata/yaml/validate', {
+                    method: 'POST',
+                    body: { yaml }
+                });
+                outputArea.textContent = '';
+                const isValid = Boolean(res.valid);
+                outputArea.appendChild(createNotice(isValid ? 'ok' : 'err',
+                    isValid ? 'YAML Validation PASSED.' : 'YAML Validation FAILED.'
+                ));
+                if (Array.isArray(res.errors) && res.errors.length > 0) {
+                    outputArea.appendChild(createNotice('err', 'Errors:\n- ' + res.errors.join('\n- ')));
+                }
+                if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+                    outputArea.appendChild(createNotice('warn', 'Warnings:\n- ' + res.warnings.join('\n- ')));
+                }
+                if (res.counts) {
+                    const pre = document.createElement('pre');
+                    pre.className = 'json-box';
+                    pre.textContent = JSON.stringify(res.counts, null, 2);
+                    outputArea.appendChild(pre);
+                }
+            } catch (err) {
+                outputArea.textContent = '';
+                outputArea.appendChild(createNotice('err', 'Validate failed: ' + err.message));
+            } finally {
+                validateBtn.disabled = false;
+            }
+        });
+
+        applyBtn.addEventListener('click', async () => {
+            const yaml = editorField.input.value;
+            outputArea.textContent = '';
+            if (!yaml.trim()) {
+                outputArea.appendChild(createNotice('err', 'YAML content is empty.'));
+                return;
+            }
+            applyBtn.disabled = true;
+            outputArea.appendChild(createNotice('info', 'Applying YAML model to metadata tables...'));
+            try {
+                const res = await apiJson('/api/v1/metadata/yaml/apply', {
+                    method: 'POST',
+                    body: { yaml, reindex: reindexCb.input.checked }
+                });
+                outputArea.textContent = '';
+                outputArea.appendChild(createNotice('ok', 'YAML model applied successfully!'));
+                const pre = document.createElement('pre');
+                pre.className = 'json-box';
+                pre.textContent = JSON.stringify(res, null, 2);
+                outputArea.appendChild(pre);
+                loadMetadataSuggestions();
+            } catch (err) {
+                outputArea.textContent = '';
+                outputArea.appendChild(createNotice('err', 'Apply failed: ' + err.message));
+            } finally {
+                applyBtn.disabled = false;
+            }
+        });
+    }
+
+    // Tab 5: Traces (fixes durationMs bug, displays traceId & multi-turn independent entries, zero inline onclick)
+    async function loadTracesTab() {
+        el.drawerBody.textContent = '';
+
+        const bar = document.createElement('div');
+        bar.className = 'row-actions';
+        bar.style.cssText = 'justify-content:space-between;margin-bottom:10px;';
+        const countSpan = document.createElement('span');
+        countSpan.style.color = 'var(--muted)';
+        countSpan.textContent = 'Loading traces...';
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'btn btn-sm';
+        refreshBtn.textContent = 'Refresh';
+        refreshBtn.addEventListener('click', loadTracesTab);
+        bar.append(countSpan, refreshBtn);
+        el.drawerBody.appendChild(bar);
+
+        const listWrap = document.createElement('div');
+        el.drawerBody.appendChild(listWrap);
+
+        try {
+            const list = await apiJson('/api/v1/traces');
+            if (!Array.isArray(list) || list.length === 0) {
+                countSpan.textContent = '0 traces';
+                listWrap.appendChild(createNotice('info', 'No traces yet.'));
+                return;
+            }
+            countSpan.textContent = `${list.length} trace(s)`;
+            list.forEach(t => {
+                const item = document.createElement('div');
+                item.className = 'trace-item';
+                const lookupId = t.traceId || t.sessionId;
+                item.addEventListener('click', () => loadTraceDetail(lookupId));
+
+                const top = document.createElement('div');
+                top.className = 'row-actions';
+                top.style.justifyContent = 'space-between';
+
+                const left = document.createElement('div');
+                left.className = 'row-actions';
+                const stPill = document.createElement('span');
+                const st = t.status || 'UNKNOWN';
+                stPill.className = 'pill ' + (st === 'COMPLETED' ? 'pill-green' : st === 'FAILED' ? 'pill-red' : st === 'CANCELLED' ? 'pill-amber' : 'pill-sky');
+                stPill.textContent = st;
+                const modelSpan = document.createElement('span');
+                modelSpan.style.fontWeight = '600';
+                modelSpan.textContent = t.modelName || 'default';
+                left.append(stPill, modelSpan);
+                if (t.tier) {
+                    const tierPill = document.createElement('span');
+                    tierPill.className = 'pill';
+                    tierPill.textContent = t.tier;
+                    left.appendChild(tierPill);
+                }
+
+                const durMs = t.durationMs ?? t.totalDurationMs ?? 0;
+                const durSpan = document.createElement('span');
+                durSpan.style.cssText = 'font-family:var(--mono);color:var(--accent);font-weight:600;';
+                durSpan.textContent = `${durMs} ms`;
+                top.append(left, durSpan);
+
+                const idsLine = document.createElement('div');
+                idsLine.style.cssText = 'font-size:10.5px;color:var(--muted);margin-top:5px;font-family:var(--mono);';
+                const idParts = [];
+                if (t.traceId) idParts.push('trace: ' + String(t.traceId).slice(0, 12));
+                if (t.sessionId) idParts.push('session: ' + String(t.sessionId).slice(0, 12));
+                if (t.startTimeMs) idParts.push(new Date(t.startTimeMs).toLocaleTimeString());
+                idsLine.textContent = idParts.join(' · ');
+                if (t.traceId) idsLine.title = `traceId=${t.traceId} | sessionId=${t.sessionId || ''}`;
+
+                const qLine = document.createElement('div');
+                qLine.style.cssText = 'color:var(--text);margin-top:5px;';
+                qLine.textContent = t.question || '';
+
+                item.append(top, idsLine, qLine);
+                listWrap.appendChild(item);
+            });
+        } catch (err) {
+            countSpan.textContent = 'Error';
+            listWrap.appendChild(createNotice('err', 'Failed to load traces: ' + err.message));
+        }
+    }
+
+    async function loadTraceDetail(traceOrSessionId) {
+        el.drawerBody.textContent = 'Loading trace detail...';
+        try {
+            const data = await apiJson(`/api/v1/traces/${encodeURIComponent(traceOrSessionId)}`);
+            el.drawerBody.textContent = '';
+
+            const backBtn = document.createElement('button');
+            backBtn.type = 'button';
+            backBtn.className = 'btn btn-sm';
+            backBtn.style.marginBottom = '10px';
+            backBtn.textContent = '← Back to Traces';
+            backBtn.addEventListener('click', loadTracesTab);
+            el.drawerBody.appendChild(backBtn);
+
+            if (!data || Object.keys(data).length === 0) {
+                el.drawerBody.appendChild(createNotice('warn', 'Trace record not found.'));
+                return;
+            }
+
+            const durMs = data.durationMs ?? data.totalDurationMs ?? 0;
+            const summary = document.createElement('div');
+            summary.className = 'panel-card';
+            const lines = [
+                `Status: ${data.status || '-'} · Duration: ${durMs} ms · Tier: ${data.tier || '-'} · Model: ${data.modelName || '-'}`,
+                data.traceId ? `Trace ID: ${data.traceId}` : null,
+                `Session ID: ${data.sessionId || '-'}`,
+                `Question: ${data.question || '-'}`,
+                data.hitlApproved !== null && data.hitlApproved !== undefined ? `HITL Approved: ${data.hitlApproved}` : null
+            ].filter(Boolean);
+            lines.forEach(line => {
+                const d = document.createElement('div');
+                d.style.marginBottom = '3px';
+                d.textContent = line;
+                summary.appendChild(d);
+            });
+            el.drawerBody.appendChild(summary);
+
+            if (data.error) {
+                el.drawerBody.appendChild(createNotice('err', 'Error: ' + data.error));
+            }
+            if (data.sql) {
+                const st = document.createElement('div');
+                st.className = 'section-title';
+                st.textContent = 'Executed / Pending SQL';
+                const pre = document.createElement('pre');
+                pre.className = 'json-box';
+                pre.textContent = data.sql;
+                el.drawerBody.append(st, pre);
+            }
+            if (Array.isArray(data.steps) && data.steps.length > 0) {
+                const st = document.createElement('div');
+                st.className = 'section-title';
+                st.textContent = `Execution Timeline (${data.steps.length} steps)`;
+                el.drawerBody.appendChild(st);
+                data.steps.forEach(step => {
+                    const row = document.createElement('div');
+                    row.className = 'panel-card';
+                    row.style.padding = '7px 9px';
+                    const head = document.createElement('div');
+                    head.className = 'row-actions';
+                    head.style.justifyContent = 'space-between';
+                    const nm = document.createElement('strong');
+                    nm.textContent = step.name || 'step';
+                    const dm = document.createElement('span');
+                    dm.style.cssText = 'font-family:var(--mono);color:var(--accent);';
+                    dm.textContent = `${step.durationMs ?? 0} ms`;
+                    head.append(nm, dm);
+                    row.appendChild(head);
+                    if (step.detail) {
+                        const dt = document.createElement('div');
+                        dt.style.cssText = 'color:var(--muted);margin-top:3px;word-break:break-word;';
+                        dt.textContent = step.detail;
+                        row.appendChild(dt);
+                    }
+                    el.drawerBody.appendChild(row);
+                });
+            }
+
+            const details = document.createElement('details');
+            details.open = !(Array.isArray(data.steps) && data.steps.length > 0);
+            const sum = document.createElement('summary');
+            sum.textContent = 'Full Trace JSON';
+            const pre = document.createElement('pre');
+            pre.className = 'json-box';
+            pre.textContent = JSON.stringify(data, null, 2);
+            details.append(sum, pre);
+            el.drawerBody.appendChild(details);
+        } catch (err) {
+            el.drawerBody.textContent = '';
+            const backBtn = document.createElement('button');
+            backBtn.type = 'button';
+            backBtn.className = 'btn btn-sm';
+            backBtn.style.marginBottom = '10px';
+            backBtn.textContent = '← Back to Traces';
+            backBtn.addEventListener('click', loadTracesTab);
+            el.drawerBody.append(backBtn, createNotice('err', 'Failed to load trace detail: ' + err.message));
+        }
+    }
+
+    // Tab 6: Memory (with Reset Session Memory button)
+    async function loadMemoryTab() {
+        el.drawerBody.textContent = '';
+
+        const bar = document.createElement('div');
+        bar.className = 'row-actions';
+        bar.style.cssText = 'justify-content:space-between;margin-bottom:10px;';
+
+        const sidBadge = document.createElement('span');
+        sidBadge.style.cssText = 'font-family:var(--mono);color:var(--muted);font-size:11px;';
+        sidBadge.textContent = 'session: ' + sessionId;
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'row-actions';
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'btn btn-sm';
+        refreshBtn.textContent = 'Refresh';
+        refreshBtn.addEventListener('click', loadMemoryTab);
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-sm btn-danger';
+        resetBtn.textContent = 'Reset Session Memory';
+        btnRow.append(refreshBtn, resetBtn);
+        bar.append(sidBadge, btnRow);
+
+        const statusWrap = document.createElement('div');
+        const contentWrap = document.createElement('div');
+        contentWrap.textContent = 'Loading session memory...';
+        el.drawerBody.append(bar, statusWrap, contentWrap);
+
+        let armedReset = false;
+        resetBtn.addEventListener('click', async () => {
+            if (!armedReset) {
+                armedReset = true;
+                resetBtn.textContent = 'Confirm Reset?';
+                setTimeout(() => {
+                    if (armedReset) {
+                        armedReset = false;
+                        resetBtn.textContent = 'Reset Session Memory';
+                    }
+                }, 4000);
+                return;
+            }
+            armedReset = false;
+            resetBtn.disabled = true;
+            resetBtn.textContent = 'Resetting...';
+            statusWrap.textContent = '';
+            try {
+                const res = await apiJson(`/api/v1/memory/session/${encodeURIComponent(sessionId)}`, {
+                    method: 'DELETE'
+                });
+                statusWrap.appendChild(createNotice('ok', 'Cleared session memory: ' + (res.cleared || []).join(', ')));
+                await fetchMemoryBody(contentWrap);
+            } catch (err) {
+                statusWrap.appendChild(createNotice('err', 'Reset failed: ' + err.message));
+            } finally {
+                resetBtn.disabled = false;
+                resetBtn.textContent = 'Reset Session Memory';
+            }
+        });
+
+        await fetchMemoryBody(contentWrap);
+    }
+
+    async function fetchMemoryBody(container) {
+        try {
+            const data = await apiJson(`/api/v1/memory/session/${encodeURIComponent(sessionId)}`);
+            container.textContent = '';
+
+            const stateCounts = data.stateMessageCount || {};
+            const msgTotal = Object.values(stateCounts).reduce((acc, v) => acc + (Number(v) || 0), 0);
+            const snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+            const recentTurns = Array.isArray(data.recentTurns) ? data.recentTurns : [];
+
+            const grid = document.createElement('div');
+            grid.className = 'stat-grid';
+            [
+                ['Redis Context', msgTotal],
+                ['DSL Snapshots', snapshots.length],
+                ['Archived Turns', recentTurns.length]
+            ].forEach(([k, v]) => {
+                const card = document.createElement('div');
+                card.className = 'stat-card';
+                const ke = document.createElement('div');
+                ke.className = 'k';
+                ke.textContent = k;
+                const ve = document.createElement('div');
+                ve.className = 'v';
+                ve.textContent = String(v);
+                card.append(ke, ve);
+                grid.appendChild(card);
+            });
+            container.appendChild(grid);
+
+            const summaryText = data.summary && (data.summary.summary || data.summary.summaryText);
+            if (summaryText) {
+                const st = document.createElement('div');
+                st.className = 'section-title';
+                st.textContent = 'Session Summary';
+                const box = document.createElement('div');
+                box.className = 'panel-card';
+                box.textContent = summaryText;
+                container.append(st, box);
+            }
+
+            const pre = document.createElement('pre');
+            pre.className = 'json-box';
+            pre.textContent = JSON.stringify(data, null, 2);
+            container.appendChild(pre);
+        } catch (err) {
+            container.textContent = '';
+            container.appendChild(createNotice('err', 'Failed to load session memory: ' + err.message));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Suggested Questions (Domain-aware)
+    // -------------------------------------------------------------------------
+    async function loadMetadataSuggestions() {
+        el.quickBar.textContent = '';
+        const domain = getDomain();
+        const url = domain
+            ? `/api/v1/metadata/overview?domain=${encodeURIComponent(domain)}`
+            : '/api/v1/metadata/overview';
+        try {
+            const resp = await fetch(url, { headers: apiHeaders() });
             if (!resp.ok) {
-                bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">Configure X-API-KEY or ask any question below.</span>';
+                const span = document.createElement('span');
+                span.style.cssText = 'font-size:12px;color:var(--muted);';
+                span.textContent = 'Configure X-API-KEY or ask any question below.';
+                el.quickBar.appendChild(span);
                 return;
             }
             const data = await resp.json();
             const questions = Array.isArray(data.suggestedQuestions) ? data.suggestedQuestions : [];
             if (questions.length === 0) {
-                bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">No DSL metadata loaded yet. Populate dsl_* tables to enable semantic queries.</span>';
+                const span = document.createElement('span');
+                span.style.cssText = 'font-size:12px;color:var(--muted);';
+                span.textContent = domain
+                    ? `No DSL metadata found in domain "${domain}".`
+                    : 'No DSL metadata loaded yet. Populate dsl_* tables or use Bootstrap / YAML Model.';
+                el.quickBar.appendChild(span);
                 return;
             }
-            bar.innerHTML = '';
+            if (domain) {
+                const tag = document.createElement('span');
+                tag.className = 'pill pill-sky';
+                tag.textContent = 'domain: ' + domain;
+                el.quickBar.appendChild(tag);
+            }
             questions.forEach(q => {
                 const chip = document.createElement('span');
                 chip.className = 'chip';
                 chip.textContent = q;
-                chip.onclick = () => askPreset(q);
-                bar.appendChild(chip);
+                chip.addEventListener('click', () => askPreset(q));
+                el.quickBar.appendChild(chip);
             });
-        } catch (err) {
-            bar.innerHTML = '<span style="font-size:12px;color:var(--muted);">Ask any question about your business data below.</span>';
+        } catch (_) {
+            const span = document.createElement('span');
+            span.style.cssText = 'font-size:12px;color:var(--muted);';
+            span.textContent = 'Ask any question about your business data below.';
+            el.quickBar.appendChild(span);
         }
     }
 
-    async function triggerReindex(force) {
-        const status = document.getElementById('reindexStatus');
-        if (status) status.textContent = 'Reindexing embeddings...';
+    // -------------------------------------------------------------------------
+    // X-User-Context Modal Controls
+    // -------------------------------------------------------------------------
+    function openUserContextModal() {
+        el.userCtxMsg.textContent = '';
+        el.userCtxTextarea.value = formatJsonSafe(getUserContextRaw());
+        el.userCtxModal.classList.add('open');
+        el.userCtxTextarea.focus();
+    }
+
+    function closeUserContextModal() {
+        el.userCtxModal.classList.remove('open');
+    }
+
+    function parseUserContextJson(raw) {
+        const trimmed = raw.trim();
+        if (!trimmed) return { ok: true, value: '' };
         try {
-            const resp = await fetch(`/api/v1/metadata/reindex?force=${force}`, {
-                method: 'POST',
-                headers: apiHeaders()
-            });
-            const data = await resp.json();
-            if (status) status.textContent = 'Done: ' + JSON.stringify(data.seeded || data);
+            const parsed = JSON.parse(trimmed);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return { ok: false, error: 'X-User-Context must be a JSON object (e.g. {"tenantId":"T01"}).' };
+            }
+            return { ok: true, value: JSON.stringify(parsed), pretty: JSON.stringify(parsed, null, 2) };
         } catch (err) {
-            if (status) status.textContent = 'Reindex error: ' + err.message;
+            return { ok: false, error: 'Invalid JSON: ' + err.message };
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Event Wiring (Zero Inline Handlers)
+    // -------------------------------------------------------------------------
+    el.apiKeyInput.value = getApiKey();
+    el.domainInput.value = getDomain();
+    updateSessionLabel();
+    updateUserContextIndicator();
+
+    el.apiKeyInput.addEventListener('change', () => {
+        localStorage.setItem(STORAGE_KEYS.apiKey, el.apiKeyInput.value.trim());
+        loadMetadataSuggestions();
+    });
+
+    const handleDomainChange = () => {
+        localStorage.setItem(STORAGE_KEYS.domain, el.domainInput.value.trim());
+        loadMetadataSuggestions();
+        if (currentDrawer === 'metadata') loadMetadataTab();
+    };
+    el.domainInput.addEventListener('change', handleDomainChange);
+    el.domainInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') handleDomainChange();
+    });
+
+    el.userCtxBtn.addEventListener('click', openUserContextModal);
+    document.getElementById('userCtxCloseBtn').addEventListener('click', closeUserContextModal);
+    document.getElementById('userCtxCancelBtn').addEventListener('click', closeUserContextModal);
+    el.userCtxModal.addEventListener('click', e => {
+        if (e.target === el.userCtxModal) closeUserContextModal();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && el.userCtxModal.classList.contains('open')) {
+            closeUserContextModal();
+        }
+    });
+    document.getElementById('userCtxFormatBtn').addEventListener('click', () => {
+        el.userCtxMsg.textContent = '';
+        const res = parseUserContextJson(el.userCtxTextarea.value);
+        if (!res.ok) {
+            el.userCtxMsg.appendChild(createNotice('err', res.error));
+            return;
+        }
+        el.userCtxTextarea.value = res.pretty || '';
+    });
+    document.getElementById('userCtxClearBtn').addEventListener('click', () => {
+        el.userCtxTextarea.value = '';
+        localStorage.removeItem(STORAGE_KEYS.userContext);
+        updateUserContextIndicator();
+        el.userCtxMsg.textContent = '';
+        el.userCtxMsg.appendChild(createNotice('ok', 'Cleared X-User-Context header.'));
+    });
+    document.getElementById('userCtxSaveBtn').addEventListener('click', () => {
+        el.userCtxMsg.textContent = '';
+        const res = parseUserContextJson(el.userCtxTextarea.value);
+        if (!res.ok) {
+            el.userCtxMsg.appendChild(createNotice('err', res.error));
+            return;
+        }
+        if (res.value) localStorage.setItem(STORAGE_KEYS.userContext, res.value);
+        else localStorage.removeItem(STORAGE_KEYS.userContext);
+        updateUserContextIndicator();
+        closeUserContextModal();
+    });
+
+    document.getElementById('btnDrawerMetadata').addEventListener('click', () => openDrawerTab('metadata', true));
+    document.getElementById('btnDrawerBadCases').addEventListener('click', () => openDrawerTab('bad-cases', true));
+    document.getElementById('btnDrawerModeling').addEventListener('click', () => {
+        const target = (currentDrawer === 'bootstrap' || currentDrawer === 'yaml') ? currentDrawer : 'bootstrap';
+        openDrawerTab(target, true);
+    });
+    document.getElementById('btnDrawerTrace').addEventListener('click', () => openDrawerTab('trace', true));
+    document.getElementById('btnDrawerMemory').addEventListener('click', () => openDrawerTab('memory', true));
+    document.getElementById('newSessionBtn').addEventListener('click', newSession);
+    document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer);
+
+    el.drawerTabs.querySelectorAll('.drawer-tab').forEach(btn => {
+        btn.addEventListener('click', () => openDrawerTab(btn.dataset.tab, false));
+    });
+
+    el.questionInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') sendQuestion();
+    });
+    el.sendBtn.addEventListener('click', sendQuestion);
 
     loadMetadataSuggestions();
+})();
 </script>
 </body>
 </html>

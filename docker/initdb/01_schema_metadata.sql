@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_entity (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_entity_code ON data_agent.dsl_entity (entity_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_entity_domain ON data_agent.dsl_entity (domain_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_entity_embedding_hnsw ON data_agent.dsl_entity USING hnsw (embedding vector_cosine_ops);
 
 -- 2. Entity Attributes
 CREATE TABLE IF NOT EXISTS data_agent.dsl_attribute (
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_attribute (
 CREATE INDEX IF NOT EXISTS ix_dsl_attribute_entity_code ON data_agent.dsl_attribute (entity_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_attribute_code ON data_agent.dsl_attribute (attribute_code);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_attribute ON data_agent.dsl_attribute (entity_code, attribute_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_attribute_embedding_hnsw ON data_agent.dsl_attribute USING hnsw (embedding vector_cosine_ops);
 
 -- 3. Entity Relations (JOIN Graph)
 CREATE TABLE IF NOT EXISTS data_agent.dsl_relation (
@@ -108,6 +110,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_metric (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_metric_code ON data_agent.dsl_metric (metric_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_metric_entity_code ON data_agent.dsl_metric (entity_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_metric_embedding_hnsw ON data_agent.dsl_metric USING hnsw (embedding vector_cosine_ops);
 
 -- =====================================================================
 -- Tier 2: Precision, Routing & Enterprise Governance (Optional / On-Demand)
@@ -157,6 +160,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_dimension (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_dimension_code ON data_agent.dsl_dimension (dimension_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_dimension_entity ON data_agent.dsl_dimension (entity_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_dimension_embedding_hnsw ON data_agent.dsl_dimension USING hnsw (embedding vector_cosine_ops);
 
 -- 7. Dimension Enum Values
 CREATE TABLE IF NOT EXISTS data_agent.dsl_dimension_value (
@@ -176,6 +180,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_dimension_value (
 CREATE INDEX IF NOT EXISTS ix_dsl_dim_value_dim ON data_agent.dsl_dimension_value (dimension_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_dim_value_code ON data_agent.dsl_dimension_value (value_code);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_dim_value ON data_agent.dsl_dimension_value (dimension_code, value_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_dim_value_embedding_hnsw ON data_agent.dsl_dimension_value USING hnsw (embedding vector_cosine_ops);
 
 -- 8. Metric-Dimension Compatibility (Governance whitelist & required dimensions)
 CREATE TABLE IF NOT EXISTS data_agent.dsl_metric_dimension (
@@ -216,6 +221,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_filter (
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_filter_code ON data_agent.dsl_filter (filter_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_filter_entity ON data_agent.dsl_filter (entity_code);
 CREATE INDEX IF NOT EXISTS ix_dsl_filter_scope ON data_agent.dsl_filter (filter_scope);
+CREATE INDEX IF NOT EXISTS idx_dsl_filter_embedding_hnsw ON data_agent.dsl_filter USING hnsw (embedding vector_cosine_ops);
 
 -- 10. Business Synonyms
 CREATE TABLE IF NOT EXISTS data_agent.dsl_synonym (
@@ -235,6 +241,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_synonym (
 CREATE INDEX IF NOT EXISTS ix_dsl_synonym_text ON data_agent.dsl_synonym (synonym_text);
 CREATE INDEX IF NOT EXISTS ix_dsl_synonym_obj ON data_agent.dsl_synonym (object_code);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_synonym ON data_agent.dsl_synonym (synonym_text, object_type, object_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_synonym_embedding_hnsw ON data_agent.dsl_synonym USING hnsw (embedding vector_cosine_ops);
 
 -- =====================================================================
 -- Tier 3: Continuous Accuracy Flywheel
@@ -257,6 +264,7 @@ CREATE TABLE IF NOT EXISTS data_agent.dsl_golden_case (
     last_edited_dt BIGINT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_dsl_golden_case_code ON data_agent.dsl_golden_case (case_code);
+CREATE INDEX IF NOT EXISTS idx_dsl_golden_case_embedding_hnsw ON data_agent.dsl_golden_case USING hnsw (embedding vector_cosine_ops);
 
 -- 12. Bad Cases (Failed / Denied / User-Flagged Queries Pending Human Review & Promotion)
 CREATE TABLE IF NOT EXISTS data_agent.dsl_bad_case (

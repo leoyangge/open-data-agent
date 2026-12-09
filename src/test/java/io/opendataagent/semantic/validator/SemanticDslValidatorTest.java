@@ -6,6 +6,8 @@ import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
+import io.opendataagent.model.dto.dsl.SemanticWindowRank;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
@@ -333,5 +335,174 @@ class SemanticDslValidatorTest {
         var bad = validator.validate(validTrend, IntentResult.IntentType.DIMENSION_ANALYSIS);
         assertFalse(bad.valid());
         assertTrue(bad.errors().stream().anyMatch(e -> e.contains("granularity")));
+    }
+
+    @Test
+    void validatesNestedOrAndFilterGroupsAndRejectsInvalidLogicOrEmptyChildren() {
+        DslMetric totalSales = new DslMetric();
+        totalSales.setMetricCode("total_sales");
+        totalSales.setEntityCode("order");
+        when(metaDataService.getMetricByCode("total_sales")).thenReturn(totalSales);
+
+        DslDimension region = new DslDimension();
+        region.setDimensionCode("region");
+        region.setIsQueryable(true);
+        when(metaDataService.getDimensionByCode("region")).thenReturn(region);
+        when(metaDataService.getDimensionValuesByCodes(List.of("region"))).thenReturn(List.of());
+
+        DslAttribute amount = new DslAttribute();
+        amount.setEntityCode("order");
+        amount.setAttributeCode("amount");
+        amount.setIsQueryable(true);
+        when(metaDataService.getAttributesByEntityCode("order")).thenReturn(List.of(amount));
+
+        SemanticFilter f1 = new SemanticFilter();
+        f1.setDimension("region");
+        f1.setValue("EAST");
+        SemanticFilter f2 = new SemanticFilter();
+        f2.setAttribute("amount");
+        f2.setOperator("GTE");
+        f2.setValue("1000");
+
+        SemanticFilter orGroup = new SemanticFilter();
+        orGroup.setLogic("OR");
+        orGroup.setChildren(List.of(f1, f2));
+
+        SemanticQueryDSL validDsl = new SemanticQueryDSL();
+        validDsl.setMetric("total_sales");
+        validDsl.setEntity("order");
+        validDsl.setFilters(List.of(orGroup));
+
+        assertTrue(validator.validate(validDsl, IntentResult.IntentType.METRIC_QUERY).valid());
+
+        SemanticFilter badLogic = new SemanticFilter();
+        badLogic.setLogic("XOR");
+        badLogic.setChildren(List.of(f1));
+
+        SemanticFilter emptyGroup = new SemanticFilter();
+        emptyGroup.setLogic("OR");
+        emptyGroup.setChildren(List.of());
+
+        SemanticQueryDSL invalidDsl = new SemanticQueryDSL();
+        invalidDsl.setMetric("total_sales");
+        invalidDsl.setEntity("order");
+        invalidDsl.setFilters(List.of(badLogic, emptyGroup));
+
+        var invalid = validator.validate(invalidDsl, IntentResult.IntentType.METRIC_QUERY);
+        assertFalse(invalid.valid());
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("逻辑组合符")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("children")));
+    }
+
+    @Test
+    void validatesOffsetWindowRankAndFillMissingBuckets() {
+        DslMetric totalSales = new DslMetric();
+        totalSales.setMetricCode("total_sales");
+        totalSales.setEntityCode("order");
+        when(metaDataService.getMetricByCode("total_sales")).thenReturn(totalSales);
+
+        DslDimension region = new DslDimension();
+        region.setDimensionCode("region");
+        region.setIsQueryable(true);
+        DslDimension product = new DslDimension();
+        product.setDimensionCode("product");
+        product.setIsQueryable(true);
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(region, product));
+
+        DslAttribute orderDate = new DslAttribute();
+        orderDate.setEntityCode("order");
+        orderDate.setAttributeCode("order_date");
+        orderDate.setIsQueryable(true);
+        when(metaDataService.getAttributesByEntityCode("order")).thenReturn(List.of(orderDate));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setField("order_date");
+        td.setGranularity("DAY");
+
+        SemanticOrderBy rankOrder = new SemanticOrderBy();
+        rankOrder.setField("total_sales");
+        rankOrder.setDirection("DESC");
+
+        SemanticWindowRank wr = new SemanticWindowRank();
+        wr.setPartitionBy(List.of("region"));
+        wr.setOrderBy(List.of(rankOrder));
+        wr.setTopN(3);
+        wr.setRankFunction("DENSE_RANK");
+        wr.setRankAlias("sales_rank");
+
+        SemanticQueryDSL validDsl = new SemanticQueryDSL();
+        validDsl.setMetric("total_sales");
+        validDsl.setEntity("order");
+        validDsl.setDimensions(List.of("region", "product"));
+        validDsl.setTimeDimension(td);
+        validDsl.setFillMissingBuckets(true);
+        validDsl.setWindowRank(wr);
+        validDsl.setLimit(50);
+        validDsl.setOffset(10);
+
+        assertTrue(validator.validate(validDsl, IntentResult.IntentType.DIMENSION_ANALYSIS).valid());
+
+        SemanticWindowRank badWr = new SemanticWindowRank();
+        badWr.setPartitionBy(List.of("unselected_dim"));
+        badWr.setOrderBy(List.of());
+        badWr.setTopN(0);
+        badWr.setRankFunction("NTILE");
+        badWr.setRankAlias("1bad");
+
+        SemanticQueryDSL badDsl = new SemanticQueryDSL();
+        badDsl.setMetric("total_sales");
+        badDsl.setEntity("order");
+        badDsl.setDimensions(List.of("region"));
+        badDsl.setFillMissingBuckets(true); // missing timeDimension
+        badDsl.setWindowRank(badWr);
+        badDsl.setOffset(-5);
+
+        var invalid = validator.validate(badDsl, IntentResult.IntentType.DIMENSION_ANALYSIS);
+        assertFalse(invalid.valid());
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("fillMissingBuckets")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("rankFunction")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("rankAlias")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("topN")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("windowRank.orderBy")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("windowRank.partitionBy")));
+        assertTrue(invalid.errors().stream().anyMatch(e -> e.contains("offset")));
+    }
+
+    @Test
+    void allowsValidCrossFactEntityDrillAcrossAndRejectsMismatchWithoutSharedDimensions() {
+        DslMetric orderRevenue = new DslMetric();
+        orderRevenue.setMetricCode("order_revenue");
+        orderRevenue.setEntityCode("sales_order");
+        DslMetric shipmentCost = new DslMetric();
+        shipmentCost.setMetricCode("shipment_cost");
+        shipmentCost.setEntityCode("shipment");
+        when(metaDataService.getMetricByCode("order_revenue")).thenReturn(orderRevenue);
+        when(metaDataService.getMetricByCode("shipment_cost")).thenReturn(shipmentCost);
+
+        DslDimension region = new DslDimension();
+        region.setDimensionCode("region");
+        region.setIsQueryable(true);
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(region));
+
+        // Valid drill-across with shared dimension
+        SemanticQueryDSL drillAcross = new SemanticQueryDSL();
+        drillAcross.setMetrics(List.of("order_revenue", "shipment_cost"));
+        drillAcross.setDimensions(List.of("region"));
+        assertTrue(validator.validate(drillAcross, IntentResult.IntentType.DIMENSION_ANALYSIS).valid());
+
+        // Invalid: cross-entity metrics WITHOUT any shared dimension or timeDimension
+        SemanticQueryDSL noSharedDim = new SemanticQueryDSL();
+        noSharedDim.setMetrics(List.of("order_revenue", "shipment_cost"));
+        var noDimResult = validator.validate(noSharedDim, IntentResult.IntentType.METRIC_QUERY);
+        assertFalse(noDimResult.valid());
+        assertTrue(noDimResult.errors().stream().anyMatch(e -> e.contains("实体与指标不匹配")));
+
+        // Invalid: single metric with mismatched explicit entity still rejected
+        SemanticQueryDSL singleMismatch = new SemanticQueryDSL();
+        singleMismatch.setMetric("order_revenue");
+        singleMismatch.setEntity("shipment");
+        var mismatchResult = validator.validate(singleMismatch, IntentResult.IntentType.METRIC_QUERY);
+        assertFalse(mismatchResult.valid());
+        assertTrue(mismatchResult.errors().stream().anyMatch(e -> e.contains("实体与指标不匹配")));
     }
 }

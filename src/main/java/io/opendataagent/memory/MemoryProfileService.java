@@ -209,7 +209,7 @@ public class MemoryProfileService {
     }
 
     /**
-     * 组装注入 A2A Host 系统提示词尾部的跨会话长期记忆段落（用户画像 + 业务域隔离混合召回摘要）。
+     * 组装注入 Open Data Agent 系统提示词尾部的跨会话长期记忆段落（用户画像 + 业务域隔离混合召回摘要）。
      */
     public String buildHostLongTermMemoryContext(
             String userId, String domainCode, String currentQuestion) {

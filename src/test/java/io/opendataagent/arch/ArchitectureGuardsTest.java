@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -74,6 +75,10 @@ class ArchitectureGuardsTest {
     private static final Pattern LITERAL_API_KEY = Pattern.compile("sk-[A-Za-z0-9_-]{20,}");
     private static final Pattern EXTERNAL_CDN_TAG = Pattern.compile(
             "(?i)<(?:script|link)\\b[^>]*(?:src|href)\\s*=\\s*[\"']https?://");
+    private static final String FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE = "io.agentscope.core.a2a.agent.";
+    private static final Pattern FORBIDDEN_EXTERNAL_AGENT_TOOL = Pattern.compile(
+            "(?i)^(call_external_agent|call_remote_agent)$");
+    private static final Pattern FORBIDDEN_LEGACY_A2A_NAME = Pattern.compile("(?i)a2a");
 
     // -------------------------------------------------------------------------
     // 1. LLM @Tool surface hard boundary
@@ -108,7 +113,7 @@ class ArchitectureGuardsTest {
                     || DataSource.class.isAssignableFrom(type)) {
                 violations.add(clazz.getName() + "#" + field.getName() + " (" + type.getSimpleName() + "): "
                         + "@Tool-bearing class must not hold SqlExecuteTool/JdbcTemplate/DataSource directly. "
-                        + "Fix: delegate data queries through SemanticQueryPipeline or A2aSqlHitlRunner.");
+                        + "Fix: delegate data queries through SemanticQueryPipeline or SqlHitlRunner.");
             }
         }
 
@@ -446,6 +451,86 @@ class ArchitectureGuardsTest {
         assertNoViolations("Resource secret hygiene & zero-build frontend", violations);
     }
 
+    // -------------------------------------------------------------------------
+    // 7. No outbound remote agent calls & Open Data Agent naming guard
+    // -------------------------------------------------------------------------
+
+    @Test
+    void productionCodeMustNotCallOtherAgentsOrUseLegacyA2aNaming() throws Exception {
+        List<Class<?>> productionClasses = loadProductionClasses("io.opendataagent");
+        assertFalse(productionClasses.isEmpty(),
+                "No compiled classes found under " + CLASSES_DIR + "; run `mvn test-compile` first.");
+
+        List<String> violations = new ArrayList<>();
+        for (Class<?> clazz : productionClasses) {
+            violations.addAll(checkNoOutboundRemoteAgentOrLegacyNaming(clazz));
+        }
+        assertNoViolations("No outbound remote agent calls & Open Data Agent naming", violations);
+    }
+
+    static List<String> checkNoOutboundRemoteAgentOrLegacyNaming(Class<?> clazz) {
+        List<String> violations = new ArrayList<>();
+        if (FORBIDDEN_LEGACY_A2A_NAME.matcher(clazz.getSimpleName()).find()) {
+            violations.add(clazz.getName() + ": production class name must not contain `A2A`/`A2a`. "
+                    + "Fix: rename with Open Data Agent naming (e.g., DataAgent* or Sql*).");
+        }
+        ConfigurationProperties cfgProps = clazz.getAnnotation(ConfigurationProperties.class);
+        if (cfgProps != null) {
+            String prefix = !cfgProps.prefix().isBlank() ? cfgProps.prefix() : cfgProps.value();
+            if (FORBIDDEN_LEGACY_A2A_NAME.matcher(prefix).find()) {
+                violations.add(clazz.getName() + " @ConfigurationProperties(\"" + prefix + "\"): "
+                        + "property prefix must not contain `a2a`. "
+                        + "Fix: move under `data-agent.*`.");
+            }
+        }
+        for (Field field : clazz.getDeclaredFields()) {
+            String typeName = field.getType().getName();
+            String genericName = field.getGenericType().getTypeName();
+            if (typeName.startsWith(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)
+                    || genericName.contains(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)) {
+                violations.add(clazz.getName() + "#" + field.getName() + " (" + genericName + "): "
+                        + "outbound remote agent client dependency is forbidden; this project focuses solely on local NL2DSL2SQL. "
+                        + "Fix: remove remote client beans and invoke local SemanticQueryPipeline / SqlHitlRunner directly.");
+            }
+        }
+        for (Constructor<?> ctor : clazz.getDeclaredConstructors()) {
+            for (Parameter param : ctor.getParameters()) {
+                String genericName = param.getParameterizedType().getTypeName();
+                if (param.getType().getName().startsWith(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)
+                        || genericName.contains(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)) {
+                    violations.add(clazz.getName() + " constructor param `" + param.getName() + "` (" + genericName + "): "
+                            + "outbound remote agent client parameter is forbidden. "
+                            + "Fix: remove remote client injection and execute queries in-process.");
+                }
+            }
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            String returnType = method.getGenericReturnType().getTypeName();
+            if (method.getReturnType().getName().startsWith(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)
+                    || returnType.contains(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)) {
+                violations.add(clazz.getName() + "#" + method.getName() + " returns " + returnType + ": "
+                        + "creating or exposing outbound remote agent client beans is forbidden. "
+                        + "Fix: delete the remote client factory method.");
+            }
+            for (Parameter param : method.getParameters()) {
+                String genericName = param.getParameterizedType().getTypeName();
+                if (param.getType().getName().startsWith(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)
+                        || genericName.contains(FORBIDDEN_REMOTE_AGENT_CLIENT_PACKAGE)) {
+                    violations.add(clazz.getName() + "#" + method.getName() + " param `" + param.getName() + "` (" + genericName + "): "
+                            + "outbound remote agent client call parameter is forbidden. "
+                            + "Fix: remove remote agent dispatch.");
+                }
+            }
+            Tool tool = method.getAnnotation(Tool.class);
+            if (tool != null && FORBIDDEN_EXTERNAL_AGENT_TOOL.matcher(tool.name().trim()).matches()) {
+                violations.add(clazz.getName() + "#" + method.getName() + " @Tool(\"" + tool.name() + "\"): "
+                        + "calling external/remote agents is forbidden in this NL2DSL2SQL project. "
+                        + "Fix: remove external agent tools from DataAgentTools.");
+            }
+        }
+        return violations;
+    }
+
     static List<String> checkConfigForLiteralSecrets(String fileLabel, String content) {
         String[] lines = content.split("\\R", -1);
         List<String> violations = new ArrayList<>();
@@ -572,6 +657,16 @@ class ArchitectureGuardsTest {
             }
         }
 
+        @ConfigurationProperties(prefix = "a2a.legacy")
+        static class BadA2aLegacyTool {
+            private io.agentscope.core.a2a.agent.A2aAgent externalAgent;
+
+            @Tool(name = "call_external_agent", description = "forbidden remote agent call")
+            public String callExternal(String query) {
+                return "";
+            }
+        }
+
         @Test
         void catchesRawSqlLlmToolViolation() {
             List<String> violations = checkLlmToolClass(BadRawSqlTool.class);
@@ -640,6 +735,16 @@ class ArchitectureGuardsTest {
                     "index.html", "<script src=\"https://cdn.example.com/vue.global.js\"></script>\n");
             assertFalse(htmlViolations.isEmpty());
             assertTrue(htmlViolations.get(0).contains("zero-build"));
+        }
+
+        @Test
+        void catchesOutboundRemoteClientAndLegacyA2aNamingViolation() {
+            List<String> violations = checkNoOutboundRemoteAgentOrLegacyNaming(BadA2aLegacyTool.class);
+            assertTrue(violations.size() >= 4, "Expected class name, prefix, remote client field, and external tool violations: " + violations);
+            assertTrue(violations.stream().anyMatch(v -> v.contains("must not contain `A2A`/`A2a`")));
+            assertTrue(violations.stream().anyMatch(v -> v.contains("data-agent.*")));
+            assertTrue(violations.stream().anyMatch(v -> v.contains("A2aAgent")));
+            assertTrue(violations.stream().anyMatch(v -> v.contains("call_external_agent")));
         }
     }
 }

@@ -49,16 +49,27 @@ class DataSourceIsolationTest {
     }
 
     @Test
-    void enforcesPostgresqlDialectAndGeneratesReadOnlyInitSql() {
+    void enforcesPostgresqlOnlyDialectAndGeneratesReadOnlyInitSql() {
         assertEquals(SqlDialect.POSTGRESQL,
                 SqlDialect.detectFromJdbcUrl("jdbc:postgresql://127.0.0.1:5432/mes_db", SqlDialect.POSTGRESQL));
         assertEquals(SqlDialect.POSTGRESQL, SqlDialect.fromValue("pg"));
+        assertEquals(SqlDialect.POSTGRESQL, SqlDialect.fromValue("postgres"));
+        assertEquals(SqlDialect.POSTGRESQL, SqlDialect.fromValue("postgresql"));
+
         assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("mysql"));
+        assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("mariadb"));
+        assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("clickhouse"));
+        assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("duckdb"));
+        assertThrows(IllegalArgumentException.class, () -> SqlDialect.fromValue("oracle"));
         assertThrows(IllegalArgumentException.class,
                 () -> SqlDialect.detectFromJdbcUrl("jdbc:mysql://127.0.0.1:3306/mes_db", SqlDialect.POSTGRESQL));
-        assertTrue(SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000)
-                .contains("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"));
-        assertTrue(SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000)
-                .contains("SET statement_timeout = 8000"));
+        assertThrows(IllegalArgumentException.class,
+                () -> SqlDialect.detectFromJdbcUrl("jdbc:clickhouse://127.0.0.1:8123/analytics", SqlDialect.POSTGRESQL));
+        assertThrows(IllegalArgumentException.class,
+                () -> SqlDialect.detectFromJdbcUrl("jdbc:duckdb:/tmp/analytics.duckdb", SqlDialect.POSTGRESQL));
+
+        String pgInit = SqlDialect.POSTGRESQL.buildConnectionInitSql(true, 8000);
+        assertTrue(pgInit.contains("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"));
+        assertTrue(pgInit.contains("SET statement_timeout = 8000"));
     }
 }

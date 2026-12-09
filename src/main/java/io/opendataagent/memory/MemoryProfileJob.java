@@ -6,7 +6,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import lombok.extern.slf4j.Slf4j;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
@@ -33,14 +33,14 @@ public class MemoryProfileJob {
 
     private final MemorySessionSummaryMapper summaryMapper;
     private final MemoryUserProfileMapper profileMapper;
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
     private final MemoryJobLock jobLock;
 
     public MemoryProfileJob(
             MemorySessionSummaryMapper summaryMapper,
             MemoryUserProfileMapper profileMapper,
-            A2aHostModelRouter modelRouter,
+            DataAgentModelRouter modelRouter,
             MemoryProperties memoryProperties) {
         this(summaryMapper, profileMapper, modelRouter, memoryProperties, new MemoryJobLock());
     }
@@ -49,7 +49,7 @@ public class MemoryProfileJob {
     public MemoryProfileJob(
             MemorySessionSummaryMapper summaryMapper,
             MemoryUserProfileMapper profileMapper,
-            A2aHostModelRouter modelRouter,
+            DataAgentModelRouter modelRouter,
             MemoryProperties memoryProperties,
             MemoryJobLock jobLock) {
         this.summaryMapper = summaryMapper;

@@ -32,7 +32,7 @@ class BusinessDataSourceRouterTest {
     private IDslMetaDataService metaDataService;
 
     @Test
-    void routesDefaultAndDynamicPostgresMetadataWithoutExposingSecrets() {
+    void routesDefaultAndDynamicPostgresMetadataAndRejectsNonPostgres() {
         PostgreSqlTranslator defaultTranslator = new PostgreSqlTranslator();
         MockEnvironment env = new MockEnvironment().withProperty("ERP_PG_PWD", "s3cr3t");
 
@@ -46,7 +46,14 @@ class BusinessDataSourceRouterTest {
         erpPgDs.setReadOnly(true);
         erpPgDs.setMaxRows(300);
 
+        DslDataSource unsupportedMysqlDs = new DslDataSource();
+        unsupportedMysqlDs.setDatasourceCode("legacy_mysql");
+        unsupportedMysqlDs.setDialect("mysql");
+        unsupportedMysqlDs.setJdbcUrl("jdbc:mysql://127.0.0.1:3306/crm_db");
+
         when(metaDataService.getDataSourceByCode("erp_pg")).thenReturn(erpPgDs);
+        when(metaDataService.getDataSourceByCode("legacy_mysql")).thenReturn(unsupportedMysqlDs);
+        when(metaDataService.getDataSourceByCode("non_existent_ds")).thenReturn(null);
         when(metaDataService.getAllEnabledDataSources()).thenReturn(List.of(erpPgDs));
 
         BusinessDataSourceRouter router = new BusinessDataSourceRouter(
@@ -67,6 +74,7 @@ class BusinessDataSourceRouterTest {
         assertEquals("postgresql", listed.get(1).get("dialect"));
         assertFalse(listed.get(1).containsKey("password"));
 
+        assertThrows(IllegalArgumentException.class, () -> router.resolveDialect("legacy_mysql"));
         assertThrows(DataAgentException.class, () -> router.resolveDialect("non_existent_ds"));
     }
 }

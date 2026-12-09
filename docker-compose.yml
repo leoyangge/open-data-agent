@@ -30,6 +30,60 @@ services:
       timeout: 3s
       retries: 10
 
+  # Full-stack containerized app (opt-in via: docker compose --profile full up -d --build)
+  app:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: open-data-agent-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    environment:
+      SERVER_PORT: 8080
+      # Metadata & Memory DB (PostgreSQL + pgvector)
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-open_data_agent}?options=-c%20search_path%3Ddata_agent%2Cpublic
+      DB_USERNAME: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # Isolated Read-Only Business DB (demo_factory by default)
+      DSL_DIALECT: ${DSL_DIALECT:-postgresql}
+      BIZ_DB_URL: ${DOCKER_BIZ_DB_URL:-jdbc:postgresql://postgres:5432/open_data_agent?options=-c%20search_path%3Ddemo_factory%2Cpublic}
+      BIZ_DB_USERNAME: ${BIZ_DB_USERNAME:-data_agent_reader}
+      BIZ_DB_PASSWORD: ${BIZ_DB_PASSWORD:-data_agent_reader}
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      DATA_AGENT_REDIS_SYNC_ENABLED: ${DATA_AGENT_REDIS_SYNC_ENABLED:-true}
+      # LLM & Embedding (configure in .env)
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-deepseek-chat}
+      LLM_FAST_MODEL_NAME: ${LLM_FAST_MODEL_NAME:-deepseek-chat}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.siliconflow.cn}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_SEED_ON_STARTUP: ${EMBEDDING_SEED_ON_STARTUP:-true}
+      # Security & HITL
+      API_KEY_REQUIRED: ${API_KEY_REQUIRED:-false}
+      DATA_AGENT_API_KEY: ${DATA_AGENT_API_KEY:-}
+      DATA_AGENT_USER_CONTEXT_MODE: ${DATA_AGENT_USER_CONTEXT_MODE:-header}
+      DATA_AGENT_USER_CONTEXT_SECRET: ${DATA_AGENT_USER_CONTEXT_SECRET:-}
+      DATA_AGENT_CARD_ENABLED: ${DATA_AGENT_CARD_ENABLED:-false}
+      DATA_AGENT_CONFIRM_ENABLED: ${DATA_AGENT_CONFIRM_ENABLED:-true}
+      DATA_AGENT_CONFIRM_MODE: ${DATA_AGENT_CONFIRM_MODE:-smart}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
 volumes:
   pgdata:
   redisdata:

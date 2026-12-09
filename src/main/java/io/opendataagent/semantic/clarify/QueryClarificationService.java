@@ -22,9 +22,18 @@ import java.util.regex.Pattern;
 public class QueryClarificationService {
 
     private static final Pattern DETAIL_HINT = Pattern.compile(
-            "(明细|列表|清单|记录|详情|列出|展示所有|哪些工单|哪些设备)");
+            "(明细|列表|清单|记录|详情|列出|展示所有|逐条|有哪些|哪些记录|"
+                    + "\\b(?:list|details?|records?|rows?|items?|show\\s+all|which\\s+ones?)\\b)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern SPECIFIC_FILTER_HINT = Pattern.compile(
-            "(异常|延期|停机|故障|白班|夜班|车间|产线|按天|按周|按月|按季|按年|最高|最低|排名|前\\d|Top|同比|环比|占比)");
+            "(按天|按日|按周|按月|按季|按年|分组|对比|比较|分布|趋势|最高|最低|最大|最小|排名|前\\d+|同比|环比|占比|大于|小于|超过|低于|筛选|过滤|今天|昨天|本周|上周|本月|上月|今年|去年|近\\d+天|"
+                    + "\\b(?:top\\s*\\d*|rank|ranking|trend|compare|comparison|breakdown|group\\s+by|daily|weekly|monthly|quarterly|yearly|yoy|mom|share|ratio|rate|percentage|highest|lowest|max|min|avg|average|total|sum|count|today|yesterday|last\\s+\\d+\\s+days?|this\\s+month|last\\s+month|this\\s+year|last\\s+year)\\b)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern EN_WORD_PATTERN = Pattern.compile("[a-zA-Z]{3,}");
+    private static final java.util.Set<String> EN_STOP_STEMS = java.util.Set.of(
+            "the", "and", "for", "with", "from", "that", "this", "what", "how", "show", "get",
+            "give", "view", "check", "find", "see", "data", "stats", "info", "report", "metric",
+            "metrics", "query", "analyze", "analysis", "please", "can", "you", "about", "all");
 
     @Value("${dsl.clarification.enabled:true}")
     private boolean enabled = true;
@@ -97,7 +106,7 @@ public class QueryClarificationService {
             }
         }
 
-        // Case 1: Competing metrics sharing a 2-char suffix (e.g. user only says "查产量" -> 总产量 / 已完工产量 / 良品产量)
+        // Case 1: Competing metrics sharing a short stem (e.g. "查产量" -> 总产量 / 已完工产量; "show revenue" -> Total Revenue / Net Revenue)
         List<DslMetric> competing = findCompetingMetricsByShortStem(q, metrics);
         if (competing.size() >= 2) {
             List<String> options = new ArrayList<>();
@@ -116,7 +125,7 @@ public class QueryClarificationService {
         }
 
         // Case 2: Ultra-vague short prompt without any metric, filter, or analysis dimension hint
-        if (q.length() <= 10 && !SPECIFIC_FILTER_HINT.matcher(q).find()) {
+        if (q.length() <= 12 && !SPECIFIC_FILTER_HINT.matcher(q).find()) {
             List<String> options = new ArrayList<>();
             String firstDim = pickFirstDimensionName(candidate.getDimensions());
             for (int i = 0; i < Math.min(3, metrics.size()); i++) {
@@ -136,7 +145,7 @@ public class QueryClarificationService {
     }
 
     private static List<DslMetric> findCompetingMetricsByShortStem(String q, List<DslMetric> metrics) {
-        // Check common 2-char Chinese business stems present in the question
+        // Check common 2-3 char Chinese stems and English word stems present in the question
         List<DslMetric> matched = new ArrayList<>();
         for (int len = 2; len <= 3; len++) {
             for (int i = 0; i + len <= q.length(); i++) {
@@ -153,6 +162,21 @@ public class QueryClarificationService {
                 if (hits.size() >= 2 && hits.size() > matched.size()) {
                     matched = hits;
                 }
+            }
+        }
+        var enMatcher = EN_WORD_PATTERN.matcher(q);
+        while (enMatcher.find()) {
+            String word = enMatcher.group().toLowerCase(Locale.ROOT);
+            if (EN_STOP_STEMS.contains(word)) {
+                continue;
+            }
+            List<DslMetric> hits = metrics.stream()
+                    .filter(m -> m != null && (
+                            (m.getMetricName() != null && m.getMetricName().toLowerCase(Locale.ROOT).contains(word))
+                                    || (m.getMetricCode() != null && m.getMetricCode().toLowerCase(Locale.ROOT).contains(word))))
+                    .toList();
+            if (hits.size() >= 2 && hits.size() > matched.size()) {
+                matched = hits;
             }
         }
         return matched;

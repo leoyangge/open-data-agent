@@ -48,30 +48,41 @@ public final class SemanticPromptTemplates {
                   "attribute": "属性code（对非枚举数值/名称/日期字段过滤时使用；若多表同名请写 entity.attribute）",
                   "operator": "EQ|NE|GT|GTE|LT|LTE|IN|NOT_IN|BETWEEN|LIKE|IS_NULL|IS_NOT_NULL（默认EQ）",
                   "value": "单值（EQ/NE/GT/GTE/LT/LTE/LIKE 使用）",
-                  "values": ["多值1", "多值2（IN/NOT_IN/BETWEEN 使用）"]
+                  "values": ["多值1", "多值2（IN/NOT_IN/BETWEEN 使用）"],
+                  "logic": "可选 AND|OR（嵌套复合条件组时使用，默认 AND）",
+                  "children": ["可选子过滤条件列表（支持嵌套 OR/AND 组合）"]
                 }
               ],
-              "presetFilters": ["命名业务规则filter_code（当用户提到候选中的命名业务规则如「异常工单」时使用）"],
+              "presetFilters": ["命名业务规则filter_code（当用户提到候选中的命名业务规则时使用）"],
               "having": [
-                {"metric": "指标code（必须属于主实体）", "operator": "GT|GTE|LT|LTE|EQ|NE", "value": "数值"}
+                {"metric": "指标code", "operator": "GT|GTE|LT|LTE|EQ|NE", "value": "数值"}
               ],
               "orderBy": [
                 {"field": "已选指标code、分组维度code或时间维度alias", "direction": "DESC|ASC"}
               ],
-              "limit": 10
+              "windowRank": {
+                "partitionBy": ["分组排名分区维度code（组内Top-N时使用，可省略表示全局排名）"],
+                "orderBy": [{"field": "已选指标code或输出列", "direction": "DESC|ASC"}],
+                "topN": 3,
+                "rankFunction": "ROW_NUMBER|RANK|DENSE_RANK（默认ROW_NUMBER）",
+                "rankAlias": "可选排名列别名，默认 rn"
+              },
+              "fillMissingBuckets": false,
+              "limit": 10,
+              "offset": 0
             }
 
             规则：
             1. metric/metrics/entity/dimensions/timeDimension/attributes/filters/having/orderBy 必须严格从候选元数据中选择，严禁编造任何未出现在候选元数据中的 code
-            2. entity 必须与所选 metric 所属实体一致；多指标及 having 指标必须属于同一主实体
+            2. 单实体查询时 entity 必须与所选 metric 所属实体一致；当问题同时查询来自多个不同事实表的指标且存在共享 dimensions 或 timeDimension（跨事实表 Drill-across）时，可将多实体指标同时放入 metrics（entity 可省略或填主事实实体）
             3. 意图为 METRIC_QUERY / DIMENSION_ANALYSIS 时，metric 或 metrics 必填，禁止全空
             4. 意图为 DIMENSION_ANALYSIS（对比/趋势/按维度分析）时：
                - metric 或 metrics 必填
-               - dimensions 或 timeDimension 至少填一个（按天/周/月/季/年趋势用 timeDimension）
-               - 若只对比部分维度值（如A和B），filters 里写多个同维度 EQ 条件或使用 IN
-            5. 意图为 DETAIL_QUERY（列出明细）时：entity 必填，metric/metrics 留空，在 attributes/dimensions 中指定返回列，可用 filters 过滤，必要时配 orderBy 与 limit
+               - dimensions 或 timeDimension 至少填一个（按天/周/月/季/年趋势用 timeDimension；需要补齐缺失日期桶并补零时设 fillMissingBuckets: true）
+               - 若只对比部分维度值（如A和B），filters 里写多个同维度 EQ 条件或使用 IN；涉及跨字段「或者/OR」条件时使用 {"logic":"OR","children":[...]}
+            5. 意图为 DETAIL_QUERY（列出明细）时：entity 必填，metric/metrics 留空，在 attributes/dimensions 中指定返回列，可用 filters 过滤，必要时配 orderBy、limit 与 offset（分页）
             6. 聚合查询中，orderBy.field 必须是已选的 metric、分组 dimension/attribute 或 timeDimension.alias（默认 time_bucket）
-            7. Top-N / 排名 / 「最高/最多/最低的是谁/哪个」类问题：需包含对应展示维度/属性，并设置 orderBy + limit（如第一名设 limit: 1）
+            7. Top-N / 排名 / 「最高/最多/最低的是谁/哪个」类问题：全局排名设置 orderBy + limit（如第一名设 limit: 1）；「每个分组内前 N 名」（组内 Top-N）使用 windowRank（partitionBy + orderBy + topN）
             8. 聚合后过滤（如「某指标大于阈值 N 的分组」）：使用 having 条件
             9. 多个实体存在同名属性（如 status / created_at）时，必须在 attributes / filters.attribute / timeDimension.field 中写成 entity.attribute 消除歧义
             10. 「有多少/数量/总数」类问题优先选计数指标（COUNT）；「总计/合计/总量」选求和指标（SUM）；「均值/平均」选均值指标（AVG）；涉及相对时间范围（昨天/近7天/本月/上月/本季度/今年）优先使用 timeRange.preset；涉及同比/环比/占比使用 comparison（MOM/YOY/SHARE）

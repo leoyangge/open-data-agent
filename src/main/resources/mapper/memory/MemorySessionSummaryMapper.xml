@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.memory.MemorySessionSummaryMapper">
+    <select id="selectBySessionId" resultType="io.opendataagent.model.entity.memory.MemorySessionSummary">
+        SELECT id, session_id, user_id, domain_code, summary, turn_count,
+               first_turn_at, last_turn_at, summarized_at
+        FROM memory_session_summary
+        WHERE session_id = #{sessionId}
+        LIMIT 1
+    </select>
+    <delete id="deleteByUserId">
+        DELETE FROM memory_session_summary
+        WHERE user_id = #{userId}
+    </delete>
+</mapper>

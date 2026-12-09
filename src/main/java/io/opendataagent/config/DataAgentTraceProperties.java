@@ -8,12 +8,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 /**
- * Host observability trace configuration (JSONL file + in-memory ring store).
+ * Open Data Agent observability trace configuration (JSONL file + in-memory ring store).
  */
 @Data
 @Component
-@ConfigurationProperties(prefix = "a2a.host.trace")
-public class A2aHostTraceProperties {
+@ConfigurationProperties(prefix = "data-agent.trace")
+public class DataAgentTraceProperties {
 
     private boolean enabled = true;
     private Path jsonlFile = Paths.get("./traces/data-agent.jsonl");

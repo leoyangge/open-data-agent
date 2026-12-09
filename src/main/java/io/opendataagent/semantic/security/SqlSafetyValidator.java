@@ -61,12 +61,15 @@ public class SqlSafetyValidator {
             "ROUND", "ABS", "CEIL", "CEILING", "FLOOR", "TRUNC", "MOD", "POWER", "SQRT",
             // Date / Time (PostgreSQL)
             "DATE_TRUNC", "DATE_PART", "EXTRACT", "TO_CHAR", "TO_DATE", "AGE", "CURRENT_DATE", "NOW",
+            "GENERATE_SERIES",
             // String
             "LOWER", "UPPER", "TRIM", "LTRIM", "RTRIM", "BTRIM", "LENGTH", "CHAR_LENGTH",
             "SUBSTRING", "SUBSTR", "LEFT", "RIGHT", "REPLACE", "CONCAT", "CONCAT_WS", "SPLIT_PART",
             // Type conversion
             "CAST"
     );
+
+    private static final Set<String> ALLOWED_TABLE_FUNCTIONS = Set.of("GENERATE_SERIES");
 
     private static final Set<String> FORBIDDEN_SCHEMAS = Set.of(
             "pg_catalog", "information_schema", "data_agent", "pg_toast"
@@ -171,6 +174,14 @@ public class SqlSafetyValidator {
             return null;
         }
         Set<String> tables = new HashSet<>();
+        collectAllowedTables(tables, enriched);
+        return tables.isEmpty() ? null : tables;
+    }
+
+    private static void collectAllowedTables(Set<String> tables, EnrichedQueryDSL enriched) {
+        if (enriched == null) {
+            return;
+        }
         addNormalizedTable(tables, enriched.getMainPhysicalTable());
         if (enriched.getJoins() != null) {
             for (EnrichedQueryDSL.EnrichedJoin join : enriched.getJoins()) {
@@ -179,7 +190,11 @@ public class SqlSafetyValidator {
                 }
             }
         }
-        return tables.isEmpty() ? null : tables;
+        if (enriched.getDrillAcrossBranches() != null) {
+            for (EnrichedQueryDSL branch : enriched.getDrillAcrossBranches()) {
+                collectAllowedTables(tables, branch);
+            }
+        }
     }
 
     private static void addNormalizedTable(Set<String> target, String physicalTable) {
@@ -430,7 +445,19 @@ public class SqlSafetyValidator {
 
             @Override
             public void visit(TableFunction tableFunction) {
-                throw new IllegalArgumentException("只读查询不允许在 FROM/JOIN 中调用表值函数: " + tableFunction);
+                Function fn = tableFunction != null ? tableFunction.getFunction() : null;
+                if (fn == null) {
+                    throw new IllegalArgumentException("只读查询不允许在 FROM/JOIN 中调用表值函数: " + tableFunction);
+                }
+                if (fn.getMultipartName() != null && fn.getMultipartName().size() > 1) {
+                    throw new IllegalArgumentException("只读查询不允许调用带 schema 前缀的表值函数: " + tableFunction);
+                }
+                String name = fn.getName() == null ? ""
+                        : fn.getName().replace("\"", "").trim().toUpperCase(Locale.ROOT);
+                if (name.contains(".") || !ALLOWED_TABLE_FUNCTIONS.contains(name)) {
+                    throw new IllegalArgumentException("只读查询不允许在 FROM/JOIN 中调用表值函数: " + tableFunction);
+                }
+                fn.accept(exprInspector);
             }
 
             @Override

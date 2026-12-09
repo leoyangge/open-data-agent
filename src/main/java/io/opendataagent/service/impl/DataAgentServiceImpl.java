@@ -16,17 +16,16 @@ import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostAgentFactory;
-import io.opendataagent.agent.A2aHostChatContext;
-import io.opendataagent.agent.A2aHostModelRouter;
-import io.opendataagent.agent.A2aHostPrompt;
-import io.opendataagent.agent.A2aSqlConfirmRegistry;
-import io.opendataagent.agent.A2aSqlConfirmTexts;
-import io.opendataagent.agent.A2aSqlHitlRunner;
+import io.opendataagent.agent.DataAgentFactory;
+import io.opendataagent.agent.DataAgentChatContext;
+import io.opendataagent.agent.DataAgentModelRouter;
+import io.opendataagent.agent.DataAgentPrompt;
+import io.opendataagent.agent.SqlConfirmRegistry;
+import io.opendataagent.agent.SqlConfirmTexts;
+import io.opendataagent.agent.SqlHitlRunner;
 import io.opendataagent.agent.trace.AgentEventToolTracer;
 import io.opendataagent.agent.trace.HostTraceRecord;
 import io.opendataagent.agent.trace.HostTraceRecorder;
-import io.opendataagent.config.A2aClientProperties;
 import io.opendataagent.memory.MemoryProfileService;
 import io.opendataagent.memory.QueryContextRewriter;
 import io.opendataagent.memory.QueryPreprocessor;
@@ -57,60 +56,63 @@ import java.util.regex.Pattern;
 /**
  * Primary Data Agent orchestration service with a zero-overhead Direct SQL Fast-Path for clear
  * single-intent business queries (skipping redundant Host ReAct LLM round-trips while preserving
- * HITL, RLS, structured SSE cards, traces, and Redis+PG multi-turn memory) and full A2A Host
- * ReAct orchestration for compound, root-cause, chitchat, follow-up, and external-agent queries.
+ * HITL, RLS, structured SSE cards, traces, and Redis+PG multi-turn memory) and full Host
+ * ReAct orchestration for compound, root-cause, chitchat, and follow-up queries.
  */
 @Slf4j
 @Service
 public class DataAgentServiceImpl implements IDataAgentService {
 
     private static final Pattern ROOT_CAUSE_PATTERN = Pattern.compile(
-            "(为什么|为何|原因|根因|归因|怎么回事|排查|诊断|啥原因|why\\b|root\\s*cause)",
+            "(为什么|为何|原因|根因|归因|怎么回事|排查|诊断|啥原因"
+                    + "|\\b(why|root\\s*cause|reason|diagnose|troubleshoot|investigate|what\\s+caused|explain\\s+why|attribution|drill\\s*down)\\b)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern COMPOUND_CLAUSE_PATTERN = Pattern.compile(
-            "(顺便|顺带|并且|同时再|分别查|再查|还要查)");
+            "(顺便|顺带|并且|同时再|分别查|再查|还要查"
+                    + "|\\b(also|as\\s+well\\s+as|and\\s+also|in\\s+addition|besides|separately|plus\\s+show|and\\s+then|along\\s+with)\\b)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern META_CONVERSATION_PATTERN = Pattern.compile(
-            "(刚才|上面|上一轮|之前|解释一下|是什么意思|怎么算|口径是什么|公式是什么|计算公式)");
+            "(刚才|上面|上一轮|之前|解释一下|是什么意思|怎么算|口径是什么|公式是什么|计算公式"
+                    + "|\\b(previous|earlier|above|last\\s+turn|just\\s+now|explain\\s+how|how\\s+is\\s+.*\\s+calculated|what\\s+does\\s+.*\\s+mean|definition\\s+of|formula\\s+for)\\b)",
+            Pattern.CASE_INSENSITIVE);
 
     private static final ExecutorService ASYNC_STATE_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
-    private final A2aHostAgentFactory hostAgentFactory;
-    private final A2aHostModelRouter modelRouter;
-    private final A2aSqlConfirmRegistry confirmRegistry;
+    private final DataAgentFactory hostAgentFactory;
+    private final DataAgentModelRouter modelRouter;
+    private final SqlConfirmRegistry confirmRegistry;
     private final HostTraceRecorder traceRecorder;
-    private final A2aClientProperties a2aClientProperties;
     private final MemoryProfileService memoryProfileService;
     private final QueryPreprocessor queryPreprocessor;
-    private final A2aSqlHitlRunner sqlHitlRunner;
+    private final SqlHitlRunner sqlHitlRunner;
     private final RuleIntentClassifier ruleIntentClassifier;
     private final QueryContextRewriter queryContextRewriter;
     private final SpringRedisAgentStateStore stateStore;
 
-    @Value("${a2a.host.fast-path.enabled:true}")
+    @Value("${data-agent.fast-path.enabled:true}")
     private boolean fastPathEnabled = true;
 
-    @Value("${a2a.host.fast-path.llm-summary:false}")
+    @Value("${data-agent.fast-path.llm-summary:false}")
     private boolean fastPathLlmSummary = false;
 
     public DataAgentServiceImpl(
-            A2aHostAgentFactory hostAgentFactory,
-            A2aHostModelRouter modelRouter,
-            A2aSqlConfirmRegistry confirmRegistry,
+            DataAgentFactory hostAgentFactory,
+            DataAgentModelRouter modelRouter,
+            SqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder) {
         this(hostAgentFactory, modelRouter, confirmRegistry, traceRecorder,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null);
     }
 
     @Autowired
     public DataAgentServiceImpl(
-            A2aHostAgentFactory hostAgentFactory,
-            A2aHostModelRouter modelRouter,
-            A2aSqlConfirmRegistry confirmRegistry,
+            DataAgentFactory hostAgentFactory,
+            DataAgentModelRouter modelRouter,
+            SqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
-            A2aClientProperties a2aClientProperties,
             MemoryProfileService memoryProfileService,
             QueryPreprocessor queryPreprocessor,
-            @Autowired(required = false) A2aSqlHitlRunner sqlHitlRunner,
+            @Autowired(required = false) SqlHitlRunner sqlHitlRunner,
             @Autowired(required = false) RuleIntentClassifier ruleIntentClassifier,
             @Autowired(required = false) QueryContextRewriter queryContextRewriter,
             @Autowired(required = false) SpringRedisAgentStateStore stateStore) {
@@ -118,7 +120,6 @@ public class DataAgentServiceImpl implements IDataAgentService {
         this.modelRouter = modelRouter;
         this.confirmRegistry = confirmRegistry;
         this.traceRecorder = traceRecorder;
-        this.a2aClientProperties = a2aClientProperties;
         this.memoryProfileService = memoryProfileService;
         this.queryPreprocessor = queryPreprocessor;
         this.sqlHitlRunner = sqlHitlRunner;
@@ -163,13 +164,14 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 ? userId.trim()
                 : "user_" + (sid.length() > 8 ? sid.substring(0, 8) : sid);
 
-        A2aHostChatContext hostCtx = new A2aHostChatContext(sid, uid, domainCode, userContext);
-        traceRecorder.start(sid, trimmed);
+        DataAgentChatContext hostCtx = new DataAgentChatContext(sid, uid, domainCode, userContext);
+        String traceId = traceRecorder.start(sid, trimmed);
+        String traceKey = traceId != null ? traceId : sid;
 
-        A2aHostModelRouter.ModelRoute route = modelRouter.route(trimmed);
+        DataAgentModelRouter.ModelRoute route = modelRouter.route(trimmed);
         OpenAIChatModel model = route.model();
         String modelName = model != null ? model.getModelName() : "default";
-        traceRecorder.recordModel(sid, route.tier(), modelName);
+        traceRecorder.recordModel(traceKey, route.tier(), modelName);
 
         Flux<String> head = Flux.just(
                 "sessionId: " + sid + "\n",
@@ -179,8 +181,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
         boolean directFastPath = isEligibleForDirectSqlFastPath(trimmed);
         AtomicBoolean fellBackToHost = new AtomicBoolean(false);
         Flux<String> workFlux = directFastPath
-                ? buildDirectSqlFastPathFlux(sid, uid, trimmed, domainCode, route, model, hostCtx, fellBackToHost)
-                : buildHostAgentFlux(sid, uid, trimmed, domainCode, route, model, hostCtx);
+                ? buildDirectSqlFastPathFlux(sid, traceKey, uid, trimmed, domainCode, route, model, hostCtx, fellBackToHost)
+                : buildHostAgentFlux(sid, traceKey, uid, trimmed, domainCode, route, model, hostCtx);
 
         Flux<String> bridgeFlux = hostCtx.getSseSink().asFlux();
 
@@ -192,7 +194,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
             int invalidated = confirmRegistry.invalidateSession(
                     sid, "sse-" + signal);
             if (invalidated > 0) {
-                traceRecorder.step(sid, "hitl-invalidate",
+                traceRecorder.step(traceKey, "hitl-invalidate",
                         "invalidated=" + invalidated + ", signal=" + signal);
             }
             if ((signal == SignalType.ON_COMPLETE || signal == SignalType.CANCEL)
@@ -216,9 +218,9 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 syncFastPathTurnToAgentStateAsync(sid, uid, trimmed, hostCtx.getHostAnswer());
             }
             if (signal == SignalType.ON_COMPLETE) {
-                traceRecorder.finish(sid, HostTraceRecord.STATUS_COMPLETED);
+                traceRecorder.finish(traceKey, HostTraceRecord.STATUS_COMPLETED);
             } else if (signal != SignalType.ON_ERROR) {
-                traceRecorder.fail(sid,
+                traceRecorder.fail(traceKey,
                         HostTraceRecord.STATUS_CANCELLED,
                         "signal=" + signal);
             }
@@ -228,7 +230,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 .doOnComplete(() -> finalizeOnce.accept(SignalType.ON_COMPLETE))
                 .doOnError(e -> {
                     log.error("Open Data Agent 异常", e);
-                    traceRecorder.fail(sid,
+                    traceRecorder.fail(traceKey,
                             HostTraceRecord.STATUS_FAILED, e.getMessage());
                     finalizeOnce.accept(SignalType.ON_ERROR);
                 })
@@ -238,16 +240,13 @@ public class DataAgentServiceImpl implements IDataAgentService {
 
     /**
      * Conservative predicate deciding whether a question can safely bypass Host LLM dispatch
-     * and execute directly through {@link A2aSqlHitlRunner}.
+     * and execute directly through {@link SqlHitlRunner}.
      */
     public boolean isEligibleForDirectSqlFastPath(String question) {
         if (!fastPathEnabled || sqlHitlRunner == null || ruleIntentClassifier == null) {
             return false;
         }
         if (question == null || question.isBlank()) {
-            return false;
-        }
-        if (isExternalAgentEnabled()) {
             return false;
         }
         String text = question.trim();
@@ -276,34 +275,32 @@ public class DataAgentServiceImpl implements IDataAgentService {
 
     private Flux<String> buildDirectSqlFastPathFlux(
             String sid,
+            String traceKey,
             String uid,
             String trimmed,
             String domainCode,
-            A2aHostModelRouter.ModelRoute route,
+            DataAgentModelRouter.ModelRoute route,
             OpenAIChatModel model,
-            A2aHostChatContext hostCtx,
+            DataAgentChatContext hostCtx,
             AtomicBoolean fellBackToHost) {
         log.info("━━━━━━━ Open Data Agent Fast-Path 启动 ━━━━━━━ sessionId={}, userId={}, tier={}, question={}",
                 sid, uid, route.tier(), trimmed);
-        traceRecorder.step(sid, "fast-path", "direct-sql");
-        long timeoutMs = (a2aClientProperties != null && a2aClientProperties.getSqlAgent() != null)
-                ? a2aClientProperties.getSqlAgent().getTimeoutMs()
-                : 60_000L;
+        traceRecorder.step(traceKey, "fast-path", "direct-sql");
 
-        HostTraceRecorder.TimedStep loopTimer = traceRecorder.timedStep(sid, "host-loop", "fast-path");
+        HostTraceRecorder.TimedStep loopTimer = traceRecorder.timedStep(traceKey, "host-loop", "fast-path");
 
         return Mono.fromCallable(() -> {
-                    try (var stepTimer = traceRecorder.timedStep(sid, "call_sql_agent", trimmed)) {
-                        return sqlHitlRunner.runDetailed(trimmed, hostCtx, timeoutMs);
+                    try (var stepTimer = traceRecorder.timedStep(traceKey, "call_sql_agent", trimmed)) {
+                        return sqlHitlRunner.runDetailed(trimmed, hostCtx);
                     }
                 })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(res -> {
-                    if (res.status() == A2aSqlHitlRunner.RunStatus.NON_BUSINESS) {
+                    if (res.status() == SqlHitlRunner.RunStatus.NON_BUSINESS) {
                         fellBackToHost.set(true);
-                        return buildHostAgentFlux(sid, uid, trimmed, domainCode, route, model, hostCtx);
+                        return buildHostAgentFlux(sid, traceKey, uid, trimmed, domainCode, route, model, hostCtx);
                     }
-                    if (res.status() == A2aSqlHitlRunner.RunStatus.SUCCESS
+                    if (res.status() == SqlHitlRunner.RunStatus.SUCCESS
                             && fastPathLlmSummary
                             && model != null
                             && res.payload() != null
@@ -326,7 +323,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
     }
 
     private Flux<String> streamFastSummary(
-            OpenAIChatModel model, String question, String llmResultText, A2aHostChatContext hostCtx) {
+            OpenAIChatModel model, String question, String llmResultText, DataAgentChatContext hostCtx) {
         var messages = List.of(
                 Msg.builder().role(MsgRole.SYSTEM).textContent(
                         "你是数据分析助手。前端已渲染图表与完整表格，请基于查询结果用 2-3 句精炼中文总结核心结论与关键数值，禁止编造。").build(),
@@ -355,12 +352,13 @@ public class DataAgentServiceImpl implements IDataAgentService {
 
     private Flux<String> buildHostAgentFlux(
             String sid,
+            String traceKey,
             String uid,
             String trimmed,
             String domainCode,
-            A2aHostModelRouter.ModelRoute route,
+            DataAgentModelRouter.ModelRoute route,
             OpenAIChatModel model,
-            A2aHostChatContext hostCtx) {
+            DataAgentChatContext hostCtx) {
         return Flux.defer(() -> {
             String sysPrompt = buildHostSystemPrompt(uid, domainCode, trimmed);
             ReActAgent hostAgent = hostAgentFactory.create(model, sysPrompt);
@@ -368,17 +366,17 @@ public class DataAgentServiceImpl implements IDataAgentService {
             RuntimeContext ctx = RuntimeContext.builder()
                     .userId(uid)
                     .sessionId(sid)
-                    .put(A2aHostChatContext.class, hostCtx)
+                    .put(DataAgentChatContext.class, hostCtx)
                     .build();
 
             AgentEventToolTracer hostTracer =
-                    new AgentEventToolTracer(traceRecorder, sid, "host");
+                    new AgentEventToolTracer(traceRecorder, traceKey, "host");
 
             log.info("━━━━━━━ Open Data Agent 启动 ━━━━━━━ sessionId={}, userId={}, tier={}, model={}, question={}",
                     sid, uid, route.tier(), model != null ? model.getModelName() : "default", trimmed);
 
             HostTraceRecorder.TimedStep loopTimer =
-                    traceRecorder.timedStep(sid, "host-loop", null);
+                    traceRecorder.timedStep(traceKey, "host-loop", null);
 
             return hostAgent
                     .streamEvents(new UserMessage(trimmed), ctx)
@@ -404,7 +402,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
     private void syncFastPathTurnToAgentStateAsync(String sid, String uid, String question, String answer) {
         ASYNC_STATE_EXECUTOR.execute(() -> {
             try {
-                AgentStateStore hostStore = stateStore.forAgent(A2aHostAgentFactory.AGENT_NAME);
+                AgentStateStore hostStore = stateStore.forAgent(DataAgentFactory.AGENT_NAME);
                 AgentState state = hostStore
                         .get(uid, sid, SpringRedisAgentStateStore.DEFAULT_AGENT_STATE_KEY, AgentState.class)
                         .orElseGet(() -> AgentState.builder().sessionId(sid).userId(uid).build());
@@ -428,7 +426,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
         if (!hasConfirmId && (sid == null || sid.isBlank())) {
             return ConfirmResponse.fail("sessionId 与 confirmId 至少传一个");
         }
-        boolean approved = A2aSqlConfirmTexts.isApproved(request.getRawInput());
+        boolean approved = SqlConfirmTexts.isApproved(request.getRawInput());
         log.info("[HITL] confirm sessionId={}, confirmId={}, rawInput={}, approved={}",
                 sid, confirmId, request.getRawInput(), approved);
         boolean ok = hasConfirmId
@@ -450,12 +448,6 @@ public class DataAgentServiceImpl implements IDataAgentService {
         return traceRecorder.get(sessionId);
     }
 
-    private boolean isExternalAgentEnabled() {
-        return a2aClientProperties != null
-                && a2aClientProperties.getExternalAgent() != null
-                && a2aClientProperties.getExternalAgent().isEnabled();
-    }
-
     private static int countQuestionMarks(String text) {
         int count = 0;
         for (int i = 0; i < text.length(); i++) {
@@ -468,12 +460,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
     }
 
     private String buildHostSystemPrompt(String userId, String domainCode, String currentQuestion) {
-        String basePrompt = A2aHostPrompt.SYSTEM;
-        if (isExternalAgentEnabled()) {
-            A2aClientProperties.ExternalAgentEndpoint ext = a2aClientProperties.getExternalAgent();
-            basePrompt = A2aHostPrompt.buildSystemPrompt(
-                    true, ext.getName(), ext.getDescription());
-        }
+        String basePrompt = DataAgentPrompt.SYSTEM;
         if (memoryProfileService == null) {
             return basePrompt;
         }
@@ -485,7 +472,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
         return basePrompt + "\n\n" + longTermContext;
     }
 
-    private String mapEventToSseChunk(AgentEvent event, A2aHostChatContext hostCtx) {
+    private String mapEventToSseChunk(AgentEvent event, DataAgentChatContext hostCtx) {
         if (event instanceof TextBlockDeltaEvent delta) {
             String text = delta.getDelta();
             if (text == null || text.isEmpty()) {
@@ -496,8 +483,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
         }
         if (event instanceof ToolCallStartEvent toolCall) {
             String name = toolCall.getToolCallName();
-            log.info("[A2A] Tool start: {}", name);
-            return "\n\n========== [A2A工具开始] " + name + " ==========\n";
+            log.info("[DataAgent] Tool start: {}", name);
+            return "\n\n========== [DataAgent工具开始] " + name + " ==========\n";
         }
         if (event instanceof ToolResultTextDeltaEvent toolResult) {
             String text = toolResult.getDelta();
@@ -506,8 +493,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
         if (event instanceof ToolResultEndEvent toolEnd) {
             String name = toolEnd.getToolCallName();
             Object state = toolEnd.getState();
-            log.info("[A2A] Tool end: {} state={}", name, state);
-            return "\n========== [A2A工具结束] " + name
+            log.info("[DataAgent] Tool end: {} state={}", name, state);
+            return "\n========== [DataAgent工具结束] " + name
                     + " (" + state + ") ==========\n\n";
         }
         return null;

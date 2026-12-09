@@ -8,6 +8,8 @@ import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
+import io.opendataagent.model.dto.dsl.SemanticWindowRank;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDimension;
 import io.opendataagent.model.entity.dsl.DslDimensionValue;
@@ -525,6 +527,309 @@ class SemanticDslEnricherTest {
                 SemanticDslEnricher.injectPgFilterClause(
                         "ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)",
                         "work_orders.shift = 'DAY'"));
+    }
+
+    @Test
+    void supportsTableAliasAndRolePlayingSamePhysicalTable() {
+        DslEntity shipment = entity("shipment", "shipments");
+        DslEntity originWh = entity("origin_warehouse", "warehouses");
+        DslEntity destWh = entity("dest_warehouse", "warehouses");
+
+        DslRelation relOrigin = relation(
+                "rel_origin", "shipment", "origin_warehouse",
+                "MANY_TO_ONE", "LEFT JOIN", "shipments.origin_wh_id = origin_wh.id", 10);
+        relOrigin.setTableAlias("origin_wh");
+
+        DslRelation relDest = relation(
+                "rel_dest", "shipment", "dest_warehouse",
+                "MANY_TO_ONE", "LEFT JOIN", "shipments.dest_wh_id = dest_wh.id", 10);
+        relDest.setTableAlias("dest_wh");
+
+        DslMetric totalFreight = metric("total_freight", "shipment", "SUM", "shipments.freight");
+        DslDimension originCity = dimension("origin_city", "origin_warehouse", "warehouses.city");
+        DslDimension destCity = dimension("dest_city", "dest_warehouse", "city");
+
+        DslFilter originSys = new DslFilter();
+        originSys.setEntityCode("origin_warehouse");
+        originSys.setIsSystem(true);
+        originSys.setExpression("warehouses.is_deleted = false");
+
+        DslFilter destSys = new DslFilter();
+        destSys.setEntityCode("dest_warehouse");
+        destSys.setIsSystem(true);
+        destSys.setExpression("warehouses.is_deleted = false");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(shipment, originWh, destWh));
+        candidate.setMetrics(List.of(totalFreight));
+        candidate.setDimensions(List.of(originCity, destCity));
+        candidate.setRelations(List.of(relOrigin, relDest));
+        candidate.setSystemFilters(List.of(originSys, destSys));
+
+        SemanticFilter destFilter = new SemanticFilter();
+        destFilter.setDimension("dest_city");
+        destFilter.setValue("Shanghai");
+
+        SemanticOrderBy orderByOrigin = new SemanticOrderBy();
+        orderByOrigin.setField("origin_city");
+        orderByOrigin.setDirection("ASC");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetric("total_freight");
+        dsl.setEntity("shipment");
+        dsl.setDimensions(List.of("origin_city", "dest_city"));
+        dsl.setFilters(List.of(destFilter));
+        dsl.setOrderBy(List.of(orderByOrigin));
+
+        EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate);
+        assertEquals(2, enriched.getJoins().size());
+        assertEquals("origin_wh", enriched.getJoins().get(0).getTableAlias());
+        assertEquals("dest_wh", enriched.getJoins().get(1).getTableAlias());
+        assertEquals("origin_wh.city", enriched.getSelectColumns().get(1).getExpression());
+        assertEquals("dest_wh.city", enriched.getSelectColumns().get(2).getExpression());
+        assertEquals(List.of("origin_wh.city", "dest_wh.city"), enriched.getGroupBy());
+        assertEquals("origin_wh.city", enriched.getOrderBy().get(0).getExpression());
+        assertTrue(enriched.getWhereConditions().stream()
+                .anyMatch(w -> "dest_wh.city = ?".equals(w.getExpression())
+                        && List.of("Shanghai").equals(w.getParameters())));
+        assertTrue(enriched.getWhereConditions().stream()
+                .anyMatch(w -> w.isSystemFilter() && "origin_wh.is_deleted = false".equals(w.getExpression())));
+        assertTrue(enriched.getWhereConditions().stream()
+                .anyMatch(w -> w.isSystemFilter() && "dest_wh.is_deleted = false".equals(w.getExpression())));
+    }
+
+    @Test
+    void preservesValidIsNotNullSystemFiltersAndSkipsTrueTautologies() {
+        DslEntity order = entity("order", "orders");
+        DslMetric orderCount = metric("order_count", "order", "COUNT", "orders.id");
+
+        DslFilter approvedNotNull = new DslFilter();
+        approvedNotNull.setEntityCode("order");
+        approvedNotNull.setIsSystem(true);
+        approvedNotNull.setExpression("orders.approved_at IS NOT NULL");
+
+        DslFilter tautology1 = new DslFilter();
+        tautology1.setEntityCode("order");
+        tautology1.setIsSystem(true);
+        tautology1.setExpression("1 = 1");
+
+        DslFilter tautology2 = new DslFilter();
+        tautology2.setEntityCode("order");
+        tautology2.setIsSystem(true);
+        tautology2.setExpression("(true)");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(order));
+        candidate.setMetrics(List.of(orderCount));
+        candidate.setSystemFilters(List.of(approvedNotNull, tautology1, tautology2));
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetric("order_count");
+        dsl.setEntity("order");
+
+        EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate);
+        assertEquals(1, enriched.getWhereConditions().size());
+        assertEquals("orders.approved_at IS NOT NULL", enriched.getWhereConditions().get(0).getExpression());
+    }
+
+    @Test
+    void escapesUnderscoreAndBackslashInLikeFilterWhilePreservingExplicitWildcards() {
+        DslEntity product = entity("product", "products");
+        DslAttribute sku = attribute("product", "sku", "sku", "varchar", true);
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(product));
+        candidate.setAttributes(List.of(sku));
+
+        SemanticFilter underscoreLike = new SemanticFilter();
+        underscoreLike.setAttribute("sku");
+        underscoreLike.setOperator("LIKE");
+        underscoreLike.setValue("PRD_S01");
+
+        SemanticFilter backslashLike = new SemanticFilter();
+        backslashLike.setAttribute("sku");
+        backslashLike.setOperator("LIKE");
+        backslashLike.setValue("A\\B_1");
+
+        SemanticFilter explicitWildcard = new SemanticFilter();
+        explicitWildcard.setAttribute("sku");
+        explicitWildcard.setOperator("LIKE");
+        explicitWildcard.setValue("PRD_%");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setEntity("product");
+        dsl.setFilters(List.of(underscoreLike, backslashLike, explicitWildcard));
+
+        EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate);
+        assertEquals("products.sku LIKE ? ESCAPE '\\'", enriched.getWhereConditions().get(0).getExpression());
+        assertEquals(List.of("%PRD\\_S01%"), enriched.getWhereConditions().get(0).getParameters());
+        assertEquals("products.sku LIKE ? ESCAPE '\\'", enriched.getWhereConditions().get(1).getExpression());
+        assertEquals(List.of("%A\\\\B\\_1%"), enriched.getWhereConditions().get(1).getParameters());
+        assertEquals("products.sku LIKE ?", enriched.getWhereConditions().get(2).getExpression());
+        assertEquals(List.of("PRD_%"), enriched.getWhereConditions().get(2).getParameters());
+    }
+
+    @Test
+    void enrichesNestedOrAndFilterGroupsOffsetWindowRankAndFillMissingBuckets() {
+        DslEntity order = entity("order", "orders");
+        order.setDefaultTimeColumn("order_date");
+        DslMetric revenue = metric("revenue", "order", "SUM", "orders.amount");
+        DslDimension region = dimension("region", "order", "region");
+        DslDimension category = dimension("category", "order", "category");
+        DslAttribute statusAttr = attribute("order", "status", "status", "varchar", true);
+        DslAttribute amountAttr = attribute("order", "amount", "amount", "numeric", true);
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(order));
+        candidate.setMetrics(List.of(revenue));
+        candidate.setDimensions(List.of(region, category));
+        candidate.setAttributes(List.of(statusAttr, amountAttr));
+
+        SemanticFilter leafStatus = new SemanticFilter();
+        leafStatus.setAttribute("status");
+        leafStatus.setValue("VIP");
+
+        SemanticFilter leafRegion = new SemanticFilter();
+        leafRegion.setDimension("region");
+        leafRegion.setValue("EAST");
+
+        SemanticFilter leafAmount = new SemanticFilter();
+        leafAmount.setAttribute("amount");
+        leafAmount.setOperator("GTE");
+        leafAmount.setValue("500");
+
+        SemanticFilter innerAnd = new SemanticFilter();
+        innerAnd.setLogic("AND");
+        innerAnd.setChildren(List.of(leafRegion, leafAmount));
+
+        SemanticFilter outerOr = new SemanticFilter();
+        outerOr.setLogic("OR");
+        outerOr.setChildren(List.of(leafStatus, innerAnd));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setGranularity("DAY");
+
+        SemanticTimeRange tr = new SemanticTimeRange();
+        tr.setPreset("CUSTOM");
+        tr.setStartDate("2026-01-01");
+        tr.setEndDate("2026-01-07");
+
+        SemanticOrderBy rankOrder = new SemanticOrderBy();
+        rankOrder.setField("revenue");
+        rankOrder.setDirection("DESC");
+
+        SemanticWindowRank wr = new SemanticWindowRank();
+        wr.setPartitionBy(List.of("region"));
+        wr.setOrderBy(List.of(rankOrder));
+        wr.setTopN(3);
+        wr.setRankFunction("RANK");
+        wr.setRankAlias("top_rn");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetric("revenue");
+        dsl.setEntity("order");
+        dsl.setDimensions(List.of("region", "category"));
+        dsl.setTimeDimension(td);
+        dsl.setTimeRange(tr);
+        dsl.setFillMissingBuckets(true);
+        dsl.setFilters(List.of(outerOr));
+        dsl.setWindowRank(wr);
+        dsl.setLimit(20);
+        dsl.setOffset(5);
+
+        EnrichedQueryDSL enriched = enricher.enrich(dsl, candidate);
+        assertTrue(enriched.getSelectColumns().get(0).isMetric());
+        assertFalse(enriched.getSelectColumns().get(1).isMetric());
+        assertEquals(20, enriched.getLimit());
+        assertEquals(5, enriched.getOffset());
+        assertTrue(enriched.isFillMissingBuckets());
+        assertEquals(java.sql.Date.valueOf("2026-01-01"), enriched.getTimeBucket().getRangeStart());
+        assertEquals(java.sql.Date.valueOf("2026-01-08"), enriched.getTimeBucket().getRangeEnd());
+
+        assertEquals("(orders.status = ? OR (orders.region = ? AND orders.amount >= ?))",
+                enriched.getWhereConditions().get(0).getExpression());
+        assertEquals(List.of("VIP", "EAST", new BigDecimal("500")),
+                enriched.getWhereConditions().get(0).getParameters());
+
+        assertEquals(List.of("region"), enriched.getWindowRank().getPartitionByAliases());
+        assertEquals("revenue", enriched.getWindowRank().getOrderBy().get(0).getExpression());
+        assertEquals("DESC", enriched.getWindowRank().getOrderBy().get(0).getDirection());
+        assertEquals(3, enriched.getWindowRank().getTopN());
+        assertEquals("RANK", enriched.getWindowRank().getRankFunction());
+        assertEquals("top_rn", enriched.getWindowRank().getRankAlias());
+    }
+
+    @Test
+    void enrichesDrillAcrossBranchesIndependentlyAndFailsClosedOnBranchRlsOrJoinError() {
+        DslEntity sales = entity("sales_order", "sales_orders");
+        sales.setDatasourceCode("analytics_pg");
+        DslEntity shipments = entity("shipment", "shipments");
+        shipments.setDatasourceCode("analytics_pg");
+        DslEntity regionEntity = entity("dim_region", "dim_regions");
+        regionEntity.setDatasourceCode("analytics_pg");
+
+        DslRelation relSalesRegion = relation(
+                "rel_sales_region", "sales_order", "dim_region",
+                "MANY_TO_ONE", "LEFT JOIN", "sales_orders.region_id = dim_regions.id", 10);
+        DslRelation relShipRegion = relation(
+                "rel_ship_region", "shipment", "dim_region",
+                "MANY_TO_ONE", "LEFT JOIN", "shipments.region_id = dim_regions.id", 10);
+
+        DslMetric revenue = metric("order_revenue", "sales_order", "SUM", "sales_orders.amount");
+        DslMetric freight = metric("shipment_cost", "shipment", "SUM", "shipments.freight");
+        DslDimension regionName = dimension("region_name", "dim_region", "region_name");
+
+        DslFilter shipRls = new DslFilter();
+        shipRls.setFilterCode("rls_ship_tenant");
+        shipRls.setEntityCode("shipment");
+        shipRls.setFilterScope(DslFilter.SCOPE_ROW_PERMISSION);
+        shipRls.setExpression("shipments.tenant_id = :user.tenantId");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(sales, shipments, regionEntity));
+        candidate.setMetrics(List.of(revenue, freight));
+        candidate.setDimensions(List.of(regionName));
+        candidate.setRelations(List.of(relSalesRegion, relShipRegion));
+        candidate.setRowPermissionFilters(List.of(shipRls));
+
+        SemanticOrderBy orderBy = new SemanticOrderBy();
+        orderBy.setField("order_revenue");
+        orderBy.setDirection("DESC");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetrics(List.of("order_revenue", "shipment_cost"));
+        dsl.setDimensions(List.of("region_name"));
+        dsl.setOrderBy(List.of(orderBy));
+        dsl.setLimit(15);
+        dsl.setOffset(5);
+
+        // Fail-closed: second branch requires RLS user.tenantId
+        DataAgentException missingRls = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(dsl, candidate, Map.of()));
+        assertTrue(missingRls.getMessage().contains("user.tenantId"));
+
+        // Succeeds when RLS context is present
+        EnrichedQueryDSL composite = enricher.enrich(dsl, candidate, Map.of("tenantId", "T-99"));
+        assertEquals("analytics_pg", composite.getDatasourceCode());
+        assertEquals(2, composite.getDrillAcrossBranches().size());
+        assertEquals(List.of("region_name"), composite.getDrillAcrossSharedDimensionAliases());
+        assertEquals(3, composite.getSelectColumns().size());
+        assertFalse(composite.getSelectColumns().get(0).isMetric());
+        assertTrue(composite.getSelectColumns().get(1).isMetric());
+        assertTrue(composite.getSelectColumns().get(2).isMetric());
+        assertEquals(15, composite.getLimit());
+        assertEquals(5, composite.getOffset());
+        assertEquals("order_revenue", composite.getOrderBy().get(0).getExpression());
+
+        EnrichedQueryDSL b0 = composite.getDrillAcrossBranches().get(0);
+        EnrichedQueryDSL b1 = composite.getDrillAcrossBranches().get(1);
+        assertEquals("sales_order", b0.getMainEntity());
+        assertEquals("shipment", b1.getMainEntity());
+        assertEquals(1, b0.getJoins().size());
+        assertEquals(1, b1.getJoins().size());
+        assertTrue(b1.getWhereConditions().stream()
+                .anyMatch(w -> "(shipments.tenant_id = ?)".equals(w.getExpression())
+                        && List.of("T-99").equals(w.getParameters())));
     }
 
     private static DslAttribute attribute(

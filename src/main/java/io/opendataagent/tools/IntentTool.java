@@ -8,7 +8,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.agent.QuestionComplexityClassifier;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.semantic.intent.RuleIntentClassifier;
@@ -31,7 +31,7 @@ public class IntentTool {
 
     private final OpenAIChatModel openAIChatModel;
     private final RuleIntentClassifier ruleIntentClassifier;
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
 
     public IntentTool(OpenAIChatModel openAIChatModel, RuleIntentClassifier ruleIntentClassifier) {
         this(openAIChatModel, ruleIntentClassifier, null);
@@ -40,7 +40,7 @@ public class IntentTool {
     @Autowired
     public IntentTool(OpenAIChatModel openAIChatModel,
                       RuleIntentClassifier ruleIntentClassifier,
-                      @Autowired(required = false) A2aHostModelRouter modelRouter) {
+                      @Autowired(required = false) DataAgentModelRouter modelRouter) {
         this.openAIChatModel = openAIChatModel;
         this.ruleIntentClassifier = ruleIntentClassifier;
         this.modelRouter = modelRouter;

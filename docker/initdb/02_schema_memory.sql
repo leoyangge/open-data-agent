@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS data_agent.memory_session_summary (
 CREATE INDEX IF NOT EXISTS idx_memory_summary_user ON data_agent.memory_session_summary (user_id);
 CREATE INDEX IF NOT EXISTS idx_memory_summary_user_domain
     ON data_agent.memory_session_summary (user_id, domain_code, summarized_at DESC);
+CREATE INDEX IF NOT EXISTS idx_memory_summary_embedding_hnsw
+    ON data_agent.memory_session_summary USING hnsw (summary_embedding vector_cosine_ops);
 
 -- Long-term user profile (1 row per user, upserted)
 CREATE TABLE IF NOT EXISTS data_agent.memory_user_profile (

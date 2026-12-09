@@ -54,7 +54,7 @@ public class DataSourceConfig {
     public HikariDataSource businessDataSource(
             @Qualifier("metaDataSourceProperties") DataSourceProperties metaProps,
             BusinessDataSourceProperties bizProps,
-            @Value("${dsl.translator.dialect:postgresql}") String configuredDialect) {
+            @Value("${dsl.translator.dialect:${dsl.dialect:postgresql}}") String configuredDialect) {
         boolean hasCustomUrl = StringUtils.hasText(bizProps.getUrl());
         String url = hasCustomUrl ? bizProps.getUrl().trim() : metaProps.getUrl();
         String username = StringUtils.hasText(bizProps.getUsername())

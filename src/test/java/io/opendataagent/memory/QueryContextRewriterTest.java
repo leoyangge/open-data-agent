@@ -90,5 +90,16 @@ class QueryContextRewriterTest {
         assertTrue(rewriter.shouldRewrite("换成大批量工单"));
         assertFalse(rewriter.shouldRewrite("按车间对比总产量和良品率"));
         assertFalse(rewriter.shouldRewrite("异常工单有多少单？"));
+
+        // English follow-up / ellipsis patterns
+        assertTrue(rewriter.shouldRewrite("What about welding workshop?"));
+        assertTrue(rewriter.shouldRewrite("How about last month?"));
+        assertTrue(rewriter.shouldRewrite("Change to weekly trend"));
+        assertTrue(rewriter.shouldRewrite("Only for night shift"));
+        assertTrue(rewriter.shouldRewrite("Compare with last year"));
+        assertTrue(rewriter.shouldRewrite("Show by line instead"));
+        assertTrue(rewriter.shouldRewrite("Also show scrap rate"));
+        assertFalse(rewriter.shouldRewrite("Show total output by workshop"));
+        assertFalse(rewriter.shouldRewrite("What is the yield rate for stamping workshop?"));
     }
 }

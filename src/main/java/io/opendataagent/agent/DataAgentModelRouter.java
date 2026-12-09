@@ -2,8 +2,8 @@ package io.opendataagent.agent;
 
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.spring.boot.openai.OpenAIProperties;
+import io.opendataagent.config.DataAgentModelProperties;
 import lombok.extern.slf4j.Slf4j;
-import io.opendataagent.config.A2aHostModelProperties;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -11,28 +11,28 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * A2A Host 模型路由器：按问题复杂度选择档位模型。
+ * Open Data Agent 模型路由器：按问题复杂度选择档位模型（fast / strong）。
  * <p>
  * 档位模型懒加载构建并缓存；档位未配置或构建失败时回退框架默认模型。
  */
 @Slf4j
 @Component
-public class A2aHostModelRouter {
+public class DataAgentModelRouter {
 
-    private final A2aHostModelProperties properties;
+    private final DataAgentModelProperties properties;
     private final QuestionComplexityClassifier classifier;
     private final OpenAIProperties defaultOpenAIProperties;
     private final OpenAIChatModel defaultModel;
     private final Map<String, OpenAIChatModel> tierCache = new ConcurrentHashMap<>();
 
     /**
-     * @param properties             档位与复杂度配置
-     * @param classifier             复杂度分类器
+     * @param properties              档位与复杂度配置
+     * @param classifier              复杂度分类器
      * @param defaultOpenAIProperties 全局 OpenAI 连接配置（兜底 apiKey/baseUrl）
      * @param defaultModel            框架默认模型（兜底）
      */
-    public A2aHostModelRouter(
-            A2aHostModelProperties properties,
+    public DataAgentModelRouter(
+            DataAgentModelProperties properties,
             QuestionComplexityClassifier classifier,
             OpenAIProperties defaultOpenAIProperties,
             @Qualifier("openAIChatModel") OpenAIChatModel defaultModel) {
@@ -101,7 +101,7 @@ public class A2aHostModelRouter {
      * @return 档位模型或默认模型
      */
     private OpenAIChatModel buildTierModel(String tier) {
-        A2aHostModelProperties.ModelSpec spec = properties.getTiers().get(tier);
+        DataAgentModelProperties.ModelSpec spec = properties.getTiers().get(tier);
         if (spec == null || spec.getModelName() == null
                 || spec.getModelName().isBlank()) {
             log.warn("[ModelRouter] 档位 {} 缺少 modelName，回退默认模型", tier);
@@ -123,29 +123,20 @@ public class A2aHostModelRouter {
         }
     }
 
-    /**
-     * 档位 apiKey，缺省用全局配置。
-     */
-    private String resolveApiKey(A2aHostModelProperties.ModelSpec spec) {
+    private String resolveApiKey(DataAgentModelProperties.ModelSpec spec) {
         if (spec.getApiKey() != null && !spec.getApiKey().isBlank()) {
             return spec.getApiKey();
         }
         return defaultOpenAIProperties.getApiKey();
     }
 
-    /**
-     * 档位 baseUrl，缺省用全局配置。
-     */
-    private String resolveBaseUrl(A2aHostModelProperties.ModelSpec spec) {
+    private String resolveBaseUrl(DataAgentModelProperties.ModelSpec spec) {
         if (spec.getBaseUrl() != null && !spec.getBaseUrl().isBlank()) {
             return spec.getBaseUrl();
         }
         return defaultOpenAIProperties.getBaseUrl();
     }
 
-    /**
-     * 日志截断。
-     */
     private String abbreviate(String text) {
         if (text == null) {
             return "";

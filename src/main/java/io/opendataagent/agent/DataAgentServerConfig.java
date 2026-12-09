@@ -8,10 +8,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Exposes the SQL Query Agent via AgentScope A2A Server (/.well-known/agent-card.json).
+ * Exposes Open Data Agent's semantic SQL query agent endpoint ({@code /.well-known/agent-card.json}).
  */
 @Configuration
-public class SqlQueryA2aServerAgentConfig {
+public class DataAgentServerConfig {
 
     @Bean(name = "sqlQueryReActAgent")
     public ReActAgent sqlQueryReActAgent(

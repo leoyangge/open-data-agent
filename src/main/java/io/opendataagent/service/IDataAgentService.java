@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Core Data Agent orchestration service (A2A Host + HITL + Memory + Trace).
+ * Core Open Data Agent orchestration service (Fast-Path + ReAct + HITL + Memory + Trace).
  */
 public interface IDataAgentService {
 

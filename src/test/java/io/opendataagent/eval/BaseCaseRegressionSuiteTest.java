@@ -187,14 +187,15 @@ class BaseCaseRegressionSuiteTest {
         );
 
         private final List<DslMetric> metrics = List.of(
-                metric("total_output", "work_order", "SUM", "SUM(work_orders.actual_qty)", null),
-                metric("completed_output", "work_order", "SUM", "SUM(work_orders.actual_qty)", "work_orders.status = 'COMPLETED'"),
+                metric("total_output", "work_order", "SUM", "SUM(work_orders.actual_qty)", null, "POSITIVE", null, null),
+                metric("completed_output", "work_order", "SUM", "SUM(work_orders.actual_qty)", "work_orders.status = 'COMPLETED'", "POSITIVE", null, null),
                 metric("yield_rate", "work_order", "RATIO",
-                        "ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)", null),
-                metric("total_downtime", "work_order", "SUM", "SUM(work_orders.downtime_minutes)", null),
-                metric("work_order_count", "work_order", "COUNT", "COUNT(work_orders.id)", null),
-                metric("equipment_count", "equipment", "COUNT", "COUNT(equipments.id)", null),
-                metric("workshop_budget_sum", "workshop", "SUM", "SUM(workshops.budget)", null)
+                        "ROUND(SUM(work_orders.good_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)", null,
+                        "POSITIVE", "SUM(work_orders.good_qty)", "SUM(work_orders.actual_qty)"),
+                metric("total_downtime", "work_order", "SUM", "SUM(work_orders.downtime_minutes)", null, "NEGATIVE", null, null),
+                metric("work_order_count", "work_order", "COUNT", "COUNT(work_orders.id)", null, "NEUTRAL", null, null),
+                metric("equipment_count", "equipment", "COUNT", "COUNT(equipments.id)", null, "NEUTRAL", null, null),
+                metric("workshop_budget_sum", "workshop", "SUM", "SUM(workshops.budget)", null, "NEUTRAL", null, null)
         );
 
         private final List<DslFilter> namedFilters = List.of(
@@ -334,13 +335,17 @@ class BaseCaseRegressionSuiteTest {
             r.setIsDeleted(false);
             return r;
         }
-        private static DslMetric metric(String code, String entity, String agg, String expr, String filterExpr) {
+        private static DslMetric metric(String code, String entity, String agg, String expr, String filterExpr,
+                                        String polarity, String numeratorExpr, String denominatorExpr) {
             DslMetric m = new DslMetric();
             m.setMetricCode(code);
             m.setEntityCode(entity);
             m.setAggregationType(agg);
             m.setExpression(expr);
             m.setFilterExpression(filterExpr);
+            m.setPolarity(polarity);
+            m.setNumeratorExpression(numeratorExpr);
+            m.setDenominatorExpression(denominatorExpr);
             return m;
         }
         private static DslFilter filter(String code, String name, String entity, String scope, String expr) {

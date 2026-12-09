@@ -13,7 +13,7 @@ import java.time.ZoneId;
 @Configuration
 public class TranslatorConfig {
 
-    @Value("${dsl.translator.dialect:postgresql}")
+    @Value("${dsl.translator.dialect:${dsl.dialect:postgresql}}")
     private String dialect;
 
     @Value("${dsl.time.zone:Asia/Shanghai}")

@@ -23,6 +23,9 @@ public class SemanticQueryDSL {
     private List<SemanticHaving> having;
     private List<SemanticOrderBy> orderBy;
     private Integer limit;
+    private Integer offset;
+    private SemanticWindowRank windowRank;
+    private Boolean fillMissingBuckets;
 
     /**
      * 合并 {@code metric} 与 {@code metrics}，去重并保持声明顺序。

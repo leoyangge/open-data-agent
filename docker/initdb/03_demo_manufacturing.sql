@@ -75,18 +75,126 @@ INSERT INTO demo_factory.equipments (id, equipment_code, equipment_name, line_id
 (8, 'EQ-303', '视觉终检工位#2',    5, 'VISION', 'MAINTENANCE', 300)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO demo_factory.work_orders (id, order_no, line_id, product_code, product_name, shift, order_date, status, planned_qty, actual_qty, good_qty, defect_qty, downtime_minutes) VALUES
-(1,  'WO-20260301', 1, 'PRD-S01', '新能源车门外板', 'DAY',   '2026-03-01', 'COMPLETED',   500, 495, 488,  7, 15),
-(2,  'WO-20260302', 1, 'PRD-S01', '新能源车门外板', 'NIGHT', '2026-03-01', 'COMPLETED',   480, 470, 460, 10, 25),
-(3,  'WO-20260303', 2, 'PRD-S02', '底盘加强横梁',   'DAY',   '2026-03-02', 'COMPLETED',   450, 448, 442,  6, 10),
-(4,  'WO-20260304', 3, 'PRD-W01', '电池包下箱体',   'DAY',   '2026-03-02', 'COMPLETED',   360, 355, 341, 14, 40),
-(5,  'WO-20260305', 3, 'PRD-W01', '电池包下箱体',   'NIGHT', '2026-03-03', 'DELAYED',     360, 310, 289, 21, 95),
-(6,  'WO-20260306', 4, 'PRD-A01', '智能座舱总成',   'DAY',   '2026-03-03', 'COMPLETED',   320, 320, 317,  3,  5),
-(7,  'WO-20260307', 4, 'PRD-A01', '智能座舱总成',   'NIGHT', '2026-03-04', 'COMPLETED',   300, 296, 291,  5, 12),
-(8,  'WO-20260308', 5, 'PRD-A02', '电驱模块总成',   'DAY',   '2026-03-04', 'DELAYED',     280, 220, 205, 15, 110),
-(9,  'WO-20260309', 1, 'PRD-S01', '新能源车门外板', 'DAY',   '2026-03-05', 'COMPLETED',   500, 502, 497,  5,  8),
-(10, 'WO-20260310', 2, 'PRD-S02', '底盘加强横梁',   'NIGHT', '2026-03-05', 'IN_PROGRESS', 440, 380, 372,  8, 20)
-ON CONFLICT (id) DO NOTHING;
+-- 10 canonical recent work orders (preserving legacy order_no compatibility, anchored dynamically to CURRENT_DATE)
+INSERT INTO demo_factory.work_orders (order_no, line_id, product_code, product_name, shift, order_date, status, planned_qty, actual_qty, good_qty, defect_qty, downtime_minutes) VALUES
+('WO-20260301', 1, 'PRD-S01', '新能源车门外板', 'DAY',   CURRENT_DATE - 4, 'COMPLETED',   500, 495, 488,  7, 15),
+('WO-20260302', 1, 'PRD-S01', '新能源车门外板', 'NIGHT', CURRENT_DATE - 4, 'COMPLETED',   480, 470, 460, 10, 25),
+('WO-20260303', 2, 'PRD-S02', '底盘加强横梁',   'DAY',   CURRENT_DATE - 3, 'COMPLETED',   450, 448, 442,  6, 10),
+('WO-20260304', 3, 'PRD-W01', '电池包下箱体',   'DAY',   CURRENT_DATE - 3, 'COMPLETED',   360, 355, 341, 14, 40),
+('WO-20260305', 3, 'PRD-W01', '电池包下箱体',   'NIGHT', CURRENT_DATE - 2, 'DELAYED',     360, 310, 289, 21, 95),
+('WO-20260306', 4, 'PRD-A01', '智能座舱总成',   'DAY',   CURRENT_DATE - 2, 'COMPLETED',   320, 320, 317,  3,  5),
+('WO-20260307', 4, 'PRD-A01', '智能座舱总成',   'NIGHT', CURRENT_DATE - 1, 'COMPLETED',   300, 296, 291,  5, 12),
+('WO-20260308', 5, 'PRD-A02', '电驱模块总成',   'DAY',   CURRENT_DATE - 1, 'DELAYED',     280, 220, 205, 15, 110),
+('WO-20260309', 1, 'PRD-S01', '新能源车门外板', 'DAY',   CURRENT_DATE,     'COMPLETED',   500, 502, 497,  5,  8),
+('WO-20260310', 2, 'PRD-S02', '底盘加强横梁',   'NIGHT', CURRENT_DATE,     'IN_PROGRESS', 440, 380, 372,  8, 20)
+ON CONFLICT (order_no) DO NOTHING;
+
+-- Deterministic 14-month dynamic work order dataset (~150 additional rows, total ~160 rows)
+-- Covers: last year same period (YoY), last quarter, last month, this month (MoM), last 30 days, last 7 days, yesterday, today.
+-- Distinct workshop profiles:
+--   - Stamping (LINE-A1/A2): high volume (440-520), high yield (~98.4%), low downtime (8-22m)
+--   - Welding  (LINE-B1):    medium volume (320-380), elevated recent defect & downtime spikes for root-cause analysis
+--   - Assembly (LINE-C1/C2): C1 steady high yield (~98.2%), C2 periodic maintenance delays & higher downtime
+WITH raw_series AS (
+    -- 140 evenly spaced historical orders spanning 14 months (CURRENT_DATE - 425 days .. CURRENT_DATE - 8 days)
+    SELECT
+        gs AS seq_no,
+        (CURRENT_DATE - (5 + gs * 3))::DATE AS order_date,
+        ((gs - 1) % 5) + 1 AS line_id,
+        CASE WHEN gs % 2 = 1 THEN 'DAY' ELSE 'NIGHT' END AS shift,
+        'WO-HIST-' || LPAD(gs::TEXT, 3, '0') AS order_no
+    FROM generate_series(1, 140) AS gs
+    UNION ALL
+    -- 10 denser recent orders inside the last 10 days (ensuring daily continuity for LAST_7_DAYS / LAST_30_DAYS)
+    SELECT
+        140 + gs AS seq_no,
+        (CURRENT_DATE - (gs % 7))::DATE AS order_date,
+        ((gs + 1) % 5) + 1 AS line_id,
+        CASE WHEN gs % 2 = 0 THEN 'DAY' ELSE 'NIGHT' END AS shift,
+        'WO-RECENT-' || LPAD(gs::TEXT, 2, '0') AS order_no
+    FROM generate_series(1, 10) AS gs
+),
+shaped AS (
+    SELECT
+        order_no,
+        line_id,
+        CASE line_id
+            WHEN 1 THEN 'PRD-S01'
+            WHEN 2 THEN 'PRD-S02'
+            WHEN 3 THEN 'PRD-W01'
+            WHEN 4 THEN 'PRD-A01'
+            ELSE        'PRD-A02'
+        END AS product_code,
+        CASE line_id
+            WHEN 1 THEN '新能源车门外板'
+            WHEN 2 THEN '底盘加强横梁'
+            WHEN 3 THEN '电池包下箱体'
+            WHEN 4 THEN '智能座舱总成'
+            ELSE        '电驱模块总成'
+        END AS product_name,
+        shift,
+        order_date,
+        CASE
+            WHEN order_date >= CURRENT_DATE - 1 AND seq_no % 5 = 0 THEN 'IN_PROGRESS'
+            WHEN (line_id = 3 AND seq_no % 3 = 0) OR (line_id = 5 AND seq_no % 2 = 0) THEN 'DELAYED'
+            ELSE 'COMPLETED'
+        END AS status,
+        CASE line_id
+            WHEN 1 THEN 480 + (seq_no % 5) * 10
+            WHEN 2 THEN 440 + (seq_no % 4) * 10
+            WHEN 3 THEN 350 + (seq_no % 4) * 10
+            WHEN 4 THEN 300 + (seq_no % 5) * 10
+            ELSE        270 + (seq_no % 4) * 10
+        END AS planned_qty,
+        -- Recent 35 days show realistic output pressure on Welding (line 3) & Assembly C2 (line 5) for RCA/MoM contrast
+        CASE
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 3 THEN 310 + (seq_no % 4) * 8
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 5 THEN 225 + (seq_no % 4) * 10
+            WHEN line_id = 1 THEN 472 + (seq_no % 5) * 9
+            WHEN line_id = 2 THEN 432 + (seq_no % 4) * 9
+            WHEN line_id = 3 THEN 340 + (seq_no % 4) * 8
+            WHEN line_id = 4 THEN 295 + (seq_no % 5) * 9
+            ELSE                  255 + (seq_no % 4) * 8
+        END AS actual_qty,
+        CASE
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 3 THEN 18 + (seq_no % 6) * 2
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 5 THEN 14 + (seq_no % 5) * 2
+            WHEN line_id = 1 THEN 5 + (seq_no % 4)
+            WHEN line_id = 2 THEN 6 + (seq_no % 4)
+            WHEN line_id = 3 THEN 10 + (seq_no % 5)
+            WHEN line_id = 4 THEN 4 + (seq_no % 4)
+            ELSE                  9 + (seq_no % 5)
+        END AS defect_qty,
+        CASE
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 3 THEN 65 + (seq_no % 5) * 12
+            WHEN order_date >= CURRENT_DATE - 35 AND line_id = 5 THEN 75 + (seq_no % 4) * 15
+            WHEN line_id = 1 THEN 8 + (seq_no % 5) * 3
+            WHEN line_id = 2 THEN 10 + (seq_no % 4) * 4
+            WHEN line_id = 3 THEN 28 + (seq_no % 5) * 8
+            WHEN line_id = 4 THEN 6 + (seq_no % 4) * 3
+            ELSE                  35 + (seq_no % 5) * 10
+        END AS downtime_minutes
+    FROM raw_series
+)
+INSERT INTO demo_factory.work_orders (
+    order_no, line_id, product_code, product_name, shift, order_date,
+    status, planned_qty, actual_qty, good_qty, defect_qty, downtime_minutes
+)
+SELECT
+    order_no,
+    line_id,
+    product_code,
+    product_name,
+    shift,
+    order_date,
+    status,
+    planned_qty,
+    actual_qty,
+    GREATEST(actual_qty - defect_qty, 0) AS good_qty,
+    defect_qty,
+    downtime_minutes
+FROM shaped
+ON CONFLICT (order_no) DO NOTHING;
 
 -- =====================================================================
 -- 3. Read-Only Isolation Role for Business DataSource

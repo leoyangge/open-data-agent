@@ -26,6 +26,43 @@ data-agent:
   security:
     api-key: ${DATA_AGENT_API_KEY:}
     api-key-required: ${API_KEY_REQUIRED:false}
+    # User context extraction mode for RLS (:user.<key>): header (local dev) | signed (HMAC-SHA256) | jwt (HS256 Bearer)
+    user-context-mode: ${DATA_AGENT_USER_CONTEXT_MODE:header}
+    user-context-secret: ${DATA_AGENT_USER_CONTEXT_SECRET:}
+  distributed:
+    redis-sync-enabled: ${DATA_AGENT_REDIS_SYNC_ENABLED:true}
+  model:
+    default-tier: strong
+    tiers:
+      fast:
+        model-name: ${LLM_FAST_MODEL_NAME:${LLM_MODEL_NAME:deepseek-chat}}
+        api-key: ${LLM_API_KEY:}
+        base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      strong:
+        model-name: ${LLM_MODEL_NAME:deepseek-chat}
+        api-key: ${LLM_API_KEY:}
+        base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+    complexity:
+      simple-keywords: [是多少, 有多少, 数量, 总数, 总计, 均值, 平均, 最高, 最低]
+      complex-keywords: [对比, 比较, 分别, 各个, 同比, 环比, 明细, 列出, 清单, 以及, 并且, 同时]
+      length-threshold: 60
+  trace:
+    enabled: true
+    jsonl-file: ${DATA_AGENT_TRACE_FILE:./traces/data-agent.jsonl}
+    max-records: 200
+    ttl-ms: 3600000
+    flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
+  confirm:
+    enabled: ${DATA_AGENT_CONFIRM_ENABLED:true}
+    mode: ${DATA_AGENT_CONFIRM_MODE:smart}
+    timeout-ms: ${DATA_AGENT_CONFIRM_TIMEOUT_MS:300000}
+    smart-cost-threshold: ${DATA_AGENT_CONFIRM_SMART_COST_THRESHOLD:500.0}
+    smart-plan-rows-threshold: ${DATA_AGENT_CONFIRM_SMART_ROWS_THRESHOLD:5000}
+    smart-max-auto-joins: ${DATA_AGENT_CONFIRM_SMART_MAX_JOINS:2}
+    smart-detail-auto-limit: ${DATA_AGENT_CONFIRM_SMART_DETAIL_LIMIT:50}
+  fast-path:
+    enabled: ${DATA_AGENT_FAST_PATH_ENABLED:true}
+    llm-summary: ${DATA_AGENT_FAST_PATH_LLM_SUMMARY:false}
 
 agentscope:
   model:
@@ -36,56 +73,11 @@ agentscope:
     model-name: ${LLM_MODEL_NAME:deepseek-chat}
   a2a:
     server:
-      enabled: true
+      # Disabled by default to prevent unauthenticated AgentCard / RPC exposure; opt-in via DATA_AGENT_CARD_ENABLED=true
+      enabled: ${DATA_AGENT_CARD_ENABLED:false}
       card:
-        name: sql-query-agent
-        description: Semantic NL2SQL Data Query Agent (NLP -> DSL -> SQL)
-
-a2a:
-  sql-agent:
-    base-url: ${A2A_SQL_BASE_URL:http://127.0.0.1:${server.port:8080}}
-    agent-card-path: /.well-known/agent-card.json
-    timeout-ms: ${A2A_SQL_TIMEOUT_MS:60000}
-  external-agent:
-    enabled: ${EXTERNAL_A2A_ENABLED:false}
-    name: ${EXTERNAL_A2A_NAME:external-agent}
-    description: ${EXTERNAL_A2A_DESCRIPTION:External domain knowledge or workflow agent via A2A}
-    base-url: ${EXTERNAL_A2A_BASE_URL:http://127.0.0.1:9003}
-    agent-card-path: ${EXTERNAL_A2A_CARD_PATH:/.well-known/agent-card.json}
-    timeout-ms: ${EXTERNAL_A2A_TIMEOUT_MS:60000}
-  host:
-    model:
-      default-tier: strong
-      tiers:
-        fast:
-          model-name: ${LLM_FAST_MODEL_NAME:${LLM_MODEL_NAME:deepseek-chat}}
-          api-key: ${LLM_API_KEY:}
-          base-url: ${LLM_BASE_URL:https://api.deepseek.com}
-        strong:
-          model-name: ${LLM_MODEL_NAME:deepseek-chat}
-          api-key: ${LLM_API_KEY:}
-          base-url: ${LLM_BASE_URL:https://api.deepseek.com}
-      complexity:
-        simple-keywords: [是多少, 有多少, 数量, 总数, 总计, 均值, 平均, 最高, 最低]
-        complex-keywords: [对比, 比较, 分别, 各个, 同比, 环比, 明细, 列出, 清单, 以及, 并且, 同时]
-        length-threshold: 60
-    trace:
-      enabled: true
-      jsonl-file: ${DATA_AGENT_TRACE_FILE:./traces/data-agent.jsonl}
-      max-records: 200
-      ttl-ms: 3600000
-      flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
-    confirm:
-      enabled: ${A2A_CONFIRM_ENABLED:true}
-      mode: ${A2A_CONFIRM_MODE:smart}
-      timeout-ms: ${A2A_CONFIRM_TIMEOUT_MS:300000}
-      smart-cost-threshold: ${A2A_CONFIRM_SMART_COST_THRESHOLD:500.0}
-      smart-plan-rows-threshold: ${A2A_CONFIRM_SMART_ROWS_THRESHOLD:5000}
-      smart-max-auto-joins: ${A2A_CONFIRM_SMART_MAX_JOINS:2}
-      smart-detail-auto-limit: ${A2A_CONFIRM_SMART_DETAIL_LIMIT:50}
-    fast-path:
-      enabled: ${A2A_FAST_PATH_ENABLED:true}
-      llm-summary: ${A2A_FAST_PATH_LLM_SUMMARY:false}
+        name: open-data-agent
+        description: Open Data Agent — Semantic NL2DSL2SQL Data Query Agent (NLP -> DSL -> SQL)
 
 embedding:
   base-url: ${EMBEDDING_BASE_URL:http://localhost:8082}
@@ -130,6 +122,7 @@ mybatis-plus:
   mapper-locations: classpath:/mapper/**/*.xml
 
 dsl:
+  dialect: ${DSL_DIALECT:postgresql}
   metadata:
     cache-ttl-ms: ${DSL_METADATA_CACHE_TTL_MS:60000}
   translator:
@@ -156,6 +149,15 @@ dsl:
     entity-top-k: ${DSL_RETRIEVER_ENTITY_TOP_K:5}
     golden-case-top-k: ${DSL_RETRIEVER_GOLDEN_CASE_TOP_K:3}
     named-filter-top-k: ${DSL_RETRIEVER_NAMED_FILTER_TOP_K:5}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
 
 logging:
   level:

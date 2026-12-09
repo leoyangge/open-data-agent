@@ -13,6 +13,8 @@ import io.opendataagent.semantic.bootstrap.MetadataBootstrapModels;
 import io.opendataagent.semantic.bootstrap.MetadataBootstrapService;
 import io.opendataagent.semantic.feedback.BadCaseService;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
+import io.opendataagent.semantic.model.SemanticModelYamlModels;
+import io.opendataagent.semantic.model.SemanticModelYamlService;
 import io.opendataagent.semantic.seed.DslEmbeddingSeedService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -45,6 +47,7 @@ public class MetadataController {
     private final BadCaseService badCaseService;
     private final BusinessDataSourceRouter dataSourceRouter;
     private final MetadataBootstrapService bootstrapService;
+    private final SemanticModelYamlService semanticModelYamlService;
 
     @GetMapping(value = "/overview", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, Object> overview(
@@ -247,6 +250,39 @@ public class MetadataController {
                 request != null && request.isReindex());
         metaDataService.evictCache();
         return res;
+    }
+
+    /**
+     * Export declarative semantic model YAML (Semantic Model as Code), optionally scoped to a domain.
+     */
+    @GetMapping(value = "/yaml/export", produces = "text/yaml;charset=UTF-8")
+    public String exportSemanticModelYaml(
+            @RequestParam(name = "domain", required = false) String domain) {
+        return semanticModelYamlService.exportYaml(domain);
+    }
+
+    /**
+     * Safely parse and validate a declarative semantic model YAML document without writing to the database.
+     */
+    @PostMapping(value = "/yaml/validate",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public SemanticModelYamlModels.YamlValidationResult validateSemanticModelYaml(
+            @RequestBody(required = false) SemanticModelYamlModels.YamlValidateRequest request) {
+        return semanticModelYamlService.validateYaml(request != null ? request.getYaml() : null);
+    }
+
+    /**
+     * Validate and idempotently apply a declarative semantic model YAML document into data_agent.dsl_* tables.
+     */
+    @PostMapping(value = "/yaml/apply",
+            consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public SemanticModelYamlModels.YamlApplyResult applySemanticModelYaml(
+            @RequestBody(required = false) SemanticModelYamlModels.YamlApplyRequest request) {
+        return semanticModelYamlService.applyYaml(
+                request != null ? request.getYaml() : null,
+                request != null && request.isReindex());
     }
 
     private List<String> buildSuggestedQuestions(

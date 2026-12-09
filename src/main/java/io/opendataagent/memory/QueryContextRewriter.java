@@ -3,7 +3,7 @@ package io.opendataagent.memory;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
@@ -35,13 +35,18 @@ public class QueryContextRewriter {
     private static final Pattern ELLIPSIS_PATTERN = Pattern.compile(
             "^(那|这个|这些|那些|其中|换成|改成|如果换成|改为|只要|只看|除了|排除|相比|同上|同理|再看|再查|再对比|对比一下|改按|换按)"
                     + "|(呢[？?]?$)"
-                    + "|(的话[？?]?$)");
+                    + "|(的话[？?]?$)"
+                    + "|^(what\\s+about|how\\s+about|and\\s+what\\s+about|and\\s+for|now\\s+(show|break|group|filter|switch|change)"
+                    + "|switch\\s+to|change\\s+to|instead|only\\s+for|just\\s+for|except|excluding|exclude|filter\\s+by"
+                    + "|compare\\s+with|compare\\s+to|same\\s+for|ditto|also|break\\s+it\\s+down|drill\\s+down|those|these|that\\s+one|them)\\b"
+                    + "|\\b(instead|as\\s+well|too)[?!.]?$",
+            Pattern.CASE_INSENSITIVE);
 
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
 
     public QueryContextRewriter(
-            A2aHostModelRouter modelRouter,
+            DataAgentModelRouter modelRouter,
             MemoryProperties memoryProperties) {
         this.modelRouter = modelRouter;
         this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();

@@ -2,7 +2,7 @@ package io.opendataagent.agent;
 
 import com.alibaba.fastjson2.JSON;
 import io.opendataagent.agent.trace.HostTraceRecorder;
-import io.opendataagent.config.A2aHostConfirmProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
 import io.opendataagent.model.dto.dsl.AgentSessionContext;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.QueryResultPayload;
@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Deterministic SQL query + HITL confirmation runner invoked by Host {@code call_sql_agent}.
+ * Deterministic SQL query + HITL confirmation runner invoked by Open Data Agent {@code call_sql_agent}
+ * and Direct SQL Fast-Path.
  * <p>
  * Executes the entire server-side pipeline via {@link SemanticQueryPipeline}:
  * <ol>
@@ -34,31 +35,31 @@ import java.util.concurrent.TimeoutException;
  */
 @Slf4j
 @Component
-public class A2aSqlHitlRunner {
+public class SqlHitlRunner {
 
     private final SemanticQueryPipeline pipeline;
-    private final A2aSqlConfirmRegistry confirmRegistry;
+    private final SqlConfirmRegistry confirmRegistry;
     private final HostTraceRecorder traceRecorder;
     private final io.opendataagent.memory.QueryPreprocessor queryPreprocessor;
     private final BadCaseService badCaseService;
-    private final A2aHostConfirmProperties confirmProperties;
+    private final DataAgentConfirmProperties confirmProperties;
 
-    public A2aSqlHitlRunner(
+    public SqlHitlRunner(
             SemanticQueryPipeline pipeline,
-            A2aSqlConfirmRegistry confirmRegistry,
+            SqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
             io.opendataagent.memory.QueryPreprocessor queryPreprocessor) {
         this(pipeline, confirmRegistry, traceRecorder, queryPreprocessor, null, null);
     }
 
     @Autowired
-    public A2aSqlHitlRunner(
+    public SqlHitlRunner(
             SemanticQueryPipeline pipeline,
-            A2aSqlConfirmRegistry confirmRegistry,
+            SqlConfirmRegistry confirmRegistry,
             HostTraceRecorder traceRecorder,
             io.opendataagent.memory.QueryPreprocessor queryPreprocessor,
             @Autowired(required = false) BadCaseService badCaseService,
-            @Autowired(required = false) A2aHostConfirmProperties confirmProperties) {
+            @Autowired(required = false) DataAgentConfirmProperties confirmProperties) {
         this.pipeline = pipeline;
         this.confirmRegistry = confirmRegistry;
         this.traceRecorder = traceRecorder;
@@ -85,24 +86,40 @@ public class A2aSqlHitlRunner {
 
     /**
      * Runs a sub-query through the deterministic semantic pipeline + HITL gate, emitting SSE progress
-     * and structured query result cards directly into {@code hostCtx}.
-     *
-     * @param query     sub-question from Host Agent
-     * @param hostCtx   Host SSE chat context
-     * @param timeoutMs reserved execution phase timeout
-     * @return concise formatted tool result text for the Host Agent to synthesize the final answer
+     * and structured query result cards directly into {@code chatCtx}.
      */
-    public String run(String query, A2aHostChatContext hostCtx, long timeoutMs) {
-        return runDetailed(query, hostCtx, timeoutMs).llmText();
+    public String run(String query, DataAgentChatContext chatCtx) {
+        return runDetailed(query, chatCtx).llmText();
+    }
+
+    public String run(String query, DataAgentChatContext chatCtx, long timeoutMs) {
+        return runDetailed(query, chatCtx, timeoutMs).llmText();
+    }
+
+    /**
+     * Local non-interactive execution fallback when no SSE HITL context is attached.
+     */
+    public String runNonInteractive(String query) {
+        if (query == null || query.isBlank()) {
+            return "SQL Agent 调用失败: query 为空";
+        }
+        return pipeline.runNonInteractive(query.trim(), null, confirmProperties);
     }
 
     /**
      * Detailed execution entry point used by both Host tool dispatch and Direct Fast-Path.
      */
-    public RunResult runDetailed(String query, A2aHostChatContext hostCtx, long timeoutMs) {
-        String sid = hostCtx.getSessionId();
-        String uid = (hostCtx.getUserId() != null && !hostCtx.getUserId().isBlank())
-                ? hostCtx.getUserId()
+    public RunResult runDetailed(String query, DataAgentChatContext chatCtx) {
+        return runDetailed(query, chatCtx, 0L);
+    }
+
+    /**
+     * Detailed execution entry point used by both Host tool dispatch and Direct Fast-Path.
+     */
+    public RunResult runDetailed(String query, DataAgentChatContext chatCtx, long timeoutMs) {
+        String sid = chatCtx.getSessionId();
+        String uid = (chatCtx.getUserId() != null && !chatCtx.getUserId().isBlank())
+                ? chatCtx.getUserId()
                 : "user_" + (sid.length() > 8 ? sid.substring(0, 8) : sid);
 
         String effectiveQuery = queryPreprocessor != null
@@ -114,14 +131,14 @@ public class A2aSqlHitlRunner {
 
         AgentSessionContext sqlSession = new AgentSessionContext();
         sqlSession.setSessionId(sid);
-        sqlSession.setDomainCode(hostCtx.getDomainCode());
-        sqlSession.setUserContext(hostCtx.getUserContext());
+        sqlSession.setDomainCode(chatCtx.getDomainCode());
+        sqlSession.setUserContext(chatCtx.getUserContext());
         sqlSession.setQuestion(effectiveQuery);
 
         // Stage 1: Intent + semantic metadata retrieval + ambiguity check
         SemanticQueryPipeline.PrepareOutcome prepared;
         try (var timer = startTimer(sid, "prepare-metadata", effectiveQuery)) {
-            prepared = pipeline.prepare(effectiveQuery, hostCtx.getDomainCode(), sqlSession);
+            prepared = pipeline.prepare(effectiveQuery, chatCtx.getDomainCode(), sqlSession);
             if (timer != null) {
                 timer.detail("status=" + prepared.status()
                         + (prepared.intentResult() != null ? ", intent=" + prepared.intentResult().getIntent() : ""));
@@ -181,7 +198,8 @@ public class A2aSqlHitlRunner {
         traceRecorder.sql(sid, plan.getSql());
 
         // Stage 3: Smart / manual HITL gate bound strictly to immutable CompiledQueryPlan
-        boolean approved = evaluateAndAwaitConfirm(plan, hostCtx);
+        long effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : confirmRegistry.getTimeoutMs();
+        boolean approved = evaluateAndAwaitConfirm(plan, chatCtx, effectiveTimeoutMs);
         if (!approved) {
             if (badCaseService != null) {
                 badCaseService.recordAsync(
@@ -193,8 +211,8 @@ public class A2aSqlHitlRunner {
                         "HITL_DENIED",
                         "用户拒绝或确认超时取消执行SQL");
             }
-            String cancel = A2aSqlConfirmTexts.cancelledByUser();
-            hostCtx.emit(cancel);
+            String cancel = SqlConfirmTexts.cancelledByUser();
+            chatCtx.emit(cancel);
             return new RunResult(RunStatus.DENIED, cancel, cancel, null, plan);
         }
 
@@ -212,17 +230,17 @@ public class A2aSqlHitlRunner {
         }
 
         // Stage 5: Emit structured UI card and persist semantic snapshot for multi-turn follow-ups
-        hostCtx.recordSqlTurn(effectiveQuery, plan.getSemanticDsl());
+        chatCtx.recordSqlTurn(effectiveQuery, plan.getSemanticDsl());
         QueryResultPayload payload = QueryResultPayload.fromSession(sqlSession, pipeline.getDbMaxRows());
         if (payload != null) {
-            hostCtx.emit("\n" + QueryResultPayload.START_MARKER
+            chatCtx.emit("\n" + QueryResultPayload.START_MARKER
                     + JSON.toJSONString(payload)
                     + QueryResultPayload.END_MARKER + "\n");
         }
         if (queryPreprocessor != null && plan.getSemanticDsl() != null) {
             queryPreprocessor.rememberSnapshotOnly(
                     sid, query.trim(), effectiveQuery, plan.getSemanticDsl());
-            hostCtx.markSnapshotPersisted();
+            chatCtx.markSnapshotPersisted();
             log.info("[Multi-Turn] 已更新会话语义快照 sessionId={}, dslMetrics={}",
                     sid, plan.getSemanticDsl().resolveMetrics());
         }
@@ -340,30 +358,31 @@ public class A2aSqlHitlRunner {
         }
     }
 
-    private boolean evaluateAndAwaitConfirm(CompiledQueryPlan plan, A2aHostChatContext hostCtx) {
-        String sid = hostCtx.getSessionId();
-        A2aHostConfirmProperties.SmartHitlDecision decision = confirmProperties != null
+    private boolean evaluateAndAwaitConfirm(CompiledQueryPlan plan, DataAgentChatContext chatCtx, long timeoutMs) {
+        String sid = chatCtx.getSessionId();
+        DataAgentConfirmProperties.SmartHitlDecision decision = confirmProperties != null
                 ? confirmProperties.evaluate(
                         plan.getEnrichedDsl(),
                         plan.getExplainTotalCost(),
                         plan.getExplainPlanRows())
-                : new A2aHostConfirmProperties.SmartHitlDecision(false, "默认自动放行");
+                : new DataAgentConfirmProperties.SmartHitlDecision(false, "默认自动放行");
 
         if (!decision.requireConfirm()) {
             log.info("[HITL-Smart] 自动放行 sessionId={}, planId={}, reason={}",
                     sid, plan.getPlanId(), decision.reason());
             traceRecorder.step(sid, "hitl-smart-pass", decision.reason());
-            hostCtx.emit("\n========== [SQL智能放行] " + decision.reason() + " ==========\n");
+            chatCtx.emit("\n========== [SQL智能放行] " + decision.reason() + " ==========\n");
             return true;
         }
 
         String confirmId = plan.getPlanId();
-        hostCtx.emit(A2aSqlConfirmTexts.formatPending(sid, confirmId, plan.getSql()));
+        chatCtx.emit(SqlConfirmTexts.formatPending(sid, confirmId, plan.getSql()));
 
         PendingSqlConfirm pending = new PendingSqlConfirm(sid, confirmId, plan);
         confirmRegistry.put(pending);
         try {
-            return waitDecision(pending, hostCtx, confirmRegistry.getTimeoutMs());
+            long effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : confirmRegistry.getTimeoutMs();
+            return waitDecision(pending, chatCtx, effectiveTimeoutMs);
         } finally {
             confirmRegistry.remove(confirmId);
         }
@@ -372,31 +391,31 @@ public class A2aSqlHitlRunner {
     /**
      * Blocks awaiting user approval; timeout or interruption is treated as denial.
      */
-    boolean waitDecision(PendingSqlConfirm pending, A2aHostChatContext hostCtx, long timeoutMs) {
-        HostTraceRecorder.TimedStep timer = startTimer(hostCtx.getSessionId(), "hitl-wait", null);
+    boolean waitDecision(PendingSqlConfirm pending, DataAgentChatContext chatCtx, long timeoutMs) {
+        HostTraceRecorder.TimedStep timer = startTimer(chatCtx.getSessionId(), "hitl-wait", null);
         try {
             boolean approved = pending.getDecision().get(timeoutMs, TimeUnit.MILLISECONDS);
             if (timer != null) {
                 timer.detail(approved ? "approved" : "user denied");
             }
-            traceRecorder.hitl(hostCtx.getSessionId(), approved, approved ? null : "user denied");
-            hostCtx.emit(A2aSqlConfirmTexts.formatResult(approved, approved ? null : "user denied"));
+            traceRecorder.hitl(chatCtx.getSessionId(), approved, approved ? null : "user denied");
+            chatCtx.emit(SqlConfirmTexts.formatResult(approved, approved ? null : "user denied"));
             return approved;
         } catch (TimeoutException e) {
             if (timer != null) {
                 timer.detail("timeout");
             }
             pending.getDecision().complete(false);
-            traceRecorder.hitl(hostCtx.getSessionId(), false, "timeout");
-            hostCtx.emit(A2aSqlConfirmTexts.formatResult(false, "timeout"));
+            traceRecorder.hitl(chatCtx.getSessionId(), false, "timeout");
+            chatCtx.emit(SqlConfirmTexts.formatResult(false, "timeout"));
             return false;
         } catch (Exception e) {
             if (timer != null) {
                 timer.detail("error: " + e.getMessage());
             }
             pending.getDecision().complete(false);
-            traceRecorder.hitl(hostCtx.getSessionId(), false, e.getMessage());
-            hostCtx.emit(A2aSqlConfirmTexts.formatResult(false, e.getMessage()));
+            traceRecorder.hitl(chatCtx.getSessionId(), false, e.getMessage());
+            chatCtx.emit(SqlConfirmTexts.formatResult(false, e.getMessage()));
             return false;
         } finally {
             if (timer != null) {

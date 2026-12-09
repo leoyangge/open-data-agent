@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.mapper.memory.MemorySessionArchiveMapper;
@@ -41,7 +41,7 @@ public class MemorySummaryJob {
 
     private final MemorySessionArchiveMapper archiveMapper;
     private final MemorySessionSummaryMapper summaryMapper;
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
     private final MemoryJobLock jobLock;
     private final EmbeddingClient embeddingClient;
@@ -49,7 +49,7 @@ public class MemorySummaryJob {
     public MemorySummaryJob(
             MemorySessionArchiveMapper archiveMapper,
             MemorySessionSummaryMapper summaryMapper,
-            A2aHostModelRouter modelRouter,
+            DataAgentModelRouter modelRouter,
             MemoryProperties memoryProperties) {
         this(archiveMapper, summaryMapper, modelRouter, memoryProperties, new MemoryJobLock(), null);
     }
@@ -58,7 +58,7 @@ public class MemorySummaryJob {
     public MemorySummaryJob(
             MemorySessionArchiveMapper archiveMapper,
             MemorySessionSummaryMapper summaryMapper,
-            A2aHostModelRouter modelRouter,
+            DataAgentModelRouter modelRouter,
             MemoryProperties memoryProperties,
             MemoryJobLock jobLock,
             @Autowired(required = false) EmbeddingClient embeddingClient) {

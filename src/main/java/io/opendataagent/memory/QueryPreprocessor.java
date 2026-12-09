@@ -12,8 +12,7 @@ import java.time.Instant;
 /**
  * 会话多轮记忆的唯一入口：读侧做追问消歧，写侧沉淀语义快照与全量轮次归档。
  * <p>
- * 五种编排形态（V2 固定管线 / ReAct / Skill / Planner / A2A Host）共用同一份
- * 快照，因为它们共享同一套 DSL 生成工具与提示词，产物是模式无关的。
+ * Fast-Path 与 ReAct 编排共用同一份快照，因为它们共享同一套语义 DSL 生成管线与提示词，产物是模式无关的。
  * <p>
  * 职责切分：
  * <ul>
@@ -126,7 +125,7 @@ public class QueryPreprocessor {
     }
 
     /**
-     * 仅更新 Redis 最新语义 DSL 快照（供 A2aSqlHitlRunner 在 SQL 子查询成功产出 DSL 时立即更新，不记轮次流水）。
+     * 仅更新 Redis 最新语义 DSL 快照（供 SqlHitlRunner 在 SQL 子查询成功产出 DSL 时立即更新，不记轮次流水）。
      *
      * @param sessionId         会话 ID
      * @param rawQuestion       子问题原文

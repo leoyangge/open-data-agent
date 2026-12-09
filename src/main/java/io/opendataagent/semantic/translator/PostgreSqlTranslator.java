@@ -1,7 +1,9 @@
 package io.opendataagent.semantic.translator;
 
 import io.opendataagent.enums.SqlDialect;
+import io.opendataagent.model.dto.dsl.EnrichedQueryDSL.TimeBucket;
 
+import java.util.List;
 import java.util.Locale;
 
 public class PostgreSqlTranslator extends AbstractDslTranslator {
@@ -38,17 +40,7 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
 
     @Override
     protected String formatTimeBucket(String quotedColumn, String granularity) {
-        if (granularity == null || granularity.isBlank()) {
-            throw new IllegalArgumentException("Time granularity must not be blank");
-        }
-        String unit = switch (granularity.trim().toUpperCase(Locale.ROOT)) {
-            case "DAY" -> "day";
-            case "WEEK" -> "week";
-            case "MONTH" -> "month";
-            case "QUARTER" -> "quarter";
-            case "YEAR" -> "year";
-            default -> throw new IllegalArgumentException("Unsupported time granularity: " + granularity);
-        };
+        String unit = normalizeTruncUnit(granularity);
         return "CAST(DATE_TRUNC('" + unit + "', " + quotedColumn + ") AS DATE)";
     }
 
@@ -60,16 +52,58 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
         if ("YOY".equals(cmp)) {
             interval = "WEEK".equals(g) ? "52 weeks" : "1 year";
         } else {
-            interval = switch (g) {
-                case "DAY" -> "1 day";
-                case "WEEK" -> "1 week";
-                case "MONTH" -> "1 month";
-                case "QUARTER" -> "3 months";
-                case "YEAR" -> "1 year";
-                default -> "1 month";
-            };
+            interval = formatStepInterval(g);
         }
         return "CAST(" + quotedBucketExpr + " - INTERVAL '" + interval + "' AS DATE)";
+    }
+
+    @Override
+    protected String buildCalendarSpineSql(TimeBucket tb, String rawCteName, List<Object> parameters) {
+        String qBucket = quoteIdentifier(tb.getAlias());
+        String unit = normalizeTruncUnit(tb.getGranularity());
+        String step = formatStepInterval(tb.getGranularity());
+        if (tb.getRangeStart() != null && tb.getRangeEnd() != null) {
+            parameters.add(tb.getRangeStart());
+            parameters.add(tb.getRangeEnd());
+            return "SELECT CAST(gs AS DATE) AS " + qBucket
+                    + " FROM GENERATE_SERIES("
+                    + "CAST(DATE_TRUNC('" + unit + "', CAST(? AS DATE)) AS DATE), "
+                    + "CAST(DATE_TRUNC('" + unit + "', CAST(? AS DATE) - INTERVAL '1 day') AS DATE), "
+                    + "INTERVAL '" + step + "') AS gs";
+        }
+        return "SELECT CAST(gs AS DATE) AS " + qBucket
+                + " FROM GENERATE_SERIES("
+                + "(SELECT MIN(" + rawCteName + "." + qBucket + ") FROM " + rawCteName + "), "
+                + "(SELECT MAX(" + rawCteName + "." + qBucket + ") FROM " + rawCteName + "), "
+                + "INTERVAL '" + step + "') AS gs";
+    }
+
+    private String normalizeTruncUnit(String granularity) {
+        if (granularity == null || granularity.isBlank()) {
+            throw new IllegalArgumentException("Time granularity must not be blank");
+        }
+        return switch (granularity.trim().toUpperCase(Locale.ROOT)) {
+            case "DAY" -> "day";
+            case "WEEK" -> "week";
+            case "MONTH" -> "month";
+            case "QUARTER" -> "quarter";
+            case "YEAR" -> "year";
+            default -> throw new IllegalArgumentException("Unsupported time granularity: " + granularity);
+        };
+    }
+
+    private String formatStepInterval(String granularity) {
+        if (granularity == null || granularity.isBlank()) {
+            return "1 month";
+        }
+        return switch (granularity.trim().toUpperCase(Locale.ROOT)) {
+            case "DAY" -> "1 day";
+            case "WEEK" -> "1 week";
+            case "MONTH" -> "1 month";
+            case "QUARTER" -> "3 months";
+            case "YEAR" -> "1 year";
+            default -> throw new IllegalArgumentException("Unsupported time granularity: " + granularity);
+        };
     }
 
     private String stripQuotes(String raw) {

@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 单次 A2A Host 请求的可观测 trace 记录。
+ * 单次 Open Data Agent 请求的可观测 trace 记录。
  */
 @Data
 public class HostTraceRecord {
@@ -23,6 +23,9 @@ public class HostTraceRecord {
 
     /** 状态：已取消 */
     public static final String STATUS_CANCELLED = "CANCELLED";
+
+    /** 单轮 Trace 唯一 ID（UUID，同会话多轮各自独立保存） */
+    private String traceId;
 
     /** 会话 ID */
     private String sessionId;

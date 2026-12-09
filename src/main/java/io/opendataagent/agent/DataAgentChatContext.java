@@ -9,10 +9,10 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Per-request SSE bridge and turn trace context for the Host Agent.
+ * Per-request SSE bridge and turn trace context for Open Data Agent.
  */
 @Getter
-public class A2aHostChatContext {
+public class DataAgentChatContext {
 
     private final String sessionId;
     private final String userId;
@@ -21,24 +21,23 @@ public class A2aHostChatContext {
     private final Sinks.Many<String> sseSink;
 
     private final AtomicBoolean sqlCalled = new AtomicBoolean(false);
-    private final AtomicBoolean externalCalled = new AtomicBoolean(false);
     private final AtomicBoolean snapshotPersisted = new AtomicBoolean(false);
     private volatile String lastEffectiveQuery;
     private volatile SemanticQueryDSL lastDsl;
     private final StringBuffer hostAnswerBuffer = new StringBuffer();
 
-    public A2aHostChatContext(String sessionId) {
+    public DataAgentChatContext(String sessionId) {
         this(sessionId, null, null, Map.of());
     }
 
-    public A2aHostChatContext(String sessionId, String userId) {
+    public DataAgentChatContext(String sessionId, String userId) {
         this(sessionId, userId, null, Map.of());
     }
 
-    public A2aHostChatContext(String sessionId,
-                              String userId,
-                              String domainCode,
-                              Map<String, String> userContext) {
+    public DataAgentChatContext(String sessionId,
+                                String userId,
+                                String domainCode,
+                                Map<String, String> userContext) {
         this.sessionId = sessionId;
         this.userId = userId;
         this.domainCode = (domainCode == null || domainCode.isBlank()) ? null : domainCode.trim();
@@ -75,10 +74,6 @@ public class A2aHostChatContext {
         return snapshotPersisted.get();
     }
 
-    public void recordExternalCall() {
-        externalCalled.set(true);
-    }
-
     public void appendHostAnswer(String delta) {
         if (delta != null && !delta.isEmpty()) {
             hostAnswerBuffer.append(delta);
@@ -96,17 +91,6 @@ public class A2aHostChatContext {
     }
 
     public String resolveTurnType() {
-        boolean sql = sqlCalled.get();
-        boolean ext = externalCalled.get();
-        if (sql && ext) {
-            return "MIXED";
-        }
-        if (sql) {
-            return "SQL";
-        }
-        if (ext) {
-            return "EXTERNAL";
-        }
-        return "CHITCHAT";
+        return sqlCalled.get() ? "SQL" : "CHITCHAT";
     }
 }

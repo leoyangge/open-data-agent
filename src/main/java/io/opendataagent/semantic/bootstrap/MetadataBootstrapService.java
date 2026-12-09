@@ -5,7 +5,7 @@ import com.alibaba.fastjson2.JSONObject;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.config.BusinessDataSourceRouter;
 import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.mapper.dsl.DslAttributeMapper;
@@ -226,7 +226,7 @@ public class MetadataBootstrapService {
     private final DslDimensionValueMapper dslDimensionValueMapper;
     private final DslMetricMapper dslMetricMapper;
     private final DslEmbeddingSeedService embeddingSeedService;
-    private final A2aHostModelRouter modelRouter;
+    private final DataAgentModelRouter modelRouter;
 
     @Autowired
     public MetadataBootstrapService(
@@ -239,7 +239,7 @@ public class MetadataBootstrapService {
             DslDimensionValueMapper dslDimensionValueMapper,
             DslMetricMapper dslMetricMapper,
             @Nullable DslEmbeddingSeedService embeddingSeedService,
-            @Nullable A2aHostModelRouter modelRouter) {
+            @Nullable DataAgentModelRouter modelRouter) {
         this.dataSourceRouter = dataSourceRouter;
         this.metaJdbcTemplate = metaJdbcTemplate;
         this.dslEntityMapper = dslEntityMapper;
@@ -364,7 +364,7 @@ public class MetadataBootstrapService {
                 attr.setAttributeType(isAggregatable ? "MEASURE" : "ATTRIBUTE");
                 attr.setDescription(resolveDescription(
                         col.comment(),
-                        tableName + "." + col.columnName() + " (" + attr.getDataType() + ")"));
+                        entity.getPhysicalTable() + "." + col.columnName() + " (" + attr.getDataType() + ")"));
                 attr.setIsQueryable(true);
                 attr.setIsAggregatable(isAggregatable);
                 attr.setIsDeleted(false);
@@ -596,10 +596,12 @@ public class MetadataBootstrapService {
             String altCode = baseCode + "_" + fk.sourceColumns().get(0).toLowerCase(Locale.ROOT);
             String relationCode = allocateUniqueCode(baseCode, altCode, usedRelationCodes, 64);
 
+            String sourceTableRef = sourceEntity.getPhysicalTable();
+            String targetTableRef = targetEntity.getPhysicalTable();
             List<String> predicates = new ArrayList<>();
             for (int i = 0; i < fk.sourceColumns().size() && i < fk.targetColumns().size(); i++) {
-                predicates.add(fk.sourceTable() + "." + fk.sourceColumns().get(i)
-                        + " = " + fk.targetTable() + "." + fk.targetColumns().get(i));
+                predicates.add(sourceTableRef + "." + fk.sourceColumns().get(i)
+                        + " = " + targetTableRef + "." + fk.targetColumns().get(i));
             }
             String joinCondition = String.join(" AND ", predicates);
 
@@ -612,8 +614,8 @@ public class MetadataBootstrapService {
             relation.setJoinCondition(truncate(joinCondition, 500));
             relation.setPriority(10);
             relation.setDescription(truncate(
-                    "FK " + fk.sourceTable() + "." + String.join(",", fk.sourceColumns())
-                            + " -> " + fk.targetTable() + "." + String.join(",", fk.targetColumns()),
+                    "FK " + sourceTableRef + "." + String.join(",", fk.sourceColumns())
+                            + " -> " + targetTableRef + "." + String.join(",", fk.targetColumns()),
                     500));
             relation.setIsDeleted(false);
             relation.setCreator(CREATOR);
@@ -625,6 +627,7 @@ public class MetadataBootstrapService {
         String baseCode = entity.getEntityCode() + "_count";
         String metricCode = allocateUniqueCode(baseCode, tableName + "_count", usedMetricCodes, 64);
 
+        String tableRef = entity.getPhysicalTable();
         DslMetric metric = new DslMetric();
         metric.setMetricCode(metricCode);
         metric.setMetricName(truncate(entity.getEntityName() + "数量", 128));
@@ -632,7 +635,7 @@ public class MetadataBootstrapService {
         metric.setEntityCode(entity.getEntityCode());
         metric.setAggregationType("COUNT");
         metric.setExpression(entity.getPrimaryKey() != null
-                ? "COUNT(" + tableName + "." + entity.getPrimaryKey() + ")"
+                ? "COUNT(" + tableRef + "." + entity.getPrimaryKey() + ")"
                 : "COUNT(*)");
         metric.setPrecisionValue(0);
         metric.setResultType("INTEGER");
@@ -653,17 +656,18 @@ public class MetadataBootstrapService {
         String metricCode = allocateUniqueCode(baseCode, altCode, usedMetricCodes, 64);
         boolean isInteger = isIntegerType(col.dataType(), col.udtName());
 
+        String tableRef = entity.getPhysicalTable();
         DslMetric metric = new DslMetric();
         metric.setMetricCode(metricCode);
         metric.setMetricName(truncate("总" + attr.getAttributeName(), 128));
         metric.setMetricType("STATISTICS");
         metric.setEntityCode(entity.getEntityCode());
         metric.setAggregationType("SUM");
-        metric.setExpression("SUM(" + tableName + "." + col.columnName() + ")");
+        metric.setExpression("SUM(" + tableRef + "." + col.columnName() + ")");
         metric.setPrecisionValue(isInteger ? 0 : 2);
         metric.setResultType(isInteger ? "INTEGER" : "NUMBER");
         metric.setDescription(truncate(
-                "Auto-generated sum metric for " + tableName + "." + col.columnName(), 500));
+                "Auto-generated sum metric for " + tableRef + "." + col.columnName(), 500));
         metric.setIsDeleted(false);
         metric.setCreator(CREATOR);
         return metric;
@@ -734,7 +738,7 @@ public class MetadataBootstrapService {
         dim.setEntityCode(entity.getEntityCode());
         dim.setAttributeCode(attr.getAttributeCode());
         dim.setDimensionType("ENUM");
-        dim.setPhysicalColumn(tableName + "." + col.columnName());
+        dim.setPhysicalColumn(entity.getPhysicalTable() + "." + col.columnName());
         dim.setDescription(truncate(
                 "Auto-sampled enum dimension (" + distinct.size() + " values): "
                         + String.join(", ", distinct),
@@ -767,7 +771,7 @@ public class MetadataBootstrapService {
             return;
         }
         if (modelRouter == null) {
-            draft.getWarnings().add("LLM enrichment skipped: A2aHostModelRouter is unavailable.");
+            draft.getWarnings().add("LLM enrichment skipped: DataAgentModelRouter is unavailable.");
             return;
         }
         try {

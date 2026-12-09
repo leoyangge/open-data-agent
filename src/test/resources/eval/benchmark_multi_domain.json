@@ -1,0 +1,519 @@
+[
+  {
+    "id": "BM-MFG-01",
+    "domain": "manufacturing",
+    "category": "SINGLE_METRIC",
+    "name": "制造-单指标总产量汇总",
+    "question": "总产量是多少？",
+    "intent": "METRIC_QUERY",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": [],
+      "filters": []
+    },
+    "expectedPgContains": [
+      "SUM(work_orders.actual_qty)",
+      "\"work_orders\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-MFG-02",
+    "domain": "manufacturing",
+    "category": "MULTI_DIM_COMPARE",
+    "name": "制造-跨2跳BFS关联按车间对比总产量与良品率",
+    "question": "按车间对比总产量和良品率",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["total_output", "yield_rate"],
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "orderBy": [{"field": "total_output", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "LEFT JOIN \"production_lines\"",
+      "LEFT JOIN \"workshops\"",
+      "GROUP BY \"workshops\".\"workshop_name\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-MFG-03",
+    "domain": "manufacturing",
+    "category": "FILTERED_METRIC",
+    "name": "制造-指标级过滤条件PG原生翻译(FILTER WHERE)",
+    "question": "按车间对比总产量和已完工产量",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["total_output", "completed_output"],
+      "entity": "work_order",
+      "dimensions": ["workshop_name"]
+    },
+    "expectedPgContains": [
+      "FILTER (WHERE work_orders.status = 'COMPLETED')"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-MFG-04",
+    "domain": "manufacturing",
+    "category": "TIME_TREND",
+    "name": "制造-按月时间趋势(自动回退default_time_column)",
+    "question": "按月查看总产量趋势",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "timeDimension": {"granularity": "MONTH"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "DATE_TRUNC('month'",
+      "AS \"time_bucket\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-MFG-05",
+    "domain": "manufacturing",
+    "category": "MOM_YOY",
+    "name": "制造-今年按月同比YOY(首期窗口预扩+日历自关联)",
+    "question": "按月查看今年总产量同比变化",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "timeDimension": {"granularity": "MONTH"},
+      "timeRange": {"preset": "THIS_YEAR", "anchorDate": "2026-06-15"},
+      "comparison": {"type": "YOY"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "WITH base AS (",
+      "INTERVAL '1 year'",
+      "\"total_output_yoy_pct\""
+    ],
+    "expectedParams": ["2025-01-01", "2027-01-01", "2026-01-01", "2027-01-01"]
+  },
+  {
+    "id": "BM-MFG-06",
+    "domain": "manufacturing",
+    "category": "MOM_YOY",
+    "name": "制造-本月比上月各车间环比MOM(双周期CTE)",
+    "question": "本月比上月各车间总产量环比增长多少？",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "timeRange": {"preset": "THIS_MONTH", "anchorDate": "2026-03-15"},
+      "comparison": {"type": "MOM"}
+    },
+    "expectedPgContains": [
+      "WITH current_period AS (",
+      "previous_period AS (",
+      "FULL OUTER JOIN previous_period prev",
+      "\"total_output_mom_pct\""
+    ],
+    "expectedParams": ["2026-03-01", "2026-04-01", "2026-02-01", "2026-03-01"]
+  },
+  {
+    "id": "BM-MFG-07",
+    "domain": "manufacturing",
+    "category": "SHARE",
+    "name": "制造-近7天各车间总产量占比SHARE",
+    "question": "最近7天各车间总产量及占比是多少？",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "timeRange": {"preset": "LAST_7_DAYS", "anchorDate": "2026-03-05"},
+      "comparison": {"type": "SHARE"},
+      "orderBy": [{"field": "total_output", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "OVER ()",
+      "\"total_output_share_pct\""
+    ],
+    "expectedParams": ["2026-02-27", "2026-03-06"]
+  },
+  {
+    "id": "BM-MFG-08",
+    "domain": "manufacturing",
+    "category": "DETAIL_PAGINATION",
+    "name": "制造-明细分页查询(LIMIT+OFFSET+含下划线LIKE过滤)",
+    "question": "分页查询产品名称包含电池的工单明细，第2页每页20条",
+    "intent": "DETAIL_QUERY",
+    "expectValid": true,
+    "dsl": {
+      "entity": "work_order",
+      "attributes": ["order_no", "product_name", "actual_qty"],
+      "dimensions": ["line_name"],
+      "filters": [
+        {"attribute": "product_name", "operator": "LIKE", "value": "电池"}
+      ],
+      "orderBy": [{"field": "actual_qty", "direction": "DESC"}],
+      "limit": 20,
+      "offset": 20
+    },
+    "expectedPgContains": [
+      "work_orders.product_name LIKE ?",
+      "LIMIT 20 OFFSET 20"
+    ],
+    "expectedParams": ["%电池%"]
+  },
+  {
+    "id": "BM-MFG-09",
+    "domain": "manufacturing",
+    "category": "OR_FILTER",
+    "name": "制造-嵌套OR条件组过滤(已延期或夜班)",
+    "question": "查询已延期或夜班工单的各车间总停机时长",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_downtime",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "filters": [
+        {
+          "logic": "OR",
+          "children": [
+            {"dimension": "order_status", "operator": "EQ", "value": "已延期"},
+            {"dimension": "shift", "operator": "EQ", "value": "夜班"}
+          ]
+        }
+      ]
+    },
+    "expectedPgContains": [
+      "work_orders.status = ?",
+      " OR ",
+      "work_orders.shift = ?"
+    ],
+    "expectedParams": ["DELAYED", "NIGHT"]
+  },
+  {
+    "id": "BM-MFG-10",
+    "domain": "manufacturing",
+    "category": "GROUPED_TOP_N",
+    "name": "制造-分组Top-N窗口排名(每车间产量前2产线)",
+    "question": "每个车间总产量排名前2的产线",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name", "line_name"],
+      "windowRank": {
+        "partitionBy": ["workshop_name"],
+        "orderBy": [{"field": "total_output", "direction": "DESC"}],
+        "topN": 2,
+        "rankFunction": "ROW_NUMBER",
+        "rankAlias": "rn"
+      }
+    },
+    "expectedPgContains": [
+      "ROW_NUMBER() OVER (PARTITION BY",
+      "<= 2"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-MFG-11",
+    "domain": "manufacturing",
+    "category": "RLS",
+    "name": "制造-行级权限RLS参数化绑定(:user.plantArea)",
+    "question": "东厂区主任查看各车间总产量",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "enableRls": true,
+    "userContext": {"plantArea": "EAST_PLANT"},
+    "dsl": {
+      "metric": "total_output",
+      "entity": "work_order",
+      "dimensions": ["workshop_name"]
+    },
+    "expectedPgContains": [
+      "workshops.plant_area = ?"
+    ],
+    "expectedParams": ["EAST_PLANT"]
+  },
+  {
+    "id": "BM-MFG-12",
+    "domain": "manufacturing",
+    "category": "FANOUT_GUARD",
+    "name": "制造-负向用例1:N扇出拦截",
+    "question": "按产线汇总车间预算(1:N扇出应被拦截)",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "expectEnrichErrorContains": "扇出",
+    "dsl": {
+      "metric": "workshop_budget_sum",
+      "entity": "workshop",
+      "dimensions": ["line_name"]
+    }
+  },
+  {
+    "id": "BM-EC-01",
+    "domain": "ecommerce",
+    "category": "SINGLE_METRIC",
+    "name": "电商-单指标GMV汇总",
+    "question": "Total GMV across all orders?",
+    "intent": "METRIC_QUERY",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": [],
+      "filters": []
+    },
+    "expectedPgContains": [
+      "SUM(ec_orders.total_amount)",
+      "\"ec_orders\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-02",
+    "domain": "ecommerce",
+    "category": "MULTI_DIM_COMPARE",
+    "name": "电商-跨2跳关联按大区与会员等级对比GMV和客单价",
+    "question": "Compare GMV and average order value by region and customer tier",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["gmv", "avg_order_value"],
+      "entity": "ec_order",
+      "dimensions": ["region_name", "customer_tier"],
+      "orderBy": [{"field": "gmv", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "LEFT JOIN \"customers\"",
+      "LEFT JOIN \"regions\"",
+      "GROUP BY \"regions\".\"region_name\", \"customers\".\"tier\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-03",
+    "domain": "ecommerce",
+    "category": "FILTERED_METRIC",
+    "name": "电商-指标级过滤PG原生翻译(总GMV vs 已支付GMV)",
+    "question": "按渠道对比总GMV与已支付GMV",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["gmv", "paid_gmv"],
+      "entity": "ec_order",
+      "dimensions": ["channel"]
+    },
+    "expectedPgContains": [
+      "FILTER (WHERE ec_orders.order_status = 'PAID')"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-04",
+    "domain": "ecommerce",
+    "category": "TIME_TREND",
+    "name": "电商-近30天按天GMV趋势",
+    "question": "Daily GMV trend over the last 30 days",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "timeDimension": {"granularity": "DAY"},
+      "timeRange": {"preset": "LAST_30_DAYS", "anchorDate": "2026-06-15"},
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "DATE_TRUNC('day'",
+      "ec_orders.order_date >= ? AND ec_orders.order_date < ?"
+    ],
+    "expectedParams": ["2026-05-17", "2026-06-16"]
+  },
+  {
+    "id": "BM-EC-05",
+    "domain": "ecommerce",
+    "category": "MOM_YOY",
+    "name": "电商-本月比上月各渠道GMV环比MOM",
+    "question": "Month-over-month GMV growth by channel this month",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["channel"],
+      "timeRange": {"preset": "THIS_MONTH", "anchorDate": "2026-06-15"},
+      "comparison": {"type": "MOM"}
+    },
+    "expectedPgContains": [
+      "WITH current_period AS (",
+      "previous_period AS (",
+      "\"gmv_mom_pct\""
+    ],
+    "expectedParams": ["2026-06-01", "2026-07-01", "2026-05-01", "2026-06-01"]
+  },
+  {
+    "id": "BM-EC-06",
+    "domain": "ecommerce",
+    "category": "SHARE",
+    "name": "电商-各大区GMV占比SHARE",
+    "question": "GMV share percentage by region",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["region_name"],
+      "comparison": {"type": "SHARE"},
+      "orderBy": [{"field": "gmv", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "OVER ()",
+      "\"gmv_share_pct\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-07",
+    "domain": "ecommerce",
+    "category": "DETAIL_PAGINATION",
+    "name": "电商-高客单订单明细分页(命名规则+LIMIT/OFFSET)",
+    "question": "列出高客单订单明细，跳过前50条取25条",
+    "intent": "DETAIL_QUERY",
+    "expectValid": true,
+    "dsl": {
+      "entity": "ec_order",
+      "attributes": ["order_no", "total_amount", "order_date"],
+      "dimensions": ["channel", "region_name"],
+      "presetFilters": ["high_value_order"],
+      "orderBy": [{"field": "total_amount", "direction": "DESC"}],
+      "limit": 25,
+      "offset": 50
+    },
+    "expectedPgContains": [
+      "ec_orders.total_amount >= 1000",
+      "LIMIT 25 OFFSET 50"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-08",
+    "domain": "ecommerce",
+    "category": "OR_FILTER",
+    "name": "电商-嵌套OR条件组+AND组合过滤(移动端或VIP会员且已支付)",
+    "question": "已支付订单中来自移动端或VIP会员的各大区GMV",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["region_name"],
+      "filters": [
+        {"dimension": "ec_order_status", "operator": "EQ", "value": "已支付"},
+        {
+          "logic": "OR",
+          "children": [
+            {"dimension": "channel", "operator": "EQ", "value": "移动端"},
+            {"dimension": "customer_tier", "operator": "EQ", "value": "VIP会员"}
+          ]
+        }
+      ]
+    },
+    "expectedPgContains": [
+      "ec_orders.order_status = ?",
+      "ec_orders.channel = ?",
+      " OR ",
+      "customers.tier = ?"
+    ],
+    "expectedParams": ["PAID", "APP", "VIP"]
+  },
+  {
+    "id": "BM-EC-09",
+    "domain": "ecommerce",
+    "category": "GROUPED_TOP_N",
+    "name": "电商-分组Top-N窗口排名(各大区GMV前2门店DENSE_RANK)",
+    "question": "Top 2 stores by GMV within each region",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["region_name", "store_name"],
+      "windowRank": {
+        "partitionBy": ["region_name"],
+        "orderBy": [{"field": "gmv", "direction": "DESC"}],
+        "topN": 2,
+        "rankFunction": "DENSE_RANK",
+        "rankAlias": "store_rank"
+      }
+    },
+    "expectedPgContains": [
+      "DENSE_RANK() OVER (PARTITION BY",
+      "<= 2"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BM-EC-10",
+    "domain": "ecommerce",
+    "category": "RLS",
+    "name": "电商-多租户行级权限RLS参数化绑定(:user.tenantId)",
+    "question": "租户A查看各大区各渠道GMV",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "enableRls": true,
+    "userContext": {"tenantId": "TENANT_A"},
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["region_name", "channel"]
+    },
+    "expectedPgContains": [
+      "regions.tenant_id = ?"
+    ],
+    "expectedParams": ["TENANT_A"]
+  },
+  {
+    "id": "BM-EC-11",
+    "domain": "ecommerce",
+    "category": "RLS",
+    "name": "电商-负向用例缺失RLS上下文Fail-Closed阻断",
+    "question": "未提供租户上下文时强制拒绝查询",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "enableRls": true,
+    "userContext": {},
+    "expectEnrichErrorContains": "tenantId",
+    "dsl": {
+      "metric": "gmv",
+      "entity": "ec_order",
+      "dimensions": ["region_name"]
+    }
+  },
+  {
+    "id": "BM-EC-12",
+    "domain": "ecommerce",
+    "category": "FANOUT_GUARD",
+    "name": "电商-负向用例1:N扇出拦截(客户授信总额按订单渠道分组)",
+    "question": "按订单渠道汇总客户授信总额(1:N扇出应被拦截)",
+    "intent": "DIMENSION_ANALYSIS",
+    "expectValid": true,
+    "expectEnrichErrorContains": "扇出",
+    "dsl": {
+      "metric": "customer_credit_sum",
+      "entity": "customer",
+      "dimensions": ["channel"]
+    }
+  }
+]

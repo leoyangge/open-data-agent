@@ -1,6 +1,6 @@
 package io.opendataagent.semantic.clarify;
 
-import io.opendataagent.config.A2aHostConfirmProperties;
+import io.opendataagent.config.DataAgentConfirmProperties;
 import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import io.opendataagent.model.entity.dsl.DslDimension;
@@ -16,7 +16,7 @@ class SmartHitlAndClarificationTest {
 
     @Test
     void smartHitlAutoApprovesLowCostAndBlocksHighCostOrSensitiveTables() {
-        A2aHostConfirmProperties props = new A2aHostConfirmProperties();
+        DataAgentConfirmProperties props = new DataAgentConfirmProperties();
         props.setEnabled(true);
         props.setMode("smart");
         props.setSmartCostThreshold(500.0);
@@ -100,5 +100,39 @@ class SmartHitlAndClarificationTest {
         // Specific metric named -> clear, do NOT clarify
         assertFalse(svc.analyze("按车间查总产量", cand).needsClarification());
         assertFalse(svc.analyze("列出已延期工单明细", cand).needsClarification());
+    }
+
+    @Test
+    void clarificationIsDomainAgnosticAndSupportsEnglishQueries() {
+        QueryClarificationService svc = new QueryClarificationService();
+
+        DslMetric m1 = new DslMetric();
+        m1.setMetricCode("total_revenue");
+        m1.setMetricName("Total Revenue");
+        m1.setDescription("Gross order revenue");
+
+        DslMetric m2 = new DslMetric();
+        m2.setMetricCode("net_revenue");
+        m2.setMetricName("Net Revenue");
+        m2.setDescription("Revenue after refunds");
+
+        DslDimension dim = new DslDimension();
+        dim.setDimensionCode("region");
+        dim.setDimensionName("Region");
+
+        DslCandidate cand = new DslCandidate();
+        cand.setMetrics(List.of(m1, m2));
+        cand.setDimensions(List.of(dim));
+
+        // Ambiguous English stem "revenue" matches both Total Revenue and Net Revenue -> clarify
+        assertTrue(svc.analyze("show revenue", cand).needsClarification());
+
+        // Ultra-vague English prompt -> clarify
+        assertTrue(svc.analyze("check data", cand).needsClarification());
+
+        // Specific English metric or detail/trend intent -> do NOT clarify
+        assertFalse(svc.analyze("What is Total Revenue?", cand).needsClarification());
+        assertFalse(svc.analyze("List all records", cand).needsClarification());
+        assertFalse(svc.analyze("monthly trend", cand).needsClarification());
     }
 }

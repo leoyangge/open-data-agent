@@ -1,7 +1,7 @@
 package io.opendataagent.agent;
 
 /**
- * System prompt for the A2A Server SQL Query Agent (single safe semantic pipeline tool).
+ * System prompt for the Open Data Agent SQL Query Agent (single safe semantic pipeline tool).
  */
 public final class SqlAgentPrompt {
 

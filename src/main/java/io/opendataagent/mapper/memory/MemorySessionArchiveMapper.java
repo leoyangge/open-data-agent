@@ -15,6 +15,17 @@ import java.util.Map;
 public interface MemorySessionArchiveMapper extends BaseMapper<MemorySessionArchive> {
 
     /**
+     * 按 sessionId 查询最近 N 条对话流水（显式 XML PG SQL）。
+     *
+     * @param sessionId 会话 ID
+     * @param limit     返回条数上限
+     * @return 按时间倒序的最近对话流水
+     */
+    List<MemorySessionArchive> selectRecentBySessionId(
+            @Param("sessionId") String sessionId,
+            @Param("limit") int limit);
+
+    /**
      * 找"已结束且有新增轮次待摘要"的会话候选：
      * 末轮早于闲置阈值，且摘要表无记录或末轮时间晚于上次摘要记录的 last_turn_at（支持复用老 sessionId 增量重压缩）。
      *
