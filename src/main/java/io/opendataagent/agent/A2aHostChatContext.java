@@ -22,6 +22,7 @@ public class A2aHostChatContext {
 
     private final AtomicBoolean sqlCalled = new AtomicBoolean(false);
     private final AtomicBoolean externalCalled = new AtomicBoolean(false);
+    private final AtomicBoolean snapshotPersisted = new AtomicBoolean(false);
     private volatile String lastEffectiveQuery;
     private volatile SemanticQueryDSL lastDsl;
     private final StringBuffer hostAnswerBuffer = new StringBuffer();
@@ -64,6 +65,14 @@ public class A2aHostChatContext {
         if (dsl != null) {
             this.lastDsl = dsl;
         }
+    }
+
+    public void markSnapshotPersisted() {
+        snapshotPersisted.set(true);
+    }
+
+    public boolean isSnapshotPersisted() {
+        return snapshotPersisted.get();
     }
 
     public void recordExternalCall() {

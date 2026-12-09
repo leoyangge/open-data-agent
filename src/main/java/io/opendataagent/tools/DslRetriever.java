@@ -19,6 +19,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
 /**
@@ -33,10 +36,21 @@ public class DslRetriever {
 
     private static final double RRF_K = 60.0;
     private static final double EXACT_MATCH_BONUS = 0.05;
+    private static final int CANDIDATE_CACHE_MAX_SIZE = 256;
+    private static final long CANDIDATE_CACHE_TTL_MS = 60_000L;
+    private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final IDslMetaDataService metaDataService;
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
+
+    private final Map<String, CachedCandidate> candidateCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedCandidate> eldest) {
+                    return size() > CANDIDATE_CACHE_MAX_SIZE;
+                }
+            });
 
     @Value("${dsl.retriever.recall-top-n:15}")
     private int recallTopN = 15;
@@ -61,9 +75,20 @@ public class DslRetriever {
     }
 
     public DslCandidate retrieve(String question, String domainCode) {
+        String cacheKey = buildCandidateCacheKey(question, domainCode);
+        if (cacheKey != null) {
+            CachedCandidate hit = candidateCache.get(cacheKey);
+            if (hit != null && hit.expireAtMs() > System.currentTimeMillis()) {
+                log.debug("━━━ DSL Retriever 命中缓存 (domain={}) ━━━", domainCode);
+                return hit.candidate();
+            }
+        }
         log.info("━━━ DSL Retriever 启动 (domain={}) ━━━", domainCode);
 
-        Set<String> allowedDomainEntities = resolveAllowedDomainEntities(domainCode);
+        List<DslEntity> allEntities = (domainCode != null && !domainCode.isBlank())
+                ? safeList(metaDataService.getAllEntities())
+                : null;
+        final Set<String> allowedDomainEntities = resolveAllowedDomainEntities(domainCode, allEntities);
 
         List<String> vectorMetricCodes = new ArrayList<>();
         List<String> vectorDimensionCodes = new ArrayList<>();
@@ -77,16 +102,29 @@ public class DslRetriever {
             float[] questionVector = embeddingClient.embed(question);
             String vectorStr = EmbeddingClient.toVectorStr(questionVector);
 
-            vectorMetricCodes.addAll(safeList(metaDataService.searchMetricsByVector(vectorStr, recallTopN)));
-            vectorDimensionCodes.addAll(safeList(metaDataService.searchDimensionsByVector(vectorStr, recallTopN)));
-            vectorEntityCodes.addAll(safeList(metaDataService.searchEntitiesByVector(vectorStr, recallTopN)));
-            vectorSynonyms.addAll(safeList(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN)));
-            if (goldenCaseTopK > 0) {
-                vectorGoldenCases.addAll(safeList(metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK)));
-            }
-            if (namedFilterTopK > 0) {
-                vectorNamedFilters.addAll(safeList(metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK)));
-            }
+            CompletableFuture<List<String>> fMetrics = CompletableFuture.supplyAsync(
+                    () -> safeList(metaDataService.searchMetricsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+            CompletableFuture<List<String>> fDims = CompletableFuture.supplyAsync(
+                    () -> safeList(metaDataService.searchDimensionsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+            CompletableFuture<List<String>> fEntities = CompletableFuture.supplyAsync(
+                    () -> safeList(metaDataService.searchEntitiesByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+            CompletableFuture<List<DslSynonym>> fSyns = CompletableFuture.supplyAsync(
+                    () -> safeList(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+            CompletableFuture<List<DslGoldenCase>> fGoldens = goldenCaseTopK > 0
+                    ? CompletableFuture.supplyAsync(
+                            () -> safeList(metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK)), IO_EXECUTOR)
+                    : CompletableFuture.completedFuture(List.of());
+            CompletableFuture<List<DslFilter>> fFilters = namedFilterTopK > 0
+                    ? CompletableFuture.supplyAsync(
+                            () -> safeList(metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK)), IO_EXECUTOR)
+                    : CompletableFuture.completedFuture(List.of());
+
+            vectorMetricCodes.addAll(fMetrics.join());
+            vectorDimensionCodes.addAll(fDims.join());
+            vectorEntityCodes.addAll(fEntities.join());
+            vectorSynonyms.addAll(fSyns.join());
+            vectorGoldenCases.addAll(fGoldens.join());
+            vectorNamedFilters.addAll(fFilters.join());
             vectorSucceeded = !vectorMetricCodes.isEmpty() || !vectorDimensionCodes.isEmpty()
                     || !vectorEntityCodes.isEmpty() || !vectorSynonyms.isEmpty();
             log.info("向量召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
@@ -97,7 +135,7 @@ public class DslRetriever {
         }
 
         // Always run lexical + enum-value recall and fuse with vector results via RRF
-        LexicalRecallResult lexical = performLexicalRecall(question, !vectorSucceeded);
+        LexicalRecallResult lexical = performLexicalRecall(question, !vectorSucceeded, allEntities);
 
         List<DslSynonym> hitSynonyms = mergeSynonyms(lexical.synonyms(), vectorSynonyms);
         Set<String> exactMetricBoosts = new LinkedHashSet<>(lexical.exactMetricCodes());
@@ -151,12 +189,21 @@ public class DslRetriever {
                     .collect(Collectors.toList());
         }
 
-        List<DslMetric> rerankedMetrics = rerankClient.isEnabled()
-                ? rerankMetrics(question, candidateMetrics)
-                : candidateMetrics;
-        List<DslDimension> rerankedDimensions = rerankClient.isEnabled()
-                ? rerankDimensions(question, candidateDimensions)
-                : candidateDimensions;
+        List<DslMetric> rerankedMetrics;
+        List<DslDimension> rerankedDimensions;
+        if (rerankClient.isEnabled()) {
+            final List<DslMetric> metricsToRerank = candidateMetrics;
+            final List<DslDimension> dimsToRerank = candidateDimensions;
+            CompletableFuture<List<DslMetric>> rmFuture = CompletableFuture.supplyAsync(
+                    () -> rerankMetrics(question, metricsToRerank), IO_EXECUTOR);
+            CompletableFuture<List<DslDimension>> rdFuture = CompletableFuture.supplyAsync(
+                    () -> rerankDimensions(question, dimsToRerank), IO_EXECUTOR);
+            rerankedMetrics = rmFuture.join();
+            rerankedDimensions = rdFuture.join();
+        } else {
+            rerankedMetrics = candidateMetrics;
+            rerankedDimensions = candidateDimensions;
+        }
 
         if (isCountQuestion(question)) {
             rerankedMetrics = boostCountMetrics(rerankedMetrics);
@@ -216,17 +263,21 @@ public class DslRetriever {
                         .collect(Collectors.toList()));
 
         DslCandidate candidate = new DslCandidate();
-        candidate.setMetrics(topMetrics);
-        candidate.setEntities(entities);
-        candidate.setDimensions(topDimensions);
-        candidate.setDimensionValues(dimensionValues);
-        candidate.setSynonyms(hitSynonyms);
-        candidate.setRelations(relations);
-        candidate.setSystemFilters(systemFilters);
-        candidate.setNamedFilters(hitNamedFilters);
-        candidate.setRowPermissionFilters(rowPermissionFilters);
-        candidate.setAttributes(attributes);
-        candidate.setGoldenCases(hitGoldenCases);
+        candidate.setMetrics(List.copyOf(topMetrics));
+        candidate.setEntities(List.copyOf(safeList(entities)));
+        candidate.setDimensions(List.copyOf(topDimensions));
+        candidate.setDimensionValues(List.copyOf(safeList(dimensionValues)));
+        candidate.setSynonyms(List.copyOf(hitSynonyms));
+        candidate.setRelations(List.copyOf(safeList(relations)));
+        candidate.setSystemFilters(List.copyOf(systemFilters));
+        candidate.setNamedFilters(List.copyOf(hitNamedFilters));
+        candidate.setRowPermissionFilters(List.copyOf(rowPermissionFilters));
+        candidate.setAttributes(List.copyOf(attributes));
+        candidate.setGoldenCases(List.copyOf(hitGoldenCases));
+
+        if (cacheKey != null) {
+            candidateCache.put(cacheKey, new CachedCandidate(candidate, System.currentTimeMillis() + CANDIDATE_CACHE_TTL_MS));
+        }
 
         log.info("━━━ DSL Retriever 完成: metrics={}, dimensions={}, entities={}, namedFilters={}, goldenCases={} ━━━",
                 topMetrics.size(), topDimensions.size(), entities.size(),
@@ -234,15 +285,22 @@ public class DslRetriever {
         return candidate;
     }
 
-    private Set<String> resolveAllowedDomainEntities(String domainCode) {
-        if (domainCode == null || domainCode.isBlank()) {
+    private String buildCandidateCacheKey(String question, String domainCode) {
+        if (question == null || question.isBlank()) {
+            return null;
+        }
+        String dom = (domainCode == null || domainCode.isBlank()) ? "default" : domainCode.trim().toLowerCase(Locale.ROOT);
+        return metaDataService.getCacheVersion() + "|" + dom + "|" + question.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private record CachedCandidate(DslCandidate candidate, long expireAtMs) {
+    }
+
+    private Set<String> resolveAllowedDomainEntities(String domainCode, List<DslEntity> all) {
+        if (domainCode == null || domainCode.isBlank() || all == null || all.isEmpty()) {
             return null;
         }
         String target = domainCode.trim();
-        List<DslEntity> all = metaDataService.getAllEntities();
-        if (all == null || all.isEmpty()) {
-            return null;
-        }
         return all.stream()
                 .filter(e -> e != null && target.equalsIgnoreCase(e.resolvedDomainCode()))
                 .map(DslEntity::getEntityCode)
@@ -300,7 +358,8 @@ public class DslRetriever {
      * When {@code includeUnmatchedCatalog} is true (embedding unavailable), zero-score catalog entries
      * are kept as fallback so vague queries still receive candidate metadata.
      */
-    private LexicalRecallResult performLexicalRecall(String question, boolean includeUnmatchedCatalog) {
+    private LexicalRecallResult performLexicalRecall(
+            String question, boolean includeUnmatchedCatalog, List<DslEntity> preloadedEntities) {
         String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
 
         List<DslSynonym> hitSynonyms = new ArrayList<>();
@@ -381,7 +440,10 @@ public class DslRetriever {
         // Entities
         Set<String> exactEntities = new LinkedHashSet<>();
         Map<String, Integer> entityScores = new LinkedHashMap<>();
-        for (DslEntity e : safeList(metaDataService.getAllEntities())) {
+        List<DslEntity> allEntities = preloadedEntities != null
+                ? preloadedEntities
+                : safeList(metaDataService.getAllEntities());
+        for (DslEntity e : allEntities) {
             if (e == null || e.getEntityCode() == null) {
                 continue;
             }
@@ -598,12 +660,22 @@ public class DslRetriever {
 
     private Set<String> collectBridgeEntities(Set<String> entityCodes,
                                               List<DslRelation> relations) {
+        if (entityCodes == null || entityCodes.size() < 2 || relations == null || relations.isEmpty()) {
+            return Set.of();
+        }
+        Map<String, List<String>> graph = new HashMap<>(relations.size() * 2);
+        for (DslRelation r : relations) {
+            if (r == null || r.getSourceEntity() == null || r.getTargetEntity() == null) {
+                continue;
+            }
+            graph.computeIfAbsent(r.getSourceEntity(), k -> new ArrayList<>()).add(r.getTargetEntity());
+            graph.computeIfAbsent(r.getTargetEntity(), k -> new ArrayList<>()).add(r.getSourceEntity());
+        }
         Set<String> bridges = new LinkedHashSet<>();
         List<String> list = new ArrayList<>(entityCodes);
         for (int i = 0; i < list.size(); i++) {
             for (int j = i + 1; j < list.size(); j++) {
-                List<String> pathNodes = findEntityPathNodes(list.get(i), list.get(j), relations);
-                bridges.addAll(pathNodes);
+                bridges.addAll(findEntityPathNodes(list.get(i), list.get(j), graph));
             }
         }
         bridges.removeAll(entityCodes);
@@ -611,14 +683,9 @@ public class DslRetriever {
     }
 
     private List<String> findEntityPathNodes(String from, String to,
-                                             List<DslRelation> relations) {
+                                             Map<String, List<String>> graph) {
         if (from.equals(to)) {
             return List.of(from);
-        }
-        Map<String, List<String>> graph = new HashMap<>();
-        for (DslRelation r : relations) {
-            graph.computeIfAbsent(r.getSourceEntity(), k -> new ArrayList<>()).add(r.getTargetEntity());
-            graph.computeIfAbsent(r.getTargetEntity(), k -> new ArrayList<>()).add(r.getSourceEntity());
         }
         Queue<String> queue = new ArrayDeque<>();
         Map<String, String> prev = new HashMap<>();

@@ -1,18 +1,21 @@
 package io.opendataagent.tools;
 
 import com.alibaba.fastjson2.JSON;
+import io.agentscope.core.formatter.ResponseFormat;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import lombok.RequiredArgsConstructor;
+import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.QuestionComplexityClassifier;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.semantic.prompt.SemanticPromptTemplates;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -25,11 +28,24 @@ import java.util.List;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class DslGenerationTool {
 
     private final OpenAIChatModel openAIChatModel;
     private final CandidateContextTool candidateContextTool;
+    private final A2aHostModelRouter modelRouter;
+
+    public DslGenerationTool(OpenAIChatModel openAIChatModel, CandidateContextTool candidateContextTool) {
+        this(openAIChatModel, candidateContextTool, null);
+    }
+
+    @Autowired
+    public DslGenerationTool(OpenAIChatModel openAIChatModel,
+                             CandidateContextTool candidateContextTool,
+                             @Autowired(required = false) A2aHostModelRouter modelRouter) {
+        this.openAIChatModel = openAIChatModel;
+        this.candidateContextTool = candidateContextTool;
+        this.modelRouter = modelRouter;
+    }
 
     /**
      * 生成语义查询 DSL。
@@ -82,10 +98,15 @@ public class DslGenerationTool {
         int attemptNum = (previousAttempts == null ? 0 : previousAttempts.size()) + 1;
         log.info("━━━ [Pipeline] DslGenerationTool 启动 (attempt={}) ━━━", attemptNum);
         String userPrompt = buildUserPrompt(question, intent, candidateText, previousAttempts);
+        OpenAIChatModel model = resolveGenerationModel(question, attemptNum);
         String response = callLlm(
+                model,
                 SemanticPromptTemplates.DSL_GENERATION_SYSTEM_PROMPT,
                 userPrompt,
-                GenerateOptions.builder().temperature(0.2).build());
+                GenerateOptions.builder()
+                        .responseFormat(ResponseFormat.jsonObject())
+                        .temperature(0.2)
+                        .build());
         log.info("[Pipeline] DSL生成原始响应 (attempt={}): {}", attemptNum, response);
 
         try {
@@ -138,7 +159,18 @@ public class DslGenerationTool {
      * @param options      生成选项
      * @return 完整响应文本
      */
-    private String callLlm(String systemPrompt,
+    private OpenAIChatModel resolveGenerationModel(String question, int attemptNum) {
+        if (modelRouter == null) {
+            return openAIChatModel;
+        }
+        OpenAIChatModel routed = attemptNum > 1
+                ? modelRouter.resolveTier(QuestionComplexityClassifier.TIER_STRONG)
+                : modelRouter.resolve(question);
+        return routed != null ? routed : openAIChatModel;
+    }
+
+    private String callLlm(OpenAIChatModel model,
+                           String systemPrompt,
                            String userPrompt,
                            GenerateOptions options) {
         var messages = List.of(
@@ -146,7 +178,7 @@ public class DslGenerationTool {
                 Msg.builder().role(MsgRole.USER).textContent(userPrompt).build()
         );
         StringBuilder sb = new StringBuilder();
-        openAIChatModel.stream(messages, List.of(), options)
+        model.stream(messages, List.of(), options)
                 .doOnNext(resp -> appendContent(resp, sb))
                 .blockLast();
         return sb.toString();

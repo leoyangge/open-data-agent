@@ -82,6 +82,7 @@ public class DslEmbeddingSeedService {
      * @return map of table name to number of newly seeded rows
      */
     public Map<String, Integer> reindex(boolean force) {
+        embeddingClient.resetCircuit();
         if (force) {
             for (String table : EMBEDDED_TABLES) {
                 try {

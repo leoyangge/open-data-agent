@@ -8,11 +8,13 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import lombok.RequiredArgsConstructor;
+import io.opendataagent.agent.A2aHostModelRouter;
+import io.opendataagent.agent.QuestionComplexityClassifier;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.semantic.intent.RuleIntentClassifier;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.semantic.prompt.SemanticPromptTemplates;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -25,11 +27,24 @@ import java.util.Optional;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class IntentTool {
 
     private final OpenAIChatModel openAIChatModel;
     private final RuleIntentClassifier ruleIntentClassifier;
+    private final A2aHostModelRouter modelRouter;
+
+    public IntentTool(OpenAIChatModel openAIChatModel, RuleIntentClassifier ruleIntentClassifier) {
+        this(openAIChatModel, ruleIntentClassifier, null);
+    }
+
+    @Autowired
+    public IntentTool(OpenAIChatModel openAIChatModel,
+                      RuleIntentClassifier ruleIntentClassifier,
+                      @Autowired(required = false) A2aHostModelRouter modelRouter) {
+        this.openAIChatModel = openAIChatModel;
+        this.ruleIntentClassifier = ruleIntentClassifier;
+        this.modelRouter = modelRouter;
+    }
 
     /**
      * 识别用户问题的意图类型：先尝试规则匹配，未命中再调用 LLM。
@@ -110,8 +125,14 @@ public class IntentTool {
                 Msg.builder().role(MsgRole.SYSTEM).textContent(systemPrompt).build(),
                 Msg.builder().role(MsgRole.USER).textContent(userPrompt).build()
         );
+        OpenAIChatModel model = modelRouter != null
+                ? modelRouter.resolveTier(QuestionComplexityClassifier.TIER_FAST)
+                : openAIChatModel;
+        if (model == null) {
+            model = openAIChatModel;
+        }
         StringBuilder sb = new StringBuilder();
-        openAIChatModel.stream(messages, List.of(), options)
+        model.stream(messages, List.of(), options)
                 .doOnNext(resp -> appendContent(resp, sb))
                 .blockLast();
         return sb.toString();

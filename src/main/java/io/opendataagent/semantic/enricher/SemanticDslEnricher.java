@@ -828,11 +828,20 @@ public class SemanticDslEnricher {
                 }
             }
         }
-        List<DslEntity> allEntities = metaDataService.getAllEntities();
-        if (allEntities != null) {
-            for (DslEntity e : allEntities) {
-                if (e != null && e.getPhysicalTable() != null && e.getEntityCode() != null) {
-                    tableToEntity.putIfAbsent(stripTablePrefix(e.getPhysicalTable()), e.getEntityCode());
+        boolean anyMissing = false;
+        for (String tbl : referencedTables) {
+            if (!tableToEntity.containsKey(tbl)) {
+                anyMissing = true;
+                break;
+            }
+        }
+        if (anyMissing) {
+            List<DslEntity> allEntities = metaDataService.getAllEntities();
+            if (allEntities != null) {
+                for (DslEntity e : allEntities) {
+                    if (e != null && e.getPhysicalTable() != null && e.getEntityCode() != null) {
+                        tableToEntity.putIfAbsent(stripTablePrefix(e.getPhysicalTable()), e.getEntityCode());
+                    }
                 }
             }
         }
@@ -1391,13 +1400,14 @@ public class SemanticDslEnricher {
             relations = List.of();
         }
 
+        Map<String, List<DslRelation>> graph = buildRelationGraph(relations);
         List<DslRelation> path;
         if (fanOutSensitive) {
             path = findRelationPath(
-                    mainEntity.getEntityCode(), targetEntityCode, relations, true);
+                    mainEntity.getEntityCode(), targetEntityCode, graph, true);
             if (path.isEmpty()) {
                 List<DslRelation> unsafePath = findRelationPath(
-                        mainEntity.getEntityCode(), targetEntityCode, relations, false);
+                        mainEntity.getEntityCode(), targetEntityCode, graph, false);
                 if (!unsafePath.isEmpty()) {
                     throw new DataAgentException("实体[" + mainEntity.getEntityCode()
                             + "]到[" + targetEntityCode
@@ -1408,7 +1418,7 @@ public class SemanticDslEnricher {
             }
         } else {
             path = findRelationPath(
-                    mainEntity.getEntityCode(), targetEntityCode, relations, false);
+                    mainEntity.getEntityCode(), targetEntityCode, graph, false);
             if (path.isEmpty()) {
                 throw new DataAgentException("无法找到从主实体[" + mainEntity.getEntityCode()
                         + "]到目标实体[" + targetEntityCode + "]的JOIN路径");
@@ -1449,13 +1459,8 @@ public class SemanticDslEnricher {
         }
     }
 
-    private List<DslRelation> findRelationPath(String from, String to,
-                                               List<DslRelation> relations,
-                                               boolean avoidFanOut) {
-        if (from.equals(to)) {
-            return List.of();
-        }
-        Map<String, List<DslRelation>> graph = new HashMap<>();
+    private Map<String, List<DslRelation>> buildRelationGraph(List<DslRelation> relations) {
+        Map<String, List<DslRelation>> graph = new HashMap<>(relations.size() * 2);
         for (DslRelation r : relations) {
             if (r == null || Boolean.TRUE.equals(r.getIsDeleted())) {
                 continue;
@@ -1466,13 +1471,21 @@ public class SemanticDslEnricher {
             graph.computeIfAbsent(r.getSourceEntity(), k -> new ArrayList<>()).add(r);
             graph.computeIfAbsent(r.getTargetEntity(), k -> new ArrayList<>()).add(r);
         }
-
         Comparator<DslRelation> edgeOrder = Comparator
                 .<DslRelation>comparingInt(r -> r.getPriority() != null ? r.getPriority() : 0)
                 .reversed()
                 .thenComparing(r -> r.getRelationCode() != null ? r.getRelationCode() : "");
         for (List<DslRelation> edges : graph.values()) {
             edges.sort(edgeOrder);
+        }
+        return graph;
+    }
+
+    private List<DslRelation> findRelationPath(String from, String to,
+                                               Map<String, List<DslRelation>> graph,
+                                               boolean avoidFanOut) {
+        if (from.equals(to)) {
+            return List.of();
         }
 
         Queue<String> queue = new ArrayDeque<>();

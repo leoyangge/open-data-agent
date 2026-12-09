@@ -5,8 +5,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-
 /**
  * 多 Agent 工具：候选元数据上下文构建。
  * <p>
@@ -103,20 +101,5 @@ public class CandidateContextTool {
             });
         }
         return context.toString();
-    }
-
-    /**
-     * 从候选集中提取所有实体编码。
-     *
-     * @param candidate 检索候选集
-     * @return 实体编码列表
-     */
-    public List<String> extractEntityCodes(DslCandidate candidate) {
-        if (candidate.getEntities() == null) {
-            return List.of();
-        }
-        return candidate.getEntities().stream()
-                .map(e -> e.getEntityCode())
-                .toList();
     }
 }

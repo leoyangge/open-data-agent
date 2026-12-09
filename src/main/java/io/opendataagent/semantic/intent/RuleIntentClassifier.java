@@ -21,14 +21,15 @@ public class RuleIntentClassifier {
     private static final Set<String> CHITCHAT = Set.of(
             "你好", "您好", "你是谁", "谢谢", "天气", "hello", "hi", "hey", "thanks");
     private static final Set<String> DIMENSION = Set.of(
-            "对比", "比较", "分别", "各个", "分组", "趋势", "占比", "同比", "环比", "排名",
+            "对比", "比较", "分别", "各个", "分组", "趋势", "占比", "同比", "环比", "排名", "分布",
+            "按天", "按日", "按周", "按月", "按季", "按年", "top",
             "compare", "comparison", "group by", "breakdown", "by each", "trend", "ranking");
     private static final Set<String> DETAIL = Set.of(
             "列出", "明细", "清单", "详细列表", "逐条", "详情", "记录列表",
             "list all", "show records", "details", "detail list");
     private static final Set<String> METRIC = Set.of(
-            "是多少", "有多少", "数量", "总数", "总计", "合计", "总量", "均值", "平均",
-            "最高", "最低", "最大", "最小", "比率", "合格率", "良品率", "不良率",
+            "是多少", "有多少", "数量", "总数", "总计", "合计", "总量", "总和", "汇总", "累计",
+            "均值", "平均", "最高", "最低", "最大", "最小", "比率", "比例", "合格率", "良品率", "不良率",
             "how many", "total", "average", "avg", "sum", "count", "max", "min", "rate");
     private static final Set<String> BUSINESS = Set.of(
             "多少", "对比", "比较", "列出", "明细", "清单", "统计", "查询", "分析",
@@ -132,7 +133,10 @@ public class RuleIntentClassifier {
     }
 
     private String matchDistribution(String text) {
-        if (text.contains("按") && (text.contains("分布") || text.contains("统计"))) {
+        if (text.contains("按")
+                && (text.contains("分布") || text.contains("统计")
+                || text.contains("汇总") || text.contains("查")
+                || text.contains("看") || text.contains("分析"))) {
             return "按…统计/分布";
         }
         return null;

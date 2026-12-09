@@ -21,46 +21,21 @@ public class A2aHostAgentFactory {
     /** Agent 名，同时作为 Redis 状态键命名空间 */
     public static final String AGENT_NAME = "a2aHostAgent";
 
-    private final A2aRemoteAgentTools tools;
-    private final DynamicRoutingChatModel dynamicModel;
+    private final Toolkit templateToolkit;
     private final SpringRedisAgentStateStore stateStore;
     private final ObjectProvider<JsonlTraceMiddleware> traceMiddleware;
 
-    /**
-     * 兼容 3 参构造（仅供单测便捷构造）。
-     */
-    public A2aHostAgentFactory(
-            A2aRemoteAgentTools tools,
-            DynamicRoutingChatModel dynamicModel,
-            ObjectProvider<JsonlTraceMiddleware> traceMiddleware) {
-        this(tools, dynamicModel, null, traceMiddleware);
-    }
-
-    /**
-     * @param tools           A2A 远程 Agent 工具
-     * @param dynamicModel    动态分层路由模型代理
-     * @param stateStore      Redis 会话状态存储
-     * @param traceMiddleware JSONL trace 中间件（trace 关闭时不存在）
-     */
     @Autowired
     public A2aHostAgentFactory(
             A2aRemoteAgentTools tools,
-            DynamicRoutingChatModel dynamicModel,
             SpringRedisAgentStateStore stateStore,
             ObjectProvider<JsonlTraceMiddleware> traceMiddleware) {
-        this.tools = tools;
-        this.dynamicModel = dynamicModel;
+        this.templateToolkit = new Toolkit();
+        if (tools != null) {
+            this.templateToolkit.registerTool(tools);
+        }
         this.stateStore = stateStore;
         this.traceMiddleware = traceMiddleware;
-    }
-
-    /**
-     * 创建基于动态路由模型与默认系统提示词的 Host Agent。
-     *
-     * @return 名为 a2aHostAgent 的 ReActAgent
-     */
-    public ReActAgent create() {
-        return create(dynamicModel, A2aHostPrompt.SYSTEM);
     }
 
     /**
@@ -81,8 +56,7 @@ public class A2aHostAgentFactory {
      * @return 名为 a2aHostAgent 的 ReActAgent
      */
     public ReActAgent create(Model model, String customSysPrompt) {
-        Toolkit toolkit = new Toolkit();
-        toolkit.registerTool(tools);
+        Toolkit toolkit = templateToolkit.copy();
 
         String effectivePrompt = (customSysPrompt == null || customSysPrompt.isBlank())
                 ? A2aHostPrompt.SYSTEM

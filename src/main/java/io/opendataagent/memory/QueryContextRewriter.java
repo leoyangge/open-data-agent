@@ -96,7 +96,7 @@ public class QueryContextRewriter {
         return trimmed;
     }
 
-    boolean shouldRewrite(String query) {
+    public boolean shouldRewrite(String query) {
         return query != null && ELLIPSIS_PATTERN.matcher(query.trim()).find();
     }
 

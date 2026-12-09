@@ -25,3 +25,4 @@ config/application-local.*
 traces/
 *.jsonl
 .DS_Store
+AGENTS.md

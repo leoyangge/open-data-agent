@@ -27,10 +27,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * AST-based read-only SQL safety validator backed by JSqlParser.
@@ -68,7 +72,16 @@ public class SqlSafetyValidator {
             "pg_catalog", "information_schema", "data_agent", "pg_toast"
     );
 
+    private static final int VERIFIED_CACHE_MAX_SIZE = 256;
+
     private final Set<String> allowedFunctions;
+    private final Map<String, Boolean> verifiedSqlCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > VERIFIED_CACHE_MAX_SIZE;
+                }
+            });
 
     public SqlSafetyValidator() {
         this.allowedFunctions = new HashSet<>(DEFAULT_ALLOWED_FUNCTIONS);
@@ -85,6 +98,7 @@ public class SqlSafetyValidator {
                 this.allowedFunctions.add(norm);
             }
         }
+        verifiedSqlCache.clear();
     }
 
     /**
@@ -116,6 +130,12 @@ public class SqlSafetyValidator {
             throw new IllegalArgumentException("不允许包含分号的多语句SQL");
         }
 
+        Set<String> allowedPhysicalTables = extractAllowedTables(enriched);
+        String cacheKey = buildVerifiedCacheKey(trimmed, allowedPhysicalTables);
+        if (Boolean.TRUE.equals(verifiedSqlCache.get(cacheKey))) {
+            return trimmed;
+        }
+
         Statements statements;
         try {
             statements = CCJSqlParserUtil.parseStatements(trimmed);
@@ -132,11 +152,18 @@ public class SqlSafetyValidator {
             throw new IllegalArgumentException("只允许SELECT或只读WITH CTE查询语句");
         }
 
-        Set<String> allowedPhysicalTables = extractAllowedTables(enriched);
         SafetyAstWalker walker = new SafetyAstWalker(allowedFunctions, allowedPhysicalTables);
         walker.inspectSelect(select);
 
+        verifiedSqlCache.put(cacheKey, Boolean.TRUE);
         return trimmed;
+    }
+
+    private static String buildVerifiedCacheKey(String trimmedSql, Set<String> allowedPhysicalTables) {
+        if (allowedPhysicalTables == null || allowedPhysicalTables.isEmpty()) {
+            return trimmedSql;
+        }
+        return trimmedSql + "\0" + String.join(",", new TreeSet<>(allowedPhysicalTables));
     }
 
     private static Set<String> extractAllowedTables(EnrichedQueryDSL enriched) {

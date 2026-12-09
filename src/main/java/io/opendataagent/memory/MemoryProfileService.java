@@ -11,9 +11,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 用户长期记忆读取服务：长期记忆（画像 + 会话压缩摘要）读写一律 PG（短期才走 Redis）。
@@ -30,10 +34,29 @@ import java.util.Map;
 @Component
 public class MemoryProfileService {
 
+    private static final long MEMORY_CACHE_TTL_MS = 30_000L;
+    private static final int MEMORY_CACHE_MAX_SIZE = 512;
+    private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
+
     private final MemoryUserProfileMapper profileMapper;
     private final MemorySessionSummaryMapper summaryMapper;
     private final MemoryProperties memoryProperties;
     private final EmbeddingClient embeddingClient;
+
+    private final Map<String, CachedEntry<String>> profileCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedEntry<String>> eldest) {
+                    return size() > MEMORY_CACHE_MAX_SIZE;
+                }
+            });
+    private final Map<String, CachedEntry<List<MemorySessionSummary>>> recentSummaryCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedEntry<List<MemorySessionSummary>>> eldest) {
+                    return size() > MEMORY_CACHE_MAX_SIZE;
+                }
+            });
 
     public MemoryProfileService(MemoryUserProfileMapper profileMapper) {
         this(profileMapper, null, new MemoryProperties(), null);
@@ -58,16 +81,34 @@ public class MemoryProfileService {
         this.embeddingClient = embeddingClient;
     }
 
+    public void evictUser(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        String uid = userId.trim();
+        profileCache.remove(uid);
+        String prefix = uid + "|";
+        synchronized (recentSummaryCache) {
+            recentSummaryCache.keySet().removeIf(k -> k.startsWith(prefix));
+        }
+    }
+
     public String getProfile(String userId) {
         if (userId == null || userId.isBlank() || profileMapper == null) {
             return null;
         }
+        String uid = userId.trim();
+        long now = System.currentTimeMillis();
+        CachedEntry<String> cached = profileCache.get(uid);
+        if (cached != null && cached.expireAtMs > now) {
+            return cached.value;
+        }
         try {
-            MemoryUserProfile profile = profileMapper.selectById(userId.trim());
-            if (profile == null || profile.getProfileJson() == null) {
-                return null;
-            }
-            return profile.getProfileJson();
+            MemoryUserProfile profile = profileMapper.selectById(uid);
+            String val = (profile == null || profile.getProfileJson() == null)
+                    ? null : profile.getProfileJson();
+            profileCache.put(uid, new CachedEntry<>(val, now + MEMORY_CACHE_TTL_MS));
+            return val;
         } catch (Exception e) {
             log.warn("[MemoryProfile] 画像读取 PG 失败: userId={}, error={}",
                     userId, e.getMessage());
@@ -83,11 +124,20 @@ public class MemoryProfileService {
         if (userId == null || userId.isBlank() || summaryMapper == null || limit <= 0) {
             return List.of();
         }
+        String uid = userId.trim();
         String resolvedDomain = resolveDomain(domainCode);
+        String cacheKey = uid + "|" + resolvedDomain + "|" + limit;
+        long now = System.currentTimeMillis();
+        CachedEntry<List<MemorySessionSummary>> cached = recentSummaryCache.get(cacheKey);
+        if (cached != null && cached.expireAtMs > now) {
+            return cached.value;
+        }
         try {
             List<MemorySessionSummary> list = summaryMapper.selectRecentByUserAndDomain(
-                    userId.trim(), resolvedDomain, limit);
-            return list == null ? List.of() : list;
+                    uid, resolvedDomain, limit);
+            List<MemorySessionSummary> safe = (list == null || list.isEmpty()) ? List.of() : List.copyOf(list);
+            recentSummaryCache.put(cacheKey, new CachedEntry<>(safe, now + MEMORY_CACHE_TTL_MS));
+            return safe;
         } catch (Exception e) {
             log.warn("[MemoryProfile] 近期会话摘要读取 PG 失败: userId={}, domain={}, error={}",
                     userId, resolvedDomain, e.getMessage());
@@ -166,8 +216,12 @@ public class MemoryProfileService {
         if (userId == null || userId.isBlank()) {
             return "";
         }
-        String profileJson = getProfile(userId);
-        List<MemorySessionSummary> summaries = recallSummaries(userId, domainCode, currentQuestion);
+        CompletableFuture<String> profileFuture = CompletableFuture.supplyAsync(
+                () -> getProfile(userId), IO_EXECUTOR);
+        CompletableFuture<List<MemorySessionSummary>> summaryFuture = CompletableFuture.supplyAsync(
+                () -> recallSummaries(userId, domainCode, currentQuestion), IO_EXECUTOR);
+        String profileJson = profileFuture.join();
+        List<MemorySessionSummary> summaries = summaryFuture.join();
 
         boolean hasProfile = profileJson != null && !profileJson.isBlank();
         StringBuilder sumBuf = new StringBuilder();
@@ -221,5 +275,8 @@ public class MemoryProfileService {
 
     private static String resolveDomain(String domainCode) {
         return (domainCode == null || domainCode.isBlank()) ? "default" : domainCode.trim();
+    }
+
+    private record CachedEntry<T>(T value, long expireAtMs) {
     }
 }

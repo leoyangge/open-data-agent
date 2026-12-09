@@ -5,11 +5,9 @@ import io.opendataagent.config.A2aHostTraceProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -21,9 +19,12 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class HostTraceRecorder {
 
+    private static final long CLEANUP_INTERVAL_MS = 30_000L;
+
     private final int maxRecords;
     private final long ttlMs;
     private final AtomicLong sequence = new AtomicLong();
+    private final AtomicLong lastCleanupMs = new AtomicLong();
     private final Map<String, HostTraceRecord> records = new ConcurrentHashMap<>();
 
     /**
@@ -276,19 +277,20 @@ public class HostTraceRecorder {
     }
 
     /**
-     * 清理 TTL 过期记录并裁剪到上限。
+     * 清理 TTL 过期记录并裁剪到上限（节流：仅在超容量或超过 30 秒间隔时扫描）。
      */
     private void cleanupExpired() {
         long now = System.currentTimeMillis();
+        boolean overLimit = records.size() > maxRecords;
+        long prev = lastCleanupMs.get();
+        if (!overLimit && (now - prev < CLEANUP_INTERVAL_MS || !lastCleanupMs.compareAndSet(prev, now))) {
+            return;
+        }
+        if (overLimit) {
+            lastCleanupMs.set(now);
+        }
         if (ttlMs > 0) {
-            Iterator<Map.Entry<String, HostTraceRecord>> it =
-                    records.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<String, HostTraceRecord> e = it.next();
-                if (now - e.getValue().getStartTimeMs() > ttlMs) {
-                    it.remove();
-                }
-            }
+            records.entrySet().removeIf(e -> now - e.getValue().getStartTimeMs() > ttlMs);
         }
         int over = records.size() - maxRecords;
         if (over > 0) {

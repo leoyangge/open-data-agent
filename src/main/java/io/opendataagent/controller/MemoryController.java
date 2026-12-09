@@ -5,6 +5,7 @@ import io.opendataagent.agent.A2aHostAgentFactory;
 import io.opendataagent.mapper.memory.MemorySessionArchiveMapper;
 import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
+import io.opendataagent.memory.MemoryProfileService;
 import io.opendataagent.memory.SessionSnapshotStore;
 import io.opendataagent.memory.impl.SpringRedisAgentStateStore;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
@@ -36,17 +37,20 @@ public class MemoryController {
     private final MemorySessionSummaryMapper summaryMapper;
     private final MemoryUserProfileMapper profileMapper;
     private final SpringRedisAgentStateStore stateStore;
+    private final MemoryProfileService memoryProfileService;
 
     public MemoryController(SessionSnapshotStore snapshotStore,
                             MemorySessionArchiveMapper archiveMapper,
                             MemorySessionSummaryMapper summaryMapper,
                             MemoryUserProfileMapper profileMapper,
-                            SpringRedisAgentStateStore stateStore) {
+                            SpringRedisAgentStateStore stateStore,
+                            MemoryProfileService memoryProfileService) {
         this.snapshotStore = snapshotStore;
         this.archiveMapper = archiveMapper;
         this.summaryMapper = summaryMapper;
         this.profileMapper = profileMapper;
         this.stateStore = stateStore;
+        this.memoryProfileService = memoryProfileService;
     }
 
     @GetMapping(value = "/session/{sessionId}", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -112,6 +116,9 @@ public class MemoryController {
         int deletedSummaries = summaryMapper.delete(
                 new LambdaQueryWrapper<MemorySessionSummary>()
                         .eq(MemorySessionSummary::getUserId, userId));
+        if (memoryProfileService != null) {
+            memoryProfileService.evictUser(userId);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
         result.put("userId", userId);

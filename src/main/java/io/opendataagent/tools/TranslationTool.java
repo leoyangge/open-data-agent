@@ -7,8 +7,6 @@ import io.opendataagent.semantic.translator.DslTranslator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-
 /**
  * 多 Agent 工具：SQL 翻译（EnrichedQueryDSL → PostgreSQL 参数化 SQL）。
  */
@@ -108,25 +106,5 @@ public class TranslationTool {
             sb.append("LIMIT: ").append(dsl.getLimit()).append("\n");
         }
         return sb.toString();
-    }
-
-    /**
-     * 获取翻译后的 SQL 文本（用于传递给审查 Agent 和执行工具）。
-     *
-     * @param translated 翻译结果
-     * @return SQL 字符串
-     */
-    public String extractSql(DslTranslator.TranslatedSql translated) {
-        return translated.sql();
-    }
-
-    /**
-     * 获取翻译后的参数列表（用于传递给执行工具）。
-     *
-     * @param translated 翻译结果
-     * @return 参数列表
-     */
-    public List<Object> extractParams(DslTranslator.TranslatedSql translated) {
-        return translated.parameters();
     }
 }

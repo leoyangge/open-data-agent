@@ -11,8 +11,10 @@ import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.entity.ReviewResult;
+import io.opendataagent.model.entity.dsl.DslGoldenCase;
 import io.opendataagent.semantic.clarify.QueryClarificationService;
 import io.opendataagent.semantic.feedback.BadCaseService;
+import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.tools.CandidateContextTool;
 import io.opendataagent.tools.DslGenerationTool;
 import io.opendataagent.tools.EnrichmentTool;
@@ -27,8 +29,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -43,6 +49,9 @@ import java.util.Map;
 @Service
 public class SemanticQueryPipeline {
 
+    private static final int DSL_CACHE_MAX_SIZE = 512;
+    private static final long DSL_CACHE_TTL_MS = 10 * 60_000L;
+
     private final IntentTool intentTool;
     private final RetrievalTool retrievalTool;
     private final CandidateContextTool candidateContextTool;
@@ -56,6 +65,15 @@ public class SemanticQueryPipeline {
     private final BusinessDataSourceRouter dataSourceRouter;
     private final BusinessDataSourceProperties businessDataSourceProperties;
     private final QueryClarificationService clarificationService;
+    private final IDslMetaDataService metaDataService;
+
+    private final Map<String, CachedDslEntry> dslCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedDslEntry> eldest) {
+                    return size() > DSL_CACHE_MAX_SIZE;
+                }
+            });
 
     @Value("${dsl.pipeline.max-compile-attempts:3}")
     private int maxCompileAttempts = 3;
@@ -65,6 +83,29 @@ public class SemanticQueryPipeline {
 
     @Value("${dsl.result.llm-max-rows:30}")
     private int llmMaxRows = 30;
+
+    @Value("${dsl.pipeline.dsl-cache-enabled:true}")
+    private boolean dslCacheEnabled = true;
+
+    public SemanticQueryPipeline(
+            IntentTool intentTool,
+            RetrievalTool retrievalTool,
+            CandidateContextTool candidateContextTool,
+            DslGenerationTool dslGenerationTool,
+            ValidationTool validationTool,
+            EnrichmentTool enrichmentTool,
+            TranslationTool translationTool,
+            SqlExecuteTool sqlExecuteTool,
+            ReviewTool reviewTool,
+            BadCaseService badCaseService,
+            BusinessDataSourceRouter dataSourceRouter,
+            BusinessDataSourceProperties businessDataSourceProperties,
+            QueryClarificationService clarificationService) {
+        this(intentTool, retrievalTool, candidateContextTool, dslGenerationTool,
+                validationTool, enrichmentTool, translationTool, sqlExecuteTool,
+                reviewTool, badCaseService, dataSourceRouter, businessDataSourceProperties,
+                clarificationService, null);
+    }
 
     @Autowired
     public SemanticQueryPipeline(
@@ -80,7 +121,8 @@ public class SemanticQueryPipeline {
             @Autowired(required = false) BadCaseService badCaseService,
             @Autowired(required = false) BusinessDataSourceRouter dataSourceRouter,
             @Autowired(required = false) BusinessDataSourceProperties businessDataSourceProperties,
-            @Autowired(required = false) QueryClarificationService clarificationService) {
+            @Autowired(required = false) QueryClarificationService clarificationService,
+            @Autowired(required = false) IDslMetaDataService metaDataService) {
         this.intentTool = intentTool;
         this.retrievalTool = retrievalTool;
         this.candidateContextTool = candidateContextTool;
@@ -94,6 +136,7 @@ public class SemanticQueryPipeline {
         this.dataSourceRouter = dataSourceRouter;
         this.businessDataSourceProperties = businessDataSourceProperties;
         this.clarificationService = clarificationService;
+        this.metaDataService = metaDataService;
     }
 
     public void setMaxCompileAttempts(int maxCompileAttempts) {
@@ -106,6 +149,14 @@ public class SemanticQueryPipeline {
 
     public void setLlmMaxRows(int llmMaxRows) {
         this.llmMaxRows = Math.max(1, llmMaxRows);
+    }
+
+    public void setDslCacheEnabled(boolean dslCacheEnabled) {
+        this.dslCacheEnabled = dslCacheEnabled;
+    }
+
+    public void clearDslCache() {
+        dslCache.clear();
     }
 
     public int getDbMaxRows() {
@@ -217,6 +268,33 @@ public class SemanticQueryPipeline {
             DslCandidate candidate,
             String candidateContext,
             AgentSessionContext session) {
+        // 0. Zero-LLM fast-path: exact Golden Case match or warm compiled DSL cache
+        //    (ALWAYS re-runs full live validate -> enrich(live date & RLS) -> translate -> AST -> EXPLAIN)
+        String dslCacheKey = buildDslCacheKey(question, intentType, session);
+        SemanticQueryDSL fastDsl = findCachedOrGoldenDsl(question, candidate, dslCacheKey);
+        if (fastDsl != null) {
+            SingleCompileResult fastResult = compileCandidateDsl(
+                    question, intentType, fastDsl, candidate, session, 0);
+            if (fastResult.plan() != null) {
+                if (dslCacheEnabled && dslCacheKey != null) {
+                    dslCache.put(dslCacheKey, new CachedDslEntry(fastResult.dslJson(),
+                            System.currentTimeMillis() + DSL_CACHE_TTL_MS));
+                }
+                log.info("[Pipeline] 0-LLM 命中缓存/GoldenCase planId={}, datasource={}, cost={}, rows={}",
+                        fastResult.plan().getPlanId(), fastResult.plan().getDatasourceCode(),
+                        fastResult.plan().getExplainTotalCost(), fastResult.plan().getExplainPlanRows());
+                return CompileOutcome.ok(fastResult.plan(), List.of());
+            }
+            if (dslCacheKey != null) {
+                dslCache.remove(dslCacheKey);
+            }
+            if (fastResult.nonRetryable()) {
+                return CompileOutcome.fail(fastResult.failureStage(), fastResult.failureReason(), List.of());
+            }
+            log.info("[Pipeline] 缓存/GoldenCase DSL 预编译未通过({}: {})，回退 LLM 生成",
+                    fastResult.failureStage(), fastResult.failureReason());
+        }
+
         int maxAttempts = Math.max(1, maxCompileAttempts);
         List<DslGenerationTool.AttemptFeedback> feedbacks = new ArrayList<>();
         String lastStage = "UNKNOWN";
@@ -224,14 +302,8 @@ public class SemanticQueryPipeline {
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             SemanticQueryDSL dsl;
-            String dslJson = null;
             try {
                 dsl = dslGenerationTool.generateWithFeedback(question, intentType, candidateContext, feedbacks);
-                dslJson = JSON.toJSONString(dsl);
-                if (session != null) {
-                    session.setDsl(dsl);
-                    session.setDslJson(dslJson);
-                }
             } catch (Exception e) {
                 lastStage = "GENERATE_DSL_FAILED";
                 lastReason = safeMsg(e);
@@ -241,121 +313,209 @@ public class SemanticQueryPipeline {
                 continue;
             }
 
-            // 1. Deterministic semantic validation
-            var validation = validationTool.validate(dsl, intentType);
-            if (!validation.valid()) {
-                lastStage = "VALIDATE_DSL_FAILED";
-                lastReason = String.valueOf(validation.errors());
-                log.warn("[Pipeline] attempt {}/{} DSL校验失败: {}", attempt, maxAttempts, lastReason);
-                recordBadCase(session, intentType.name(), dslJson, null, lastStage, lastReason);
-                feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                continue;
-            }
-
-            // 2. Deterministic enrichment (physical mapping, BFS JOINs, fan-out protection, SYSTEM & RLS filters)
-            EnrichedQueryDSL enriched;
-            try {
-                Map<String, String> userCtx = session != null && session.getUserContext() != null
-                        ? session.getUserContext()
-                        : Map.of();
-                enriched = enrichmentTool.enrich(dsl, candidate, userCtx);
-                if (session != null) {
-                    session.setDatasourceCode(enriched.getDatasourceCode());
-                    session.setEnrichedDsl(enriched);
-                    session.setEnrichedDslJson(JSON.toJSONString(enriched));
+            SingleCompileResult res = compileCandidateDsl(
+                    question, intentType, dsl, candidate, session, attempt);
+            if (res.plan() != null) {
+                if (dslCacheEnabled && dslCacheKey != null && res.dslJson() != null) {
+                    dslCache.put(dslCacheKey, new CachedDslEntry(res.dslJson(),
+                            System.currentTimeMillis() + DSL_CACHE_TTL_MS));
                 }
-            } catch (Exception e) {
-                lastStage = "ENRICH_DSL_FAILED";
-                lastReason = safeMsg(e);
-                log.warn("[Pipeline] attempt {}/{} DSL富化失败: {}", attempt, maxAttempts, lastReason);
-                recordBadCase(session, intentType.name(), dslJson, null, lastStage, lastReason);
-                feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                if (isNonRetryableContextError(lastReason)) {
-                    break;
-                }
-                continue;
+                log.info("[Pipeline] 编译成功 planId={}, attempts={}, datasource={}, explainCost={}, explainRows={}",
+                        res.plan().getPlanId(), attempt, res.plan().getDatasourceCode(),
+                        res.plan().getExplainTotalCost(), res.plan().getExplainPlanRows());
+                return CompileOutcome.ok(res.plan(), feedbacks);
             }
 
-            // 3. Deterministic SQL translation
-            String sql;
-            List<Object> params;
-            try {
-                var translated = translationTool.translate(enriched);
-                sql = translated.sql();
-                params = translated.parameters();
-                if (session != null) {
-                    session.setSql(sql);
-                    session.setParams(params);
-                }
-            } catch (Exception e) {
-                lastStage = "TRANSLATE_SQL_FAILED";
-                lastReason = safeMsg(e);
-                log.warn("[Pipeline] attempt {}/{} SQL翻译失败: {}", attempt, maxAttempts, lastReason);
-                recordBadCase(session, intentType.name(), dslJson, null, lastStage, lastReason);
-                feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                continue;
+            lastStage = res.failureStage();
+            lastReason = res.failureReason();
+            log.warn("[Pipeline] attempt {}/{} 编译失败[{}]: {}", attempt, maxAttempts, lastStage, lastReason);
+            if (res.recordBadCase()) {
+                recordBadCase(session, intentType.name(), res.dslJson(), res.sql(), lastStage, lastReason);
             }
-
-            // 4. AST read-only & table whitelist check + PostgreSQL EXPLAIN dry-run
-            String datasourceCode = enriched.getDatasourceCode();
-            SqlExecuteTool.ExplainResult explain = sqlExecuteTool.explainSql(datasourceCode, sql, params, enriched);
-            if (!explain.passed()) {
-                lastStage = "EXPLAIN_FAILED";
-                lastReason = explain.detail();
-                log.warn("[Pipeline] attempt {}/{} EXPLAIN预检失败: {}", attempt, maxAttempts, lastReason);
-                recordBadCase(session, intentType.name(), dslJson, sql, lastStage, lastReason);
-                feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                continue;
+            feedbacks.add(new DslGenerationTool.AttemptFeedback(res.dslJson(), lastStage, lastReason));
+            if (res.nonRetryable()) {
+                break;
             }
-            if (session != null) {
-                session.setExplainTotalCost(explain.totalCost());
-                session.setExplainPlanRows(explain.planRows());
-            }
-
-            // 5. Optional LLM semantic review (off by default since deterministic compiler + PG EXPLAIN covers SQL correctness)
-            if (llmReviewEnabled && reviewTool != null) {
-                try {
-                    String schema = translationTool.buildReviewSchema(enriched);
-                    SqlDialect dialect = dataSourceRouter != null
-                            ? dataSourceRouter.resolveDialect(datasourceCode)
-                            : SqlDialect.POSTGRESQL;
-                    ReviewResult review = reviewTool.reviewSql(sql, schema, dialect);
-                    if (!Boolean.TRUE.equals(review.getResult())) {
-                        lastStage = "REVIEW_FAILED";
-                        lastReason = review.getReason() != null ? review.getReason() : "SQL语义审查未通过";
-                        log.warn("[Pipeline] attempt {}/{} LLM审查未通过: {}", attempt, maxAttempts, lastReason);
-                        recordBadCase(session, intentType.name(), dslJson, sql, lastStage, lastReason);
-                        feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                        continue;
-                    }
-                } catch (Exception e) {
-                    lastStage = "REVIEW_FAILED";
-                    lastReason = safeMsg(e);
-                    log.warn("[Pipeline] attempt {}/{} LLM审查异常: {}", attempt, maxAttempts, lastReason);
-                    feedbacks.add(new DslGenerationTool.AttemptFeedback(dslJson, lastStage, lastReason));
-                    continue;
-                }
-            }
-
-            CompiledQueryPlan plan = new CompiledQueryPlan(
-                    session != null ? session.getSessionId() : null,
-                    question,
-                    intentType,
-                    dsl,
-                    dslJson,
-                    enriched,
-                    datasourceCode,
-                    sql,
-                    params,
-                    explain.totalCost(),
-                    explain.planRows(),
-                    attempt);
-            log.info("[Pipeline] 编译成功 planId={}, attempts={}, datasource={}, explainCost={}, explainRows={}",
-                    plan.getPlanId(), attempt, datasourceCode, explain.totalCost(), explain.planRows());
-            return CompileOutcome.ok(plan, feedbacks);
         }
 
         return CompileOutcome.fail(lastStage, lastReason, feedbacks);
+    }
+
+    private record SingleCompileResult(
+            CompiledQueryPlan plan,
+            String dslJson,
+            String sql,
+            String failureStage,
+            String failureReason,
+            boolean recordBadCase,
+            boolean nonRetryable) {
+    }
+
+    private record CachedDslEntry(String dslJson, long expireAtMs) {
+    }
+
+    private SingleCompileResult compileCandidateDsl(
+            String question,
+            IntentResult.IntentType intentType,
+            SemanticQueryDSL dsl,
+            DslCandidate candidate,
+            AgentSessionContext session,
+            int attempt) {
+        String dslJson = JSON.toJSONString(dsl);
+        if (session != null) {
+            session.setDsl(dsl);
+            session.setDslJson(dslJson);
+        }
+
+        // 1. Deterministic semantic validation
+        var validation = validationTool.validate(dsl, intentType);
+        if (!validation.valid()) {
+            return new SingleCompileResult(null, dslJson, null,
+                    "VALIDATE_DSL_FAILED", String.valueOf(validation.errors()), true, false);
+        }
+
+        // 2. Deterministic enrichment (physical mapping, BFS JOINs, fan-out protection, SYSTEM & RLS filters)
+        EnrichedQueryDSL enriched;
+        try {
+            Map<String, String> userCtx = session != null && session.getUserContext() != null
+                    ? session.getUserContext()
+                    : Map.of();
+            enriched = enrichmentTool.enrich(dsl, candidate, userCtx);
+            if (session != null) {
+                session.setDatasourceCode(enriched.getDatasourceCode());
+                session.setEnrichedDsl(enriched);
+            }
+        } catch (Exception e) {
+            String reason = safeMsg(e);
+            return new SingleCompileResult(null, dslJson, null,
+                    "ENRICH_DSL_FAILED", reason, true, isNonRetryableContextError(reason));
+        }
+
+        // 3. Deterministic SQL translation
+        String sql;
+        List<Object> params;
+        try {
+            var translated = translationTool.translate(enriched);
+            sql = translated.sql();
+            params = translated.parameters();
+            if (session != null) {
+                session.setSql(sql);
+                session.setParams(params);
+            }
+        } catch (Exception e) {
+            return new SingleCompileResult(null, dslJson, null,
+                    "TRANSLATE_SQL_FAILED", safeMsg(e), true, false);
+        }
+
+        // 4. AST read-only & table whitelist check + PostgreSQL EXPLAIN dry-run
+        String datasourceCode = enriched.getDatasourceCode();
+        SqlExecuteTool.ExplainResult explain = sqlExecuteTool.explainSql(datasourceCode, sql, params, enriched);
+        if (!explain.passed()) {
+            return new SingleCompileResult(null, dslJson, sql,
+                    "EXPLAIN_FAILED", explain.detail(), true, false);
+        }
+        if (session != null) {
+            session.setExplainTotalCost(explain.totalCost());
+            session.setExplainPlanRows(explain.planRows());
+        }
+
+        // 5. Optional LLM semantic review (off by default)
+        if (llmReviewEnabled && reviewTool != null) {
+            try {
+                String schema = translationTool.buildReviewSchema(enriched);
+                SqlDialect dialect = dataSourceRouter != null
+                        ? dataSourceRouter.resolveDialect(datasourceCode)
+                        : SqlDialect.POSTGRESQL;
+                ReviewResult review = reviewTool.reviewSql(sql, schema, dialect);
+                if (!Boolean.TRUE.equals(review.getResult())) {
+                    String reason = review.getReason() != null ? review.getReason() : "SQL语义审查未通过";
+                    return new SingleCompileResult(null, dslJson, sql,
+                            "REVIEW_FAILED", reason, true, false);
+                }
+            } catch (Exception e) {
+                return new SingleCompileResult(null, dslJson, sql,
+                        "REVIEW_FAILED", safeMsg(e), false, false);
+            }
+        }
+
+        CompiledQueryPlan plan = new CompiledQueryPlan(
+                session != null ? session.getSessionId() : null,
+                question,
+                intentType,
+                dsl,
+                dslJson,
+                enriched,
+                datasourceCode,
+                sql,
+                params,
+                explain.totalCost(),
+                explain.planRows(),
+                attempt);
+        return new SingleCompileResult(plan, dslJson, sql, null, null, false, false);
+    }
+
+    private String buildDslCacheKey(String question, IntentResult.IntentType intentType, AgentSessionContext session) {
+        String normQ = normalizeQuestionKey(question);
+        if (normQ.isEmpty()) {
+            return null;
+        }
+        String domain = (session != null && session.getDomainCode() != null && !session.getDomainCode().isBlank())
+                ? session.getDomainCode().trim().toLowerCase(Locale.ROOT)
+                : "default";
+        long metaVersion = metaDataService != null ? metaDataService.getCacheVersion() : 0L;
+        return LocalDate.now() + "|" + domain + "|" + intentType.name() + "|" + metaVersion + "|" + normQ;
+    }
+
+    private SemanticQueryDSL findCachedOrGoldenDsl(String question, DslCandidate candidate, String cacheKey) {
+        if (dslCacheEnabled && cacheKey != null) {
+            CachedDslEntry entry = dslCache.get(cacheKey);
+            if (entry != null && entry.expireAtMs() > System.currentTimeMillis()) {
+                try {
+                    SemanticQueryDSL parsed = JSON.parseObject(entry.dslJson(), SemanticQueryDSL.class);
+                    if (parsed != null) {
+                        return parsed;
+                    }
+                } catch (Exception ignored) {
+                    dslCache.remove(cacheKey);
+                }
+            }
+        }
+        if (candidate != null && candidate.getGoldenCases() != null && !candidate.getGoldenCases().isEmpty()) {
+            String normQ = normalizeQuestionKey(question);
+            for (DslGoldenCase gc : candidate.getGoldenCases()) {
+                if (gc == null || gc.getQuestion() == null || gc.getDslJson() == null) {
+                    continue;
+                }
+                if (normQ.equals(normalizeQuestionKey(gc.getQuestion()))) {
+                    try {
+                        SemanticQueryDSL parsed = JSON.parseObject(gc.getDslJson(), SemanticQueryDSL.class);
+                        if (parsed != null) {
+                            return parsed;
+                        }
+                    } catch (Exception ignored) {
+                        // Fall through to LLM generation on malformed golden case JSON
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static String normalizeQuestionKey(String question) {
+        if (question == null) {
+            return "";
+        }
+        String s = question.trim().replaceAll("\\s+", " ");
+        int end = s.length();
+        while (end > 0) {
+            char c = s.charAt(end - 1);
+            if (c == '?' || c == '？' || c == '。' || c == '！' || c == '!' || c == ' ') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return s.substring(0, end).toLowerCase(Locale.ROOT);
     }
 
     /**

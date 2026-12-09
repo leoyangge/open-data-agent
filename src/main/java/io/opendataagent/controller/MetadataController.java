@@ -130,6 +130,7 @@ public class MetadataController {
     @PostMapping(value = "/datasources/reload", produces = MediaType.APPLICATION_JSON_VALUE)
     public Map<String, Object> reloadDataSources() {
         int closed = dataSourceRouter.reload();
+        metaDataService.evictCache();
         return Map.of("ok", true, "reloadedPools", closed);
     }
 
@@ -137,6 +138,7 @@ public class MetadataController {
     public Map<String, Object> reindex(
             @RequestParam(name = "force", defaultValue = "false") boolean force) {
         Map<String, Integer> seeded = embeddingSeedService.reindex(force);
+        metaDataService.evictCache();
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", true);
         resp.put("force", force);
@@ -160,6 +162,7 @@ public class MetadataController {
                 body.get("dslJson"),
                 body.get("description"),
                 body.get("creator"));
+        metaDataService.evictCache();
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", true);
         resp.put("goldenCase", created);
@@ -203,6 +206,7 @@ public class MetadataController {
                 body.get("intent"),
                 body.get("description"),
                 body.get("reviewer"));
+        metaDataService.evictCache();
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("ok", true);
         resp.put("goldenCase", promoted);
@@ -238,9 +242,11 @@ public class MetadataController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     public MetadataBootstrapModels.BootstrapApplyResult applyBootstrapDraft(
             @RequestBody MetadataBootstrapModels.BootstrapApplyRequest request) {
-        return bootstrapService.applyDraft(
+        MetadataBootstrapModels.BootstrapApplyResult res = bootstrapService.applyDraft(
                 request != null ? request.getDraft() : null,
                 request != null && request.isReindex());
+        metaDataService.evictCache();
+        return res;
     }
 
     private List<String> buildSuggestedQuestions(

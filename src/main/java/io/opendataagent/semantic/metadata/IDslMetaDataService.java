@@ -64,4 +64,11 @@ public interface IDslMetaDataService {
     List<DslGoldenCase> getAllGoldenCases();
 
     List<DslGoldenCase> searchGoldenCasesByVector(String vectorStr, int limit);
+
+    default void evictCache() {
+    }
+
+    default long getCacheVersion() {
+        return 0L;
+    }
 }

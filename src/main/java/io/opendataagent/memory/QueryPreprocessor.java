@@ -94,6 +94,10 @@ public class QueryPreprocessor {
         if (sessionId == null || sessionId.isBlank()) {
             return trimmed;
         }
+        // Short-circuit standalone questions BEFORE touching Redis or PostgreSQL
+        if (rewriter != null && !rewriter.shouldRewrite(trimmed)) {
+            return trimmed;
+        }
         java.util.List<SemanticSessionSnapshot> history = store.getHistory(sessionId);
         if (history == null || history.isEmpty()) {
             // 无前序快照时改写器必然不改写，直接透传（也免去一次画像 PG 查询）
@@ -166,6 +170,14 @@ public class QueryPreprocessor {
             String sessionId, String userId, String domainCode,
             String rawQuestion, String effectiveQuestion,
             SemanticQueryDSL dsl, String answer, String turnType) {
+        rememberTurn(sessionId, userId, domainCode, rawQuestion, effectiveQuestion, dsl, answer, turnType, false);
+    }
+
+    public void rememberTurn(
+            String sessionId, String userId, String domainCode,
+            String rawQuestion, String effectiveQuestion,
+            SemanticQueryDSL dsl, String answer, String turnType,
+            boolean snapshotAlreadyPersisted) {
         if (sessionId == null || sessionId.isBlank()
                 || rawQuestion == null || rawQuestion.isBlank()) {
             return;
@@ -182,16 +194,15 @@ public class QueryPreprocessor {
                 ? rawQuestion
                 : effectiveQuestion;
 
-        SemanticSessionSnapshot turn = SemanticSessionSnapshot.builder()
-                .question(rawQuestion)
-                .effectiveQuestion(effQ)
-                .dsl(dsl)
-                .answer(truncatedAnswer)
-                .turnType(resolvedTurnType)
-                .timestamp(Instant.now())
-                .build();
-
-        if (dsl != null) {
+        if (dsl != null && !snapshotAlreadyPersisted) {
+            SemanticSessionSnapshot turn = SemanticSessionSnapshot.builder()
+                    .question(rawQuestion)
+                    .effectiveQuestion(effQ)
+                    .dsl(dsl)
+                    .answer(truncatedAnswer)
+                    .turnType(resolvedTurnType)
+                    .timestamp(Instant.now())
+                    .build();
             store.putSnapshot(sid, turn);
         }
         archiveWriter.writeAsync(

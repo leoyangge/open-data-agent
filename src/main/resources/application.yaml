@@ -83,6 +83,9 @@ a2a:
       smart-plan-rows-threshold: ${A2A_CONFIRM_SMART_ROWS_THRESHOLD:5000}
       smart-max-auto-joins: ${A2A_CONFIRM_SMART_MAX_JOINS:2}
       smart-detail-auto-limit: ${A2A_CONFIRM_SMART_DETAIL_LIMIT:50}
+    fast-path:
+      enabled: ${A2A_FAST_PATH_ENABLED:true}
+      llm-summary: ${A2A_FAST_PATH_LLM_SUMMARY:false}
 
 embedding:
   base-url: ${EMBEDDING_BASE_URL:http://localhost:8082}
@@ -127,10 +130,13 @@ mybatis-plus:
   mapper-locations: classpath:/mapper/**/*.xml
 
 dsl:
+  metadata:
+    cache-ttl-ms: ${DSL_METADATA_CACHE_TTL_MS:60000}
   translator:
     dialect: ${DSL_DIALECT:postgresql}
   pipeline:
     max-compile-attempts: ${DSL_PIPELINE_MAX_COMPILE_ATTEMPTS:3}
+    dsl-cache-enabled: ${DSL_PIPELINE_DSL_CACHE_ENABLED:true}
   review:
     llm-enabled: ${DSL_REVIEW_LLM_ENABLED:false}
   validator:
