@@ -12,6 +12,7 @@ import io.opendataagent.model.entity.dsl.DslSynonym;
 import io.opendataagent.semantic.bootstrap.MetadataBootstrapModels;
 import io.opendataagent.semantic.bootstrap.MetadataBootstrapService;
 import io.opendataagent.semantic.feedback.BadCaseService;
+import io.opendataagent.semantic.metadata.DslMetaDataServiceImpl;
 import io.opendataagent.semantic.metadata.IDslMetaDataService;
 import io.opendataagent.semantic.model.SemanticModelYamlModels;
 import io.opendataagent.semantic.model.SemanticModelYamlService;
@@ -122,6 +123,9 @@ public class MetadataController {
                         "entity", safe(f.getEntityCode())))
                 .toList());
         result.put("suggestedQuestions", buildSuggestedQuestions(entities, metrics, dimensions));
+        if (metaDataService instanceof DslMetaDataServiceImpl impl) {
+            result.put("cacheStats", impl.getCacheStats());
+        }
         return result;
     }
 

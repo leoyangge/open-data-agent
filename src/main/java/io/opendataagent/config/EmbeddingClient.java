@@ -1,5 +1,7 @@
 package io.opendataagent.config;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,7 +15,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,13 +43,11 @@ public class EmbeddingClient {
     private final boolean disabled;
 
     private volatile long circuitOpenUntilMs = 0L;
-    private final Map<String, CachedVector> vectorCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CachedVector> eldest) {
-                    return size() > VECTOR_CACHE_MAX_SIZE;
-                }
-            });
+    private final Cache<String, float[]> vectorCache = Caffeine.newBuilder()
+            .maximumSize(VECTOR_CACHE_MAX_SIZE)
+            .expireAfterWrite(Duration.ofMillis(VECTOR_CACHE_TTL_MS))
+            .recordStats()
+            .build();
 
     public EmbeddingClient(
             String baseUrl,
@@ -130,17 +129,17 @@ public class EmbeddingClient {
             throw new IllegalStateException("Embedding service is disabled");
         }
         String key = text == null ? "" : text.trim();
-        long now = System.currentTimeMillis();
-        CachedVector cached = vectorCache.get(key);
-        if (cached != null && cached.expireAtMs > now) {
-            return cached.vector;
+        float[] cached = vectorCache.getIfPresent(key);
+        if (cached != null) {
+            return cached;
         }
+        long now = System.currentTimeMillis();
         if (now < circuitOpenUntilMs) {
             throw new RuntimeException("Embedding service circuit open (cooldown active)");
         }
         try {
             float[] vec = fetchEmbedding(key);
-            vectorCache.put(key, new CachedVector(vec, now + VECTOR_CACHE_TTL_MS));
+            vectorCache.put(key, vec);
             return vec;
         } catch (RuntimeException e) {
             circuitOpenUntilMs = System.currentTimeMillis() + CIRCUIT_OPEN_MS;
@@ -170,9 +169,9 @@ public class EmbeddingClient {
 
         for (int i = 0; i < texts.size(); i++) {
             String key = texts.get(i) == null ? "" : texts.get(i).trim();
-            CachedVector cached = vectorCache.get(key);
-            if (cached != null && cached.expireAtMs > now) {
-                results[i] = cached.vector;
+            float[] cached = vectorCache.getIfPresent(key);
+            if (cached != null) {
+                results[i] = cached;
             } else {
                 missIndices.add(i);
                 missTexts.add(key);
@@ -189,11 +188,10 @@ public class EmbeddingClient {
                     throw new RuntimeException("Embedding batch size mismatch: expected "
                             + missTexts.size() + ", got " + fetched.size());
                 }
-                long expireAt = System.currentTimeMillis() + VECTOR_CACHE_TTL_MS;
                 for (int i = 0; i < missTexts.size(); i++) {
                     float[] vec = fetched.get(i);
                     results[missIndices.get(i)] = vec;
-                    vectorCache.put(missTexts.get(i), new CachedVector(vec, expireAt));
+                    vectorCache.put(missTexts.get(i), vec);
                 }
             } catch (RuntimeException e) {
                 circuitOpenUntilMs = System.currentTimeMillis() + CIRCUIT_OPEN_MS;
@@ -277,8 +275,5 @@ public class EmbeddingClient {
         }
         sb.append(']');
         return sb.toString();
-    }
-
-    private record CachedVector(float[] vector, long expireAtMs) {
     }
 }

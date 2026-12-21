@@ -53,6 +53,12 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
+        <!-- Local L1 Cache (Caffeine: W-TinyLFU, lock-free reads, async refresh) -->
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+
         <!-- Redis Short-Term Session Memory -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

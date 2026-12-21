@@ -1,5 +1,7 @@
 package io.opendataagent.tools;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.RerankClient;
 import io.opendataagent.model.dto.dsl.DslCandidate;
@@ -18,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -44,15 +47,15 @@ public class DslRetriever {
     private final EmbeddingClient embeddingClient;
     private final RerankClient rerankClient;
 
-    private final Map<String, CachedCandidate> candidateCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CachedCandidate> eldest) {
-                    return size() > CANDIDATE_CACHE_MAX_SIZE;
-                }
-            });
-    private final Object lexicalIndexLock = new Object();
-    private volatile LexicalIndex lexicalIndex;
+    private final Cache<String, DslCandidate> candidateCache = Caffeine.newBuilder()
+            .maximumSize(CANDIDATE_CACHE_MAX_SIZE)
+            .expireAfterWrite(Duration.ofMillis(CANDIDATE_CACHE_TTL_MS))
+            .recordStats()
+            .build();
+    private final Cache<String, LexicalIndex> domainLexicalIndexes = Caffeine.newBuilder()
+            .maximumSize(64)
+            .recordStats()
+            .build();
 
     @Value("${dsl.retriever.recall-top-n:15}")
     private int recallTopN = 15;
@@ -79,19 +82,19 @@ public class DslRetriever {
     public DslCandidate retrieve(String question, String domainCode) {
         String cacheKey = buildCandidateCacheKey(question, domainCode);
         if (cacheKey != null) {
-            CachedCandidate hit = candidateCache.get(cacheKey);
-            if (hit != null && hit.expireAtMs() > System.currentTimeMillis()) {
+            DslCandidate hit = candidateCache.getIfPresent(cacheKey);
+            if (hit != null) {
                 log.debug("━━━ DSL Retriever 命中缓存 (domain={}) ━━━", domainCode);
-                return hit.candidate();
+                return hit;
             }
         }
         log.info("━━━ DSL Retriever 启动 (domain={}) ━━━", domainCode);
 
         LexicalIndex index = (domainCode != null && !domainCode.isBlank())
-                ? getOrBuildLexicalIndex()
+                ? getOrBuildLexicalIndex(domainCode)
                 : null;
         final Set<String> allowedDomainEntities = index != null
-                ? resolveAllowedDomainEntities(domainCode, index.allEntities())
+                ? index.allowedDomainEntities()
                 : null;
 
         List<String> vectorMetricCodes = new ArrayList<>();
@@ -144,7 +147,7 @@ public class DslRetriever {
 
         // Always run lexical + enum-value recall and fuse with vector results via RRF
         LexicalRecallResult lexical = performLexicalRecall(
-                question, !vectorSucceeded, index != null ? index : getOrBuildLexicalIndex());
+                question, !vectorSucceeded, index != null ? index : getOrBuildLexicalIndex(domainCode));
 
         List<DslSynonym> hitSynonyms = mergeSynonyms(lexical.synonyms(), vectorSynonyms);
         Set<String> exactMetricBoosts = new LinkedHashSet<>(lexical.exactMetricCodes());
@@ -285,7 +288,7 @@ public class DslRetriever {
         candidate.setGoldenCases(List.copyOf(hitGoldenCases));
 
         if (cacheKey != null) {
-            candidateCache.put(cacheKey, new CachedCandidate(candidate, System.currentTimeMillis() + CANDIDATE_CACHE_TTL_MS));
+            candidateCache.put(cacheKey, candidate);
         }
 
         log.info("━━━ DSL Retriever 完成: metrics={}, dimensions={}, entities={}, namedFilters={}, goldenCases={} ━━━",
@@ -300,9 +303,6 @@ public class DslRetriever {
         }
         String dom = (domainCode == null || domainCode.isBlank()) ? "default" : domainCode.trim().toLowerCase(Locale.ROOT);
         return metaDataService.getCacheVersion() + "|" + dom + "|" + question.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private record CachedCandidate(DslCandidate candidate, long expireAtMs) {
     }
 
     private Set<String> resolveAllowedDomainEntities(String domainCode, List<DslEntity> all) {
@@ -378,6 +378,7 @@ public class DslRetriever {
 
     private record LexicalIndex(
             long cacheVersion,
+            Set<String> allowedDomainEntities,
             List<IndexedSynonym> synonyms,
             List<IndexedEntry<String>> metrics,
             List<IndexedEntry<String>> dimensions,
@@ -388,57 +389,71 @@ public class DslRetriever {
             List<IndexedEntry<DslGoldenCase>> goldenCases) {
     }
 
-    private LexicalIndex getOrBuildLexicalIndex() {
+    private LexicalIndex getOrBuildLexicalIndex(String domainCode) {
         long version = metaDataService.getCacheVersion();
-        LexicalIndex current = this.lexicalIndex;
-        if (current != null && current.cacheVersion() == version) {
-            return current;
-        }
-        synchronized (lexicalIndexLock) {
-            current = this.lexicalIndex;
-            if (current != null && current.cacheVersion() == version) {
-                return current;
-            }
-            LexicalIndex rebuilt = buildLexicalIndex(version);
-            this.lexicalIndex = rebuilt;
-            return rebuilt;
-        }
+        String normalizedDomain = (domainCode == null || domainCode.isBlank())
+                ? "*"
+                : domainCode.trim().toLowerCase(Locale.ROOT);
+        String indexKey = version + "|" + normalizedDomain;
+        return domainLexicalIndexes.get(indexKey,
+                k -> buildLexicalIndex(version, "*".equals(normalizedDomain) ? null : domainCode.trim()));
     }
 
-    private LexicalIndex buildLexicalIndex(long version) {
-        List<IndexedSynonym> indexedSynonyms = new ArrayList<>();
-        for (DslSynonym s : safeList(metaDataService.getAllSynonyms())) {
-            if (s != null && s.getSynonymText() != null && !s.getSynonymText().isBlank()) {
-                indexedSynonyms.add(new IndexedSynonym(s.getSynonymText().toLowerCase(Locale.ROOT), s));
+    private LexicalIndex buildLexicalIndex(long version, String domainCode) {
+        List<DslEntity> allEntities = List.copyOf(safeList(metaDataService.getAllEntities()));
+        Set<String> allowedEntities = resolveAllowedDomainEntities(domainCode, allEntities);
+
+        List<IndexedEntry<String>> indexedEntities = new ArrayList<>();
+        for (DslEntity e : allEntities) {
+            if (e == null || e.getEntityCode() == null) {
+                continue;
             }
+            if (allowedEntities != null && !allowedEntities.contains(e.getEntityCode())) {
+                continue;
+            }
+            indexedEntities.add(indexEntry(
+                    e.getEntityCode(), e.getEntityName(), e.getEntityCode(),
+                    e.getEntityName(), e.getEntityCode(), e.getDescription()));
         }
 
         List<IndexedEntry<String>> indexedMetrics = new ArrayList<>();
+        Set<String> domainMetricCodes = new HashSet<>();
         for (DslMetric m : safeList(metaDataService.getAllMetrics())) {
             if (m == null || m.getMetricCode() == null) {
                 continue;
             }
+            if (allowedEntities != null
+                    && (m.getEntityCode() == null || !allowedEntities.contains(m.getEntityCode()))) {
+                continue;
+            }
+            domainMetricCodes.add(m.getMetricCode());
             indexedMetrics.add(indexEntry(
                     m.getMetricCode(), m.getMetricName(), m.getMetricCode(),
                     m.getMetricName(), m.getMetricCode(), m.getDescription()));
         }
 
         List<DslDimension> allDimensions = safeList(metaDataService.getAllDimensions());
-        List<String> allDimCodes = new ArrayList<>(allDimensions.size());
+        List<String> scopedDimCodes = new ArrayList<>(allDimensions.size());
+        Set<String> domainDimCodes = new HashSet<>();
         List<IndexedEntry<String>> indexedDimensions = new ArrayList<>(allDimensions.size());
         for (DslDimension d : allDimensions) {
             if (d == null || d.getDimensionCode() == null) {
                 continue;
             }
-            allDimCodes.add(d.getDimensionCode());
+            if (allowedEntities != null
+                    && (d.getEntityCode() == null || !allowedEntities.contains(d.getEntityCode()))) {
+                continue;
+            }
+            scopedDimCodes.add(d.getDimensionCode());
+            domainDimCodes.add(d.getDimensionCode());
             indexedDimensions.add(indexEntry(
                     d.getDimensionCode(), d.getDimensionName(), d.getDimensionCode(),
                     d.getDimensionName(), d.getDimensionCode(), d.getDescription()));
         }
 
         List<IndexedDimValue> indexedDimValues = new ArrayList<>();
-        if (!allDimCodes.isEmpty()) {
-            for (DslDimensionValue dv : safeList(metaDataService.getDimensionValuesByCodes(allDimCodes))) {
+        if (!scopedDimCodes.isEmpty()) {
+            for (DslDimensionValue dv : safeList(metaDataService.getDimensionValuesByCodes(scopedDimCodes))) {
                 if (dv == null || dv.getDimensionCode() == null) {
                     continue;
                 }
@@ -453,21 +468,34 @@ public class DslRetriever {
             }
         }
 
-        List<DslEntity> allEntities = List.copyOf(safeList(metaDataService.getAllEntities()));
-        List<IndexedEntry<String>> indexedEntities = new ArrayList<>(allEntities.size());
-        for (DslEntity e : allEntities) {
-            if (e == null || e.getEntityCode() == null) {
+        List<IndexedSynonym> indexedSynonyms = new ArrayList<>();
+        for (DslSynonym s : safeList(metaDataService.getAllSynonyms())) {
+            if (s == null || s.getSynonymText() == null || s.getSynonymText().isBlank()) {
                 continue;
             }
-            indexedEntities.add(indexEntry(
-                    e.getEntityCode(), e.getEntityName(), e.getEntityCode(),
-                    e.getEntityName(), e.getEntityCode(), e.getDescription()));
+            if (allowedEntities != null && s.getObjectType() != null && s.getObjectCode() != null) {
+                String objType = s.getObjectType().trim().toUpperCase(Locale.ROOT);
+                boolean inDomain = switch (objType) {
+                    case "METRIC" -> domainMetricCodes.contains(s.getObjectCode());
+                    case "DIMENSION" -> domainDimCodes.contains(s.getObjectCode());
+                    case "ENTITY" -> allowedEntities.contains(s.getObjectCode());
+                    default -> true;
+                };
+                if (!inDomain) {
+                    continue;
+                }
+            }
+            indexedSynonyms.add(new IndexedSynonym(s.getSynonymText().toLowerCase(Locale.ROOT), s));
         }
 
         List<IndexedEntry<DslFilter>> indexedNamedFilters = new ArrayList<>();
         if (namedFilterTopK > 0) {
             for (DslFilter f : safeList(metaDataService.getAllNamedFilters())) {
                 if (f == null || f.getFilterCode() == null || f.getExpression() == null) {
+                    continue;
+                }
+                if (allowedEntities != null && f.getEntityCode() != null
+                        && !allowedEntities.contains(f.getEntityCode())) {
                     continue;
                 }
                 indexedNamedFilters.add(indexEntry(
@@ -490,6 +518,7 @@ public class DslRetriever {
 
         return new LexicalIndex(
                 version,
+                allowedEntities == null ? null : Set.copyOf(allowedEntities),
                 List.copyOf(indexedSynonyms),
                 List.copyOf(indexedMetrics),
                 List.copyOf(indexedDimensions),

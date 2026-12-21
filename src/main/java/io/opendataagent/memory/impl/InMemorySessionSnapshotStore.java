@@ -1,5 +1,7 @@
 package io.opendataagent.memory.impl;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.memory.SessionSnapshotStore;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
@@ -9,10 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -27,16 +26,15 @@ public class InMemorySessionSnapshotStore implements SessionSnapshotStore {
     private static final int MAX_SESSIONS = 1024;
 
     private final MemoryProperties memoryProperties;
-    private final Map<String, SnapshotEntry> snapshots = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, SnapshotEntry> eldest) {
-                    return size() > MAX_SESSIONS;
-                }
-            });
+    private final Cache<String, List<SemanticSessionSnapshot>> snapshots;
 
     public InMemorySessionSnapshotStore(MemoryProperties memoryProperties) {
         this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
+        this.snapshots = Caffeine.newBuilder()
+                .maximumSize(MAX_SESSIONS)
+                .expireAfterWrite(resolveSessionTtl(this.memoryProperties))
+                .recordStats()
+                .build();
     }
 
     @Override
@@ -50,16 +48,8 @@ public class InMemorySessionSnapshotStore implements SessionSnapshotStore {
         if (sessionId == null || sessionId.isBlank()) {
             return List.of();
         }
-        String sid = sessionId.trim();
-        SnapshotEntry entry = snapshots.get(sid);
-        if (entry == null) {
-            return List.of();
-        }
-        if (entry.isExpired()) {
-            snapshots.remove(sid);
-            return List.of();
-        }
-        return List.copyOf(entry.history());
+        List<SemanticSessionSnapshot> history = snapshots.getIfPresent(sessionId.trim());
+        return history == null ? List.of() : history;
     }
 
     @Override
@@ -68,21 +58,23 @@ public class InMemorySessionSnapshotStore implements SessionSnapshotStore {
             return;
         }
         String sid = sessionId.trim();
-        synchronized (snapshots) {
-            List<SemanticSessionSnapshot> history = new ArrayList<>(getHistory(sid));
+        int maxTurns = resolveMaxTurns();
+        List<SemanticSessionSnapshot> updated = snapshots.asMap().compute(sid, (k, existing) -> {
+            List<SemanticSessionSnapshot> history = existing == null
+                    ? new ArrayList<>()
+                    : new ArrayList<>(existing);
             if (!history.isEmpty() && isSameTurn(history.get(history.size() - 1), snapshot)) {
                 history.set(history.size() - 1, snapshot);
             } else {
                 history.add(snapshot);
             }
-            int maxTurns = resolveMaxTurns();
             if (history.size() > maxTurns) {
                 history = new ArrayList<>(history.subList(history.size() - maxTurns, history.size()));
             }
-            snapshots.put(sid, new SnapshotEntry(List.copyOf(history), expireAtMs()));
-            log.debug("[MemoryStore] 快照栈写入内存 sessionId={}, size={}, question={}",
-                    sid, history.size(), snapshot.getQuestion());
-        }
+            return List.copyOf(history);
+        });
+        log.debug("[MemoryStore] 快照栈写入 Caffeine 内存 sessionId={}, size={}, question={}",
+                sid, updated != null ? updated.size() : 0, snapshot.getQuestion());
     }
 
     @Override
@@ -90,7 +82,7 @@ public class InMemorySessionSnapshotStore implements SessionSnapshotStore {
         if (sessionId == null || sessionId.isBlank()) {
             return;
         }
-        snapshots.remove(sessionId.trim());
+        snapshots.invalidate(sessionId.trim());
     }
 
     private static boolean isSameTurn(SemanticSessionSnapshot prev, SemanticSessionSnapshot next) {
@@ -106,17 +98,8 @@ public class InMemorySessionSnapshotStore implements SessionSnapshotStore {
         return configured > 0 ? Math.min(configured, 10) : 3;
     }
 
-    private long expireAtMs() {
-        Duration ttl = memoryProperties.getSessionTtl();
-        long ttlMs = (ttl == null || ttl.isZero() || ttl.isNegative())
-                ? Duration.ofHours(24).toMillis()
-                : ttl.toMillis();
-        return System.currentTimeMillis() + ttlMs;
-    }
-
-    private record SnapshotEntry(List<SemanticSessionSnapshot> history, long expireAtMs) {
-        boolean isExpired() {
-            return System.currentTimeMillis() > expireAtMs;
-        }
+    private static Duration resolveSessionTtl(MemoryProperties props) {
+        Duration ttl = props.getSessionTtl();
+        return (ttl == null || ttl.isZero() || ttl.isNegative()) ? Duration.ofHours(24) : ttl;
     }
 }

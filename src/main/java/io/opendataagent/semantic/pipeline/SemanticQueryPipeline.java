@@ -1,6 +1,8 @@
 package io.opendataagent.semantic.pipeline;
 
 import com.alibaba.fastjson2.JSON;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.opendataagent.config.DataAgentConfirmProperties;
 import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.config.BusinessDataSourceRouter;
@@ -31,10 +33,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -69,13 +70,11 @@ public class SemanticQueryPipeline {
     private final QueryClarificationService clarificationService;
     private final IDslMetaDataService metaDataService;
 
-    private final Map<String, CachedDslEntry> dslCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CachedDslEntry> eldest) {
-                    return size() > DSL_CACHE_MAX_SIZE;
-                }
-            });
+    private final Cache<String, String> dslCache = Caffeine.newBuilder()
+            .maximumSize(DSL_CACHE_MAX_SIZE)
+            .expireAfterWrite(Duration.ofMillis(DSL_CACHE_TTL_MS))
+            .recordStats()
+            .build();
 
     @Value("${dsl.pipeline.max-compile-attempts:3}")
     private int maxCompileAttempts = 3;
@@ -161,11 +160,12 @@ public class SemanticQueryPipeline {
     }
 
     public void clearDslCache() {
-        dslCache.clear();
+        dslCache.invalidateAll();
     }
 
     public int getDslCacheSize() {
-        return dslCache.size();
+        dslCache.cleanUp();
+        return (int) dslCache.estimatedSize();
     }
 
     public int getDbMaxRows() {
@@ -285,9 +285,8 @@ public class SemanticQueryPipeline {
             SingleCompileResult fastResult = compileCandidateDsl(
                     question, intentType, fastDsl, candidate, session, 0);
             if (fastResult.plan() != null) {
-                if (dslCacheEnabled && dslCacheKey != null) {
-                    dslCache.put(dslCacheKey, new CachedDslEntry(fastResult.dslJson(),
-                            System.currentTimeMillis() + DSL_CACHE_TTL_MS));
+                if (dslCacheEnabled && dslCacheKey != null && fastResult.dslJson() != null) {
+                    dslCache.put(dslCacheKey, fastResult.dslJson());
                 }
                 log.info("[Pipeline] 0-LLM 命中缓存/GoldenCase planId={}, datasource={}, cost={}, rows={}",
                         fastResult.plan().getPlanId(), fastResult.plan().getDatasourceCode(),
@@ -295,7 +294,7 @@ public class SemanticQueryPipeline {
                 return CompileOutcome.ok(fastResult.plan(), List.of());
             }
             if (dslCacheKey != null) {
-                dslCache.remove(dslCacheKey);
+                dslCache.invalidate(dslCacheKey);
             }
             if (fastResult.nonRetryable()) {
                 return CompileOutcome.fail(fastResult.failureStage(), fastResult.failureReason(), List.of());
@@ -326,8 +325,7 @@ public class SemanticQueryPipeline {
                     question, intentType, dsl, candidate, session, attempt);
             if (res.plan() != null) {
                 if (dslCacheEnabled && dslCacheKey != null && res.dslJson() != null) {
-                    dslCache.put(dslCacheKey, new CachedDslEntry(res.dslJson(),
-                            System.currentTimeMillis() + DSL_CACHE_TTL_MS));
+                    dslCache.put(dslCacheKey, res.dslJson());
                 }
                 log.info("[Pipeline] 编译成功 planId={}, attempts={}, datasource={}, explainCost={}, explainRows={}",
                         res.plan().getPlanId(), attempt, res.plan().getDatasourceCode(),
@@ -358,9 +356,6 @@ public class SemanticQueryPipeline {
             String failureReason,
             boolean recordBadCase,
             boolean nonRetryable) {
-    }
-
-    private record CachedDslEntry(String dslJson, long expireAtMs) {
     }
 
     private SingleCompileResult compileCandidateDsl(
@@ -477,15 +472,15 @@ public class SemanticQueryPipeline {
 
     private SemanticQueryDSL findCachedOrGoldenDsl(String question, DslCandidate candidate, String cacheKey) {
         if (dslCacheEnabled && cacheKey != null) {
-            CachedDslEntry entry = dslCache.get(cacheKey);
-            if (entry != null && entry.expireAtMs() > System.currentTimeMillis()) {
+            String cachedJson = dslCache.getIfPresent(cacheKey);
+            if (cachedJson != null) {
                 try {
-                    SemanticQueryDSL parsed = JSON.parseObject(entry.dslJson(), SemanticQueryDSL.class);
+                    SemanticQueryDSL parsed = JSON.parseObject(cachedJson, SemanticQueryDSL.class);
                     if (parsed != null) {
                         return parsed;
                     }
                 } catch (Exception ignored) {
-                    dslCache.remove(cacheKey);
+                    dslCache.invalidate(cacheKey);
                 }
             }
         }

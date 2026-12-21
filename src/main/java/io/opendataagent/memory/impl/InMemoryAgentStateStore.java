@@ -1,6 +1,8 @@
 package io.opendataagent.memory.impl;
 
 import com.alibaba.fastjson2.JSON;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.state.AgentState;
@@ -18,10 +20,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -44,21 +43,8 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
     private final MemorySummaryJob summaryJob;
     private final UserKeyResolver userKeyResolver;
 
-    private final Map<String, CacheEntry> stateStore = Collections.synchronizedMap(
-            new LinkedHashMap<>(128, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
-                    return size() > MAX_ENTRIES;
-                }
-            });
-
-    private final Map<String, CacheEntry> listStore = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
-                    return size() > MAX_ENTRIES;
-                }
-            });
+    private final Cache<String, String> stateStore;
+    private final Cache<String, String> listStore;
 
     public InMemoryAgentStateStore(MemoryProperties memoryProperties) {
         this(memoryProperties, null, new UserKeyResolver());
@@ -72,7 +58,18 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
         this.memoryProperties = memoryProperties != null ? memoryProperties : new MemoryProperties();
         this.summaryJob = summaryJob;
         this.userKeyResolver = userKeyResolver != null ? userKeyResolver : new UserKeyResolver();
-        log.info("[MemoryStateStore] Active backend: in-memory (standalone zero-Redis mode)");
+        Duration ttl = resolveSessionTtl(this.memoryProperties);
+        this.stateStore = Caffeine.newBuilder()
+                .maximumSize(MAX_ENTRIES)
+                .expireAfterWrite(ttl)
+                .recordStats()
+                .build();
+        this.listStore = Caffeine.newBuilder()
+                .maximumSize(MAX_ENTRIES)
+                .expireAfterWrite(ttl)
+                .recordStats()
+                .build();
+        log.info("[MemoryStateStore] Active backend: in-memory Caffeine (standalone zero-Redis mode, ttl={})", ttl);
     }
 
     @Override
@@ -96,7 +93,7 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
 
         try {
             String json = JsonUtils.getJsonCodec().toJson(state);
-            stateStore.put(composeKey(sid, key), new CacheEntry(json, expireAtMs()));
+            stateStore.put(composeKey(sid, key), json);
         } catch (Exception e) {
             log.warn("[InMemoryStateStore] 保存状态失败: sessionId={}, stateKey={}, error={}",
                     sid, key, e.getMessage());
@@ -119,7 +116,7 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
                     serializedItems.add(JsonUtils.getJsonCodec().toJson(item));
                 }
             }
-            listStore.put(composeKey(sid, key), new CacheEntry(JSON.toJSONString(serializedItems), expireAtMs()));
+            listStore.put(composeKey(sid, key), JSON.toJSONString(serializedItems));
         } catch (Exception e) {
             log.warn("[InMemoryStateStore] 保存列表状态失败: sessionId={}, stateKey={}, error={}",
                     sid, key, e.getMessage());
@@ -137,15 +134,12 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
         String sid = sessionId.trim();
         String key = stateKey.trim();
         String composed = composeKey(sid, key);
-        CacheEntry entry = stateStore.get(composed);
-        if (entry == null || entry.isExpired()) {
-            if (entry != null) {
-                stateStore.remove(composed);
-            }
+        String json = stateStore.getIfPresent(composed);
+        if (json == null) {
             return Optional.empty();
         }
         try {
-            return Optional.ofNullable(JsonUtils.getJsonCodec().fromJson(entry.json(), type));
+            return Optional.ofNullable(JsonUtils.getJsonCodec().fromJson(json, type));
         } catch (Exception e) {
             log.warn("[InMemoryStateStore] 读取状态失败: sessionId={}, stateKey={}, error={}",
                     sid, key, e.getMessage());
@@ -164,15 +158,12 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
         String sid = sessionId.trim();
         String key = stateKey.trim();
         String composed = composeKey(sid, key);
-        CacheEntry entry = listStore.get(composed);
-        if (entry == null || entry.isExpired()) {
-            if (entry != null) {
-                listStore.remove(composed);
-            }
+        String json = listStore.getIfPresent(composed);
+        if (json == null) {
             return List.of();
         }
         try {
-            List<String> items = JSON.parseArray(entry.json(), String.class);
+            List<String> items = JSON.parseArray(json, String.class);
             if (items == null || items.isEmpty()) {
                 return List.of();
             }
@@ -210,8 +201,8 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
             return;
         }
         String composed = composeKey(sessionId.trim(), stateKey.trim());
-        stateStore.remove(composed);
-        listStore.remove(composed);
+        stateStore.invalidate(composed);
+        listStore.invalidate(composed);
     }
 
     @Override
@@ -241,15 +232,7 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
             return false;
         }
         String composed = composeKey(sessionId.trim(), stateKey);
-        CacheEntry entry = stateStore.get(composed);
-        if (entry == null) {
-            return false;
-        }
-        if (entry.isExpired()) {
-            stateStore.remove(composed);
-            return false;
-        }
-        return true;
+        return stateStore.getIfPresent(composed) != null;
     }
 
     private void evictOverflowMessagesIfNeeded(String userId, String sessionId, AgentState agentState) {
@@ -313,18 +296,9 @@ public class InMemoryAgentStateStore implements ManagedAgentStateStore {
         return sessionId + "|" + stateKey;
     }
 
-    private long expireAtMs() {
-        Duration ttl = memoryProperties.getSessionTtl();
-        long ttlMs = (ttl == null || ttl.isZero() || ttl.isNegative())
-                ? Duration.ofHours(24).toMillis()
-                : ttl.toMillis();
-        return System.currentTimeMillis() + ttlMs;
-    }
-
-    private record CacheEntry(String json, long expireAtMs) {
-        boolean isExpired() {
-            return System.currentTimeMillis() > expireAtMs;
-        }
+    private static Duration resolveSessionTtl(MemoryProperties props) {
+        Duration ttl = props.getSessionTtl();
+        return (ttl == null || ttl.isZero() || ttl.isNegative()) ? Duration.ofHours(24) : ttl;
     }
 
     private final class NamespacedView implements AgentStateStore {

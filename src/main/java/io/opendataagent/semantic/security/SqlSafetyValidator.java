@@ -1,5 +1,7 @@
 package io.opendataagent.semantic.security;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import net.sf.jsqlparser.expression.AnalyticExpression;
 import net.sf.jsqlparser.expression.Expression;
@@ -78,16 +80,13 @@ public class SqlSafetyValidator {
             "pg_catalog", "information_schema", "data_agent", "pg_toast"
     );
 
-    private static final int VERIFIED_CACHE_MAX_SIZE = 256;
+    private static final int VERIFIED_CACHE_MAX_SIZE = 512;
 
     private final Set<String> allowedFunctions;
-    private final Map<String, Boolean> verifiedSqlCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > VERIFIED_CACHE_MAX_SIZE;
-                }
-            });
+    private final Cache<String, Boolean> verifiedSqlCache = Caffeine.newBuilder()
+            .maximumSize(VERIFIED_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
 
     public SqlSafetyValidator() {
         this.allowedFunctions = new HashSet<>(DEFAULT_ALLOWED_FUNCTIONS);
@@ -104,7 +103,7 @@ public class SqlSafetyValidator {
                 this.allowedFunctions.add(norm);
             }
         }
-        verifiedSqlCache.clear();
+        verifiedSqlCache.invalidateAll();
     }
 
     /**
@@ -138,7 +137,7 @@ public class SqlSafetyValidator {
 
         Set<String> allowedPhysicalTables = extractAllowedTables(enriched);
         String cacheKey = buildVerifiedCacheKey(trimmed, allowedPhysicalTables);
-        if (Boolean.TRUE.equals(verifiedSqlCache.get(cacheKey))) {
+        if (Boolean.TRUE.equals(verifiedSqlCache.getIfPresent(cacheKey))) {
             return trimmed;
         }
 

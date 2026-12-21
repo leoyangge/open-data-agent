@@ -2,6 +2,9 @@ package io.opendataagent.semantic.metadata;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import io.opendataagent.mapper.dsl.*;
 import io.opendataagent.model.entity.dsl.*;
 import jakarta.annotation.PreDestroy;
@@ -18,14 +21,25 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Semantic metadata service with an in-memory TTL catalog cache to eliminate per-request
- * N+1 PostgreSQL metadata round-trips while supporting explicit local and cross-node
- * Redis Pub/Sub cache invalidation ({@value #METADATA_EVICT_CHANNEL}).
+ * Semantic metadata service backed by tiered Caffeine L1 caches with non-blocking
+ * Stale-While-Revalidate (SWR) background refresh and per-entity/per-dimension lazy loading.
+ * <ul>
+ *   <li><b>Hot catalog cache</b>: immutable list + code-index snapshots for entities, metrics,
+ *       dimensions, relations, named filters, synonyms, golden cases, and datasources — refreshed
+ *       asynchronously on a virtual thread after {@code cacheTtlMs} without blocking readers.</li>
+ *   <li><b>Warm lazy caches</b>: per-{@code entityCode} attributes, per-{@code dimensionCode}
+ *       enum values, per-{@code metricCode} metric-dimension rules, and per-{@code entityCode}
+ *       system/RLS filters — avoiding full-table attribute loads when onboarding hundreds of tables.</li>
+ *   <li><b>Immediate invalidation</b>: explicit {@link #evictCache()} synchronously clears all local
+ *       caches, notifies local listeners, and optionally broadcasts over Redis Pub/Sub.</li>
+ * </ul>
  */
 @Slf4j
 @Service
@@ -33,7 +47,10 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
     public static final String METADATA_EVICT_CHANNEL = "data-agent:metadata:evict";
 
+    private static final int CATALOG_CACHE_MAX_SIZE = 512;
+    private static final int WARM_CACHE_MAX_SIZE = 2048;
     private static final Object NULL_SENTINEL = new Object();
+    private static final ExecutorService REFRESH_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final DslDataSourceMapper dslDataSourceMapper;
     private final DslEntityMapper dslEntityMapper;
@@ -54,10 +71,32 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     private final List<Runnable> evictListeners = new CopyOnWriteArrayList<>();
 
     @Value("${dsl.metadata.cache-ttl-ms:60000}")
-    private long cacheTtlMs = 60_000L;
+    private volatile long cacheTtlMs = 60_000L;
 
     private final AtomicLong cacheVersion = new AtomicLong(1L);
-    private volatile CacheState state = new CacheState(0L);
+    private final AtomicLong evictGeneration = new AtomicLong(1L);
+    private final Set<String> inFlightRefresh = ConcurrentHashMap.newKeySet();
+
+    private final Cache<String, TimedEntry> catalogCache = Caffeine.newBuilder()
+            .maximumSize(CATALOG_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
+    private final Cache<String, TimedEntry> attributeCache = Caffeine.newBuilder()
+            .maximumSize(WARM_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
+    private final Cache<String, TimedEntry> dimensionValueCache = Caffeine.newBuilder()
+            .maximumSize(WARM_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
+    private final Cache<String, TimedEntry> metricDimensionCache = Caffeine.newBuilder()
+            .maximumSize(WARM_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
+    private final Cache<String, TimedEntry> entityFilterCache = Caffeine.newBuilder()
+            .maximumSize(WARM_CACHE_MAX_SIZE)
+            .recordStats()
+            .build();
 
     public DslMetaDataServiceImpl(
             DslDataSourceMapper dslDataSourceMapper,
@@ -166,11 +205,17 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
     }
 
     /**
-     * Evicts only this node's in-memory metadata cache and triggers local eviction listeners.
+     * Evicts only this node's in-memory Caffeine metadata caches and triggers local eviction listeners.
      */
     public void evictLocalCache() {
+        evictGeneration.incrementAndGet();
         cacheVersion.incrementAndGet();
-        state = new CacheState(0L);
+        catalogCache.invalidateAll();
+        attributeCache.invalidateAll();
+        dimensionValueCache.invalidateAll();
+        metricDimensionCache.invalidateAll();
+        entityFilterCache.invalidateAll();
+        inFlightRefresh.clear();
         for (Runnable listener : evictListeners) {
             try {
                 listener.run();
@@ -220,75 +265,119 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
     @Override
     public long getCacheVersion() {
-        ensureFreshState();
         return cacheVersion.get();
     }
 
-    private CacheState ensureFreshState() {
-        long ttl = cacheTtlMs;
-        if (ttl <= 0L) {
-            return null;
-        }
-        long now = System.currentTimeMillis();
-        CacheState current = state;
-        if (current.expireAtMs > now) {
-            return current;
-        }
-        synchronized (this) {
-            current = state;
-            if (current.expireAtMs > now) {
-                return current;
-            }
-            cacheVersion.incrementAndGet();
-            CacheState fresh = new CacheState(now + ttl);
-            state = fresh;
-            return fresh;
-        }
+    /**
+     * Returns live Caffeine cache statistics across hot and warm metadata tiers for observability.
+     */
+    public Map<String, Object> getCacheStats() {
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("cacheVersion", cacheVersion.get());
+        stats.put("ttlMs", cacheTtlMs);
+        stats.put("catalog", formatStats(catalogCache));
+        stats.put("attributes", formatStats(attributeCache));
+        stats.put("dimensionValues", formatStats(dimensionValueCache));
+        stats.put("metricDimensions", formatStats(metricDimensionCache));
+        stats.put("entityFilters", formatStats(entityFilterCache));
+        return stats;
+    }
+
+    private static Map<String, Object> formatStats(Cache<?, ?> cache) {
+        CacheStats s = cache.stats();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("estimatedSize", cache.estimatedSize());
+        m.put("hitCount", s.hitCount());
+        m.put("missCount", s.missCount());
+        m.put("hitRate", Math.round(s.hitRate() * 10000.0) / 10000.0);
+        m.put("evictionCount", s.evictionCount());
+        return m;
     }
 
     @SuppressWarnings("unchecked")
-    private <T> T cached(CacheState cs, String key, Supplier<T> loader) {
-        if (cs == null) {
+    private <T> T cached(
+            Cache<String, TimedEntry> cache,
+            String refreshKey,
+            String key,
+            Supplier<T> loader,
+            boolean bumpVersionOnRefresh) {
+        long ttl = cacheTtlMs;
+        if (ttl <= 0L) {
             return loader.get();
         }
-        Object existing = cs.entries.get(key);
-        if (existing != null) {
-            return existing == NULL_SENTINEL ? null : (T) existing;
+        TimedEntry entry = cache.get(key, k -> {
+            T val = loader.get();
+            return new TimedEntry(val == null ? NULL_SENTINEL : val, System.currentTimeMillis() + ttl);
+        });
+        if (entry == null) {
+            return null;
         }
-        T loaded = loader.get();
-        cs.entries.put(key, loaded == null ? NULL_SENTINEL : loaded);
-        return loaded;
+        if (System.currentTimeMillis() >= entry.refreshAtMs()) {
+            triggerAsyncRefresh(cache, refreshKey, key, loader, ttl, bumpVersionOnRefresh);
+        }
+        return entry.value() == NULL_SENTINEL ? null : (T) entry.value();
     }
 
-    private <T> List<T> cachedList(CacheState cs, String key, Supplier<List<T>> loader) {
-        List<T> result = cached(cs, key, () -> {
+    private <T> void triggerAsyncRefresh(
+            Cache<String, TimedEntry> cache,
+            String refreshKey,
+            String key,
+            Supplier<T> loader,
+            long ttl,
+            boolean bumpVersionOnRefresh) {
+        if (!inFlightRefresh.add(refreshKey)) {
+            return;
+        }
+        long startGen = evictGeneration.get();
+        REFRESH_EXECUTOR.execute(() -> {
+            try {
+                T fresh = loader.get();
+                if (evictGeneration.get() == startGen && cacheTtlMs > 0L) {
+                    cache.put(key, new TimedEntry(
+                            fresh == null ? NULL_SENTINEL : fresh,
+                            System.currentTimeMillis() + ttl));
+                    if (bumpVersionOnRefresh) {
+                        cacheVersion.incrementAndGet();
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[Metadata-Cache] Background SWR refresh failed for key={}: {}", refreshKey, e.getMessage());
+            } finally {
+                inFlightRefresh.remove(refreshKey);
+            }
+        });
+    }
+
+    private <T> List<T> cachedCatalogList(String key, Supplier<List<T>> loader) {
+        List<T> result = cached(catalogCache, "cat:" + key, key, () -> {
             List<T> raw = loader.get();
             return (raw == null || raw.isEmpty()) ? List.of() : List.copyOf(raw);
-        });
+        }, true);
         return result == null ? List.of() : result;
     }
 
-    private <T> Map<String, T> cachedIndex(
-            CacheState cs,
-            String indexKey,
+    private <T> IndexedCatalog<T> loadIndexedCatalog(
+            String key,
             Supplier<List<T>> allLoader,
             Function<T, String> codeExtractor) {
-        return cached(cs, indexKey, () -> {
-            List<T> all = allLoader.get();
-            if (all == null || all.isEmpty()) {
-                return Map.of();
+        IndexedCatalog<T> result = cached(catalogCache, "cat:" + key, key, () -> {
+            List<T> raw = allLoader.get();
+            if (raw == null || raw.isEmpty()) {
+                return new IndexedCatalog<>(List.of(), Map.of());
             }
-            Map<String, T> map = new LinkedHashMap<>(all.size() * 2);
-            for (T item : all) {
+            List<T> items = List.copyOf(raw);
+            Map<String, T> byCode = new LinkedHashMap<>(items.size() * 2);
+            for (T item : items) {
                 if (item != null) {
                     String code = codeExtractor.apply(item);
                     if (code != null) {
-                        map.putIfAbsent(code, item);
+                        byCode.putIfAbsent(code, item);
                     }
                 }
             }
-            return Collections.unmodifiableMap(map);
-        });
+            return new IndexedCatalog<>(items, Collections.unmodifiableMap(byCode));
+        }, true);
+        return result == null ? new IndexedCatalog<>(List.of(), Map.of()) : result;
     }
 
     private <T> List<T> lookupManyFromIndex(List<String> codes, Map<String, T> index) {
@@ -310,7 +399,7 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
     @Override
     public List<DslDataSource> getAllEnabledDataSources() {
-        return cachedList(ensureFreshState(), "allDataSources", dslDataSourceMapper::selectAllEnabled);
+        return cachedCatalogList("allDataSources", dslDataSourceMapper::selectAllEnabled);
     }
 
     @Override
@@ -319,11 +408,12 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
             return null;
         }
         String code = datasourceCode.trim();
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
-            return dslDataSourceMapper.selectByCode(code);
-        }
-        return cached(cs, "ds:" + code, () -> dslDataSourceMapper.selectByCode(code));
+        return cached(catalogCache, "cat:ds:" + code, "ds:" + code,
+                () -> dslDataSourceMapper.selectByCode(code), false);
+    }
+
+    private IndexedCatalog<DslEntity> entitiesCatalog() {
+        return loadIndexedCatalog("entitiesCatalog", dslEntityMapper::selectAll, DslEntity::getEntityCode);
     }
 
     @Override
@@ -331,11 +421,10 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (entityCode == null || entityCode.isBlank()) {
             return null;
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslEntityMapper.selectByEntityCode(entityCode);
         }
-        return entityIndex(cs).get(entityCode);
+        return entitiesCatalog().byCode().get(entityCode);
     }
 
     @Override
@@ -343,70 +432,54 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (c == null || c.isEmpty()) {
             return Collections.emptyList();
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslEntityMapper.selectByEntityCodes(c);
         }
-        return lookupManyFromIndex(c, entityIndex(cs));
+        return lookupManyFromIndex(c, entitiesCatalog().byCode());
     }
 
     @Override
     public List<DslEntity> getAllEntities() {
-        return cachedList(ensureFreshState(), "allEntities", dslEntityMapper::selectAll);
+        return entitiesCatalog().items();
     }
 
-    private Map<String, DslEntity> entityIndex(CacheState cs) {
-        return cachedIndex(cs, "entityIndex", () -> cachedList(cs, "allEntities", dslEntityMapper::selectAll),
-                DslEntity::getEntityCode);
-    }
-
+    /**
+     * Lazily loads and caches attributes per {@code entityCode} via Caffeine (bounded to 2048 entities),
+     * avoiding full-catalog attribute loads when onboarding hundreds of tables across MES/WMS/QMS.
+     */
     @Override
     public List<DslAttribute> getAttributesByEntityCode(String entityCode) {
         if (entityCode == null || entityCode.isBlank()) {
             return Collections.emptyList();
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
-            return dslAttributeMapper.selectByEntityCode(entityCode);
+        String code = entityCode.trim();
+        if (cacheTtlMs <= 0L) {
+            List<DslAttribute> raw = dslAttributeMapper.selectByEntityCode(code);
+            return raw == null ? List.of() : raw;
         }
-        Map<String, List<DslAttribute>> allAttrMap = cached(cs, "allAttrsByEntity", () -> {
-            List<DslEntity> entities = cachedList(cs, "allEntities", dslEntityMapper::selectAll);
-            if (entities.isEmpty()) {
-                return Map.of();
+        List<DslAttribute> result = cached(attributeCache, "attr:" + code, code, () -> {
+            List<DslAttribute> rows = dslAttributeMapper.selectByEntityCodes(List.of(code));
+            if (rows == null || rows.isEmpty()) {
+                return List.of();
             }
-            List<String> codes = entities.stream()
-                    .map(DslEntity::getEntityCode)
-                    .filter(Objects::nonNull)
-                    .distinct()
-                    .toList();
-            if (codes.isEmpty()) {
-                return Map.of();
-            }
-            List<DslAttribute> allAttrs = dslAttributeMapper.selectByEntityCodes(codes);
-            Map<String, List<DslAttribute>> grouped = new HashMap<>(codes.size() * 2);
-            for (String code : codes) {
-                grouped.put(code, new ArrayList<>());
-            }
-            if (allAttrs != null) {
-                for (DslAttribute attr : allAttrs) {
-                    if (attr != null && attr.getEntityCode() != null) {
-                        grouped.computeIfAbsent(attr.getEntityCode(), k -> new ArrayList<>()).add(attr);
-                    }
+            List<DslAttribute> filtered = new ArrayList<>(rows.size());
+            for (DslAttribute attr : rows) {
+                if (attr != null && (attr.getEntityCode() == null || code.equals(attr.getEntityCode()))) {
+                    filtered.add(attr);
                 }
             }
-            Map<String, List<DslAttribute>> frozen = new HashMap<>(grouped.size() * 2);
-            grouped.forEach((k, v) -> frozen.put(k, v.isEmpty() ? List.of() : List.copyOf(v)));
-            return Collections.unmodifiableMap(frozen);
-        });
-        if (allAttrMap != null && allAttrMap.containsKey(entityCode)) {
-            return allAttrMap.get(entityCode);
-        }
-        return cachedList(cs, "attr:" + entityCode, () -> dslAttributeMapper.selectByEntityCode(entityCode));
+            return filtered.isEmpty() ? List.of() : List.copyOf(filtered);
+        }, false);
+        return result == null ? List.of() : result;
     }
 
     @Override
     public List<DslRelation> getAllRelations() {
-        return cachedList(ensureFreshState(), "allRelations", dslRelationMapper::selectAll);
+        return cachedCatalogList("allRelations", dslRelationMapper::selectAll);
+    }
+
+    private IndexedCatalog<DslMetric> metricsCatalog() {
+        return loadIndexedCatalog("metricsCatalog", dslMetricMapper::selectAll, DslMetric::getMetricCode);
     }
 
     @Override
@@ -414,11 +487,10 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (metricCode == null || metricCode.isBlank()) {
             return null;
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslMetricMapper.selectByMetricCode(metricCode);
         }
-        return metricIndex(cs).get(metricCode);
+        return metricsCatalog().byCode().get(metricCode);
     }
 
     @Override
@@ -426,21 +498,19 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (c == null || c.isEmpty()) {
             return Collections.emptyList();
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslMetricMapper.selectByMetricCodes(c);
         }
-        return lookupManyFromIndex(c, metricIndex(cs));
+        return lookupManyFromIndex(c, metricsCatalog().byCode());
     }
 
     @Override
     public List<DslMetric> getAllMetrics() {
-        return cachedList(ensureFreshState(), "allMetrics", dslMetricMapper::selectAll);
+        return metricsCatalog().items();
     }
 
-    private Map<String, DslMetric> metricIndex(CacheState cs) {
-        return cachedIndex(cs, "metricIndex", () -> cachedList(cs, "allMetrics", dslMetricMapper::selectAll),
-                DslMetric::getMetricCode);
+    private IndexedCatalog<DslDimension> dimensionsCatalog() {
+        return loadIndexedCatalog("dimensionsCatalog", dslDimensionMapper::selectAll, DslDimension::getDimensionCode);
     }
 
     @Override
@@ -448,11 +518,10 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (dimensionCode == null || dimensionCode.isBlank()) {
             return null;
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslDimensionMapper.selectByDimensionCode(dimensionCode);
         }
-        return dimensionIndex(cs).get(dimensionCode);
+        return dimensionsCatalog().byCode().get(dimensionCode);
     }
 
     @Override
@@ -460,68 +529,125 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (c == null || c.isEmpty()) {
             return Collections.emptyList();
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslDimensionMapper.selectByDimensionCodes(c);
         }
-        return lookupManyFromIndex(c, dimensionIndex(cs));
+        return lookupManyFromIndex(c, dimensionsCatalog().byCode());
     }
 
     @Override
     public List<DslDimension> getAllDimensions() {
-        return cachedList(ensureFreshState(), "allDimensions", dslDimensionMapper::selectAll);
-    }
-
-    private Map<String, DslDimension> dimensionIndex(CacheState cs) {
-        return cachedIndex(cs, "dimensionIndex", () -> cachedList(cs, "allDimensions", dslDimensionMapper::selectAll),
-                DslDimension::getDimensionCode);
+        return dimensionsCatalog().items();
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public List<DslDimensionValue> getDimensionValuesByCodes(List<String> c) {
         if (c == null || c.isEmpty()) {
             return Collections.emptyList();
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
-            return dslDimensionValueMapper.selectByDimensionCodes(c);
+        long ttl = cacheTtlMs;
+        if (ttl <= 0L) {
+            List<DslDimensionValue> raw = dslDimensionValueMapper.selectByDimensionCodes(c);
+            return raw == null ? Collections.emptyList() : raw;
         }
+        long now = System.currentTimeMillis();
+        List<String> distinctCodes = new ArrayList<>(c.size());
+        Set<String> seen = new HashSet<>(c.size() * 2);
         List<String> missing = null;
+        List<String> staleCodes = null;
+        Map<String, List<DslDimensionValue>> resolved = new HashMap<>(c.size() * 2);
+
         for (String code : c) {
-            if (code != null && !cs.dimValuesByDim.containsKey(code)) {
+            if (code == null || !seen.add(code)) {
+                continue;
+            }
+            distinctCodes.add(code);
+            TimedEntry entry = dimensionValueCache.getIfPresent(code);
+            if (entry != null) {
+                resolved.put(code, (List<DslDimensionValue>) entry.value());
+                if (now >= entry.refreshAtMs()) {
+                    if (staleCodes == null) {
+                        staleCodes = new ArrayList<>();
+                    }
+                    staleCodes.add(code);
+                }
+            } else {
                 if (missing == null) {
                     missing = new ArrayList<>();
                 }
                 missing.add(code);
             }
         }
-        if (missing != null && !missing.isEmpty()) {
-            List<String> distinctMissing = missing.stream().distinct().toList();
-            List<DslDimensionValue> loaded = dslDimensionValueMapper.selectByDimensionCodes(distinctMissing);
-            Map<String, List<DslDimensionValue>> grouped = new HashMap<>(distinctMissing.size() * 2);
-            for (String code : distinctMissing) {
-                grouped.put(code, new ArrayList<>());
-            }
-            if (loaded != null) {
-                for (DslDimensionValue dv : loaded) {
-                    if (dv != null && dv.getDimensionCode() != null) {
-                        grouped.computeIfAbsent(dv.getDimensionCode(), k -> new ArrayList<>()).add(dv);
-                    }
-                }
-            }
-            grouped.forEach((k, v) -> cs.dimValuesByDim.put(k, v.isEmpty() ? List.of() : List.copyOf(v)));
+
+        if (staleCodes != null && !staleCodes.isEmpty()) {
+            triggerBatchDimensionValuesRefresh(staleCodes, ttl);
         }
+
+        if (missing != null && !missing.isEmpty()) {
+            Map<String, List<DslDimensionValue>> loadedMap = fetchDimensionValuesGrouped(missing);
+            long refreshAt = System.currentTimeMillis() + ttl;
+            loadedMap.forEach((k, v) -> {
+                dimensionValueCache.put(k, new TimedEntry(v, refreshAt));
+                resolved.put(k, v);
+            });
+        }
+
         List<DslDimensionValue> result = new ArrayList<>();
-        Set<String> seen = new HashSet<>(c.size() * 2);
-        for (String code : c) {
-            if (code != null && seen.add(code)) {
-                List<DslDimensionValue> vals = cs.dimValuesByDim.get(code);
-                if (vals != null && !vals.isEmpty()) {
-                    result.addAll(vals);
-                }
+        for (String code : distinctCodes) {
+            List<DslDimensionValue> vals = resolved.get(code);
+            if (vals != null && !vals.isEmpty()) {
+                result.addAll(vals);
             }
         }
         return result;
+    }
+
+    private void triggerBatchDimensionValuesRefresh(List<String> staleCodes, long ttl) {
+        List<String> toRefresh = new ArrayList<>();
+        for (String code : staleCodes) {
+            if (inFlightRefresh.add("dv:" + code)) {
+                toRefresh.add(code);
+            }
+        }
+        if (toRefresh.isEmpty()) {
+            return;
+        }
+        long startGen = evictGeneration.get();
+        REFRESH_EXECUTOR.execute(() -> {
+            try {
+                Map<String, List<DslDimensionValue>> loaded = fetchDimensionValuesGrouped(toRefresh);
+                if (evictGeneration.get() == startGen && cacheTtlMs > 0L) {
+                    long refreshAt = System.currentTimeMillis() + ttl;
+                    loaded.forEach((k, v) -> dimensionValueCache.put(k, new TimedEntry(v, refreshAt)));
+                    cacheVersion.incrementAndGet();
+                }
+            } catch (Exception e) {
+                log.warn("[Metadata-Cache] Background dimension value refresh failed: {}", e.getMessage());
+            } finally {
+                for (String code : toRefresh) {
+                    inFlightRefresh.remove("dv:" + code);
+                }
+            }
+        });
+    }
+
+    private Map<String, List<DslDimensionValue>> fetchDimensionValuesGrouped(List<String> codes) {
+        List<DslDimensionValue> loaded = dslDimensionValueMapper.selectByDimensionCodes(codes);
+        Map<String, List<DslDimensionValue>> grouped = new HashMap<>(codes.size() * 2);
+        for (String code : codes) {
+            grouped.put(code, new ArrayList<>());
+        }
+        if (loaded != null) {
+            for (DslDimensionValue dv : loaded) {
+                if (dv != null && dv.getDimensionCode() != null) {
+                    grouped.computeIfAbsent(dv.getDimensionCode(), k -> new ArrayList<>()).add(dv);
+                }
+            }
+        }
+        Map<String, List<DslDimensionValue>> frozen = new HashMap<>(grouped.size() * 2);
+        grouped.forEach((k, v) -> frozen.put(k, v.isEmpty() ? List.of() : List.copyOf(v)));
+        return frozen;
     }
 
     @Override
@@ -529,8 +655,7 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (m == null || m.isBlank() || d == null || d.isBlank()) {
             return null;
         }
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
+        if (cacheTtlMs <= 0L) {
             return dslMetricDimensionMapper.selectByMetricAndDimension(m, d);
         }
         for (DslMetricDimension md : getMetricDimensionsByMetricCode(m)) {
@@ -546,8 +671,12 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (metricCode == null || metricCode.isBlank()) {
             return Collections.emptyList();
         }
-        return cachedList(ensureFreshState(), "md:" + metricCode,
-                () -> dslMetricDimensionMapper.selectByMetricCode(metricCode));
+        String code = metricCode.trim();
+        List<DslMetricDimension> result = cached(metricDimensionCache, "md:" + code, code, () -> {
+            List<DslMetricDimension> raw = dslMetricDimensionMapper.selectByMetricCode(code);
+            return (raw == null || raw.isEmpty()) ? List.of() : List.copyOf(raw);
+        }, false);
+        return result == null ? List.of() : result;
     }
 
     @Override
@@ -555,8 +684,13 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (entityCode == null || entityCode.isBlank()) {
             return Collections.emptyList();
         }
-        return cachedList(ensureFreshState(), "sysFilter:" + entityCode,
-                () -> dslFilterMapper.selectSystemFiltersByEntityCode(entityCode));
+        String code = entityCode.trim();
+        String key = "sys:" + code;
+        List<DslFilter> result = cached(entityFilterCache, "flt:" + key, key, () -> {
+            List<DslFilter> raw = dslFilterMapper.selectSystemFiltersByEntityCode(code);
+            return (raw == null || raw.isEmpty()) ? List.of() : List.copyOf(raw);
+        }, false);
+        return result == null ? List.of() : result;
     }
 
     @Override
@@ -564,13 +698,18 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (entityCode == null || entityCode.isBlank()) {
             return Collections.emptyList();
         }
-        return cachedList(ensureFreshState(), "rlsFilter:" + entityCode,
-                () -> dslFilterMapper.selectRowPermissionFiltersByEntityCode(entityCode));
+        String code = entityCode.trim();
+        String key = "rls:" + code;
+        List<DslFilter> result = cached(entityFilterCache, "flt:" + key, key, () -> {
+            List<DslFilter> raw = dslFilterMapper.selectRowPermissionFiltersByEntityCode(code);
+            return (raw == null || raw.isEmpty()) ? List.of() : List.copyOf(raw);
+        }, false);
+        return result == null ? List.of() : result;
     }
 
     @Override
     public List<DslFilter> getAllNamedFilters() {
-        return cachedList(ensureFreshState(), "allNamedFilters", dslFilterMapper::selectAllNamedFilters);
+        return cachedCatalogList("allNamedFilters", dslFilterMapper::selectAllNamedFilters);
     }
 
     @Override
@@ -579,11 +718,8 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
             return null;
         }
         String code = filterCode.trim();
-        CacheState cs = ensureFreshState();
-        if (cs == null) {
-            return dslFilterMapper.selectByFilterCode(code);
-        }
-        return cached(cs, "filter:" + code, () -> dslFilterMapper.selectByFilterCode(code));
+        return cached(catalogCache, "cat:filter:" + code, "filter:" + code,
+                () -> dslFilterMapper.selectByFilterCode(code), false);
     }
 
     @Override
@@ -593,7 +729,7 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
     @Override
     public List<DslSynonym> getAllSynonyms() {
-        return cachedList(ensureFreshState(), "allSynonyms", dslSynonymMapper::selectAll);
+        return cachedCatalogList("allSynonyms", dslSynonymMapper::selectAll);
     }
 
     @Override
@@ -601,7 +737,11 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         if (text == null || text.isBlank()) {
             return Collections.emptyList();
         }
-        return cachedList(ensureFreshState(), "syn:" + text, () -> dslSynonymMapper.selectBySynonymText(text));
+        List<DslSynonym> result = cached(catalogCache, "cat:syn:" + text, "syn:" + text, () -> {
+            List<DslSynonym> raw = dslSynonymMapper.selectBySynonymText(text);
+            return (raw == null || raw.isEmpty()) ? List.of() : List.copyOf(raw);
+        }, false);
+        return result == null ? List.of() : result;
     }
 
     @Override
@@ -631,7 +771,7 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
 
     @Override
     public List<DslGoldenCase> getAllGoldenCases() {
-        return cachedList(ensureFreshState(), "allGoldenCases", dslGoldenCaseMapper::selectAll);
+        return cachedCatalogList("allGoldenCases", dslGoldenCaseMapper::selectAll);
     }
 
     @Override
@@ -639,13 +779,9 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
         return dslGoldenCaseMapper.selectVectorSearchRows(v, l);
     }
 
-    private static final class CacheState {
-        final long expireAtMs;
-        final ConcurrentHashMap<String, Object> entries = new ConcurrentHashMap<>();
-        final ConcurrentHashMap<String, List<DslDimensionValue>> dimValuesByDim = new ConcurrentHashMap<>();
+    private record TimedEntry(Object value, long refreshAtMs) {
+    }
 
-        CacheState(long expireAtMs) {
-            this.expireAtMs = expireAtMs;
-        }
+    private record IndexedCatalog<T>(List<T> items, Map<String, T> byCode) {
     }
 }

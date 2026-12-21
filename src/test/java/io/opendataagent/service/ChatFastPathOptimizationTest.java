@@ -15,6 +15,7 @@ import io.opendataagent.config.DataAgentTraceProperties;
 import io.opendataagent.config.BusinessDataSourceProperties;
 import io.opendataagent.config.EmbeddingClient;
 import io.opendataagent.config.MemoryProperties;
+import io.opendataagent.config.RerankClient;
 import io.opendataagent.mapper.dsl.*;
 import io.opendataagent.memory.MemoryArchiveWriter;
 import io.opendataagent.memory.MemoryProfileService;
@@ -47,6 +48,8 @@ import reactor.core.publisher.Flux;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -452,5 +455,136 @@ class ChatFastPathOptimizationTest {
         assertNotNull(fallbackChunks);
         String fallbackCombined = String.join("", fallbackChunks);
         assertTrue(fallbackCombined.contains("总产量：12000 件"));
+    }
+
+    @Test
+    void metadataCacheLoadsAttributesLazilyPerEntityAndRefreshesStaleCatalogWithoutBlocking() throws Exception {
+        DslEntity mes = new DslEntity();
+        mes.setEntityCode("mes_order");
+        mes.setDomainCode("mes");
+        DslEntity wms = new DslEntity();
+        wms.setEntityCode("wms_stock");
+        wms.setDomainCode("wms");
+        DslAttribute mesAttr = new DslAttribute();
+        mesAttr.setEntityCode("mes_order");
+        mesAttr.setAttributeCode("good_qty");
+
+        DslMetric m1 = new DslMetric();
+        m1.setMetricCode("oee");
+        m1.setMetricName("OEE-V1");
+        m1.setEntityCode("mes_order");
+        DslMetric m2 = new DslMetric();
+        m2.setMetricCode("oee");
+        m2.setMetricName("OEE-V2");
+        m2.setEntityCode("mes_order");
+
+        CountDownLatch refreshStarted = new CountDownLatch(1);
+        CountDownLatch allowRefreshFinish = new CountDownLatch(1);
+        AtomicInteger metricLoadCount = new AtomicInteger();
+
+        when(attributeMapper.selectByEntityCodes(List.of("mes_order"))).thenReturn(List.of(mesAttr));
+        when(metricMapper.selectAll()).thenAnswer(inv -> {
+            int call = metricLoadCount.incrementAndGet();
+            if (call == 1) {
+                return List.of(m1);
+            }
+            refreshStarted.countDown();
+            allowRefreshFinish.await(3, TimeUnit.SECONDS);
+            return List.of(m2);
+        });
+
+        DslMetaDataServiceImpl svc = new DslMetaDataServiceImpl(
+                dataSourceMapper, entityMapper, attributeMapper, relationMapper,
+                metricMapper, dimensionMapper, dimensionValueMapper, metricDimensionMapper,
+                filterMapper, synonymMapper, goldenCaseMapper);
+        svc.setCacheTtlMs(25L);
+
+        // 1. Per-entity lazy attribute load: ONLY queries requested entity ("mes_order"), NEVER pulls full entity catalog
+        assertEquals(1, svc.getAttributesByEntityCode("mes_order").size());
+        assertEquals(1, svc.getAttributesByEntityCode("mes_order").size());
+        verify(attributeMapper, times(1)).selectByEntityCodes(List.of("mes_order"));
+        verify(entityMapper, never()).selectAll();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> attrStats = (Map<String, Object>) svc.getCacheStats().get("attributes");
+        assertEquals(1L, attrStats.get("missCount"), "Cold miss must be counted exactly once (no double miss)");
+        assertEquals(1L, attrStats.get("hitCount"));
+
+        // 2. Stale-While-Revalidate: after TTL expires, reader returns stale V1 immediately without blocking
+        assertEquals("OEE-V1", svc.getMetricByCode("oee").getMetricName());
+        long versionBefore = svc.getCacheVersion();
+        Thread.sleep(40L);
+
+        long t0 = System.nanoTime();
+        DslMetric staleButInstant = svc.getMetricByCode("oee");
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+        assertEquals("OEE-V1", staleButInstant.getMetricName());
+        assertTrue(elapsedMs < 500, "SWR must serve stale value immediately without blocking on refresh");
+        assertTrue(refreshStarted.await(2, TimeUnit.SECONDS), "Background SWR refresh should start asynchronously");
+
+        // Release slow background refresh and wait for atomic swap
+        allowRefreshFinish.countDown();
+        long deadline = System.currentTimeMillis() + 2000L;
+        while (svc.getCacheVersion() == versionBefore && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L);
+        }
+        assertTrue(svc.getCacheVersion() > versionBefore);
+        assertEquals("OEE-V2", svc.getMetricByCode("oee").getMetricName());
+        assertEquals(2, metricLoadCount.get());
+        assertNotNull(svc.getCacheStats().get("catalog"));
+    }
+
+    @Test
+    void retrieverPartitionsLexicalIndexByDomainSoUnrelatedDomainDimensionValuesAreNeverLoaded() {
+        DslEntity mesEntity = new DslEntity();
+        mesEntity.setEntityCode("work_order");
+        mesEntity.setEntityName("工单");
+        mesEntity.setDomainCode("mes");
+        DslEntity wmsEntity = new DslEntity();
+        wmsEntity.setEntityCode("warehouse_stock");
+        wmsEntity.setEntityName("库存");
+        wmsEntity.setDomainCode("wms");
+
+        DslMetric mesMetric = new DslMetric();
+        mesMetric.setMetricCode("mes_output");
+        mesMetric.setMetricName("生产产量");
+        mesMetric.setEntityCode("work_order");
+        DslMetric wmsMetric = new DslMetric();
+        wmsMetric.setMetricCode("wms_qty");
+        wmsMetric.setMetricName("库存数量");
+        wmsMetric.setEntityCode("warehouse_stock");
+
+        DslDimension mesDim = new DslDimension();
+        mesDim.setDimensionCode("mes_shift");
+        mesDim.setDimensionName("班次");
+        mesDim.setEntityCode("work_order");
+        DslDimension wmsDim = new DslDimension();
+        wmsDim.setDimensionCode("wms_bin");
+        wmsDim.setDimensionName("库位");
+        wmsDim.setEntityCode("warehouse_stock");
+
+        when(entityMapper.selectAll()).thenReturn(List.of(mesEntity, wmsEntity));
+        when(metricMapper.selectAll()).thenReturn(List.of(mesMetric, wmsMetric));
+        when(dimensionMapper.selectAll()).thenReturn(List.of(mesDim, wmsDim));
+        when(dimensionValueMapper.selectByDimensionCodes(List.of("mes_shift"))).thenReturn(List.of());
+        when(relationMapper.selectAll()).thenReturn(List.of());
+        when(synonymMapper.selectAll()).thenReturn(List.of());
+        when(filterMapper.selectAllNamedFilters()).thenReturn(List.of());
+        when(goldenCaseMapper.selectAll()).thenReturn(List.of());
+        when(attributeMapper.selectByEntityCodes(List.of("work_order"))).thenReturn(List.of());
+        when(filterMapper.selectSystemFiltersByEntityCode("work_order")).thenReturn(List.of());
+        when(filterMapper.selectRowPermissionFiltersByEntityCode("work_order")).thenReturn(List.of());
+
+        DslMetaDataServiceImpl metaSvc = new DslMetaDataServiceImpl(
+                dataSourceMapper, entityMapper, attributeMapper, relationMapper,
+                metricMapper, dimensionMapper, dimensionValueMapper, metricDimensionMapper,
+                filterMapper, synonymMapper, goldenCaseMapper);
+        EmbeddingClient disabledEmbed = new EmbeddingClient("false", "", "", "bge", "/v1/embeddings", 500, 500);
+        RerankClient disabledRerank = new RerankClient(false, "", "", "");
+        DslRetriever retriever = new DslRetriever(metaSvc, disabledEmbed, disabledRerank);
+
+        DslCandidate mesCand = retriever.retrieve("查询各班次生产产量", "mes");
+        assertEquals(List.of("mes_output"), mesCand.getMetrics().stream().map(DslMetric::getMetricCode).toList());
+        verify(dimensionValueMapper, times(1)).selectByDimensionCodes(List.of("mes_shift"));
+        verify(dimensionValueMapper, never()).selectByDimensionCodes(argThat(list -> list != null && list.contains("wms_bin")));
     }
 }
