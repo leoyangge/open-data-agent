@@ -22,9 +22,11 @@
     </select>
     <insert id="insertCase" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO dsl_golden_case
-            (case_code, question, intent, dsl_json, description, source, is_deleted, creator, created_dt)
+            (case_code, question, intent, dsl_json, description, source, is_deleted,
+             creator, created_dt, last_editor, last_edited_dt)
         VALUES
-            (#{caseCode}, #{question}, #{intent}, #{dslJson}, #{description}, #{source}, false, #{creator}, #{createdDt})
+            (#{caseCode}, #{question}, #{intent}, #{dslJson}, #{description}, #{source}, false,
+             #{creator}, #{createdDt}, #{lastEditor}, #{lastEditedDt})
     </insert>
     <update id="updateEmbedding">
         UPDATE dsl_golden_case

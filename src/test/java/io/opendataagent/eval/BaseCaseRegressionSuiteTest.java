@@ -8,6 +8,7 @@ import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticTimeRange;
 import io.opendataagent.model.entity.dsl.DslAttribute;
 import io.opendataagent.model.entity.dsl.DslDataSource;
 import io.opendataagent.model.entity.dsl.DslDimension;
@@ -143,6 +144,13 @@ class BaseCaseRegressionSuiteTest {
             } else if (act instanceof java.sql.Date dt && exp instanceof String s) {
                 assertEquals(s, dt.toLocalDate().toString(),
                         label + " date param mismatch at index " + i);
+            } else if (act instanceof java.sql.Timestamp ts && exp instanceof String s) {
+                String formatted = ts.toInstant()
+                        .atZone(SemanticTimeRange.getDefaultZoneId())
+                        .toLocalDateTime()
+                        .toString();
+                assertEquals(s, formatted,
+                        label + " timestamp param mismatch at index " + i);
             } else {
                 assertEquals(exp, act, label + " param mismatch at index " + i);
             }
@@ -158,7 +166,9 @@ class BaseCaseRegressionSuiteTest {
                 entity("workshop", "车间", "workshops", "id", null),
                 entity("production_line", "产线", "production_lines", "id", null),
                 entity("equipment", "设备", "equipments", "id", null),
-                entity("work_order", "生产工单", "work_orders", "id", "order_date")
+                entity("work_order", "生产工单", "work_orders", "id", "order_date"),
+                entity("downtime_event", "设备停机事件", "downtime_events", "id", "start_time"),
+                entity("defect_record", "质量不良记录", "defect_records", "id", "inspected_at")
         );
 
         private final List<DslAttribute> attributes = List.of(
@@ -167,14 +177,32 @@ class BaseCaseRegressionSuiteTest {
                 attr("production_line", "line_name", "line_name", "varchar"),
                 attr("production_line", "status", "status", "varchar"),
                 attr("equipment", "equipment_code", "equipment_code", "varchar"),
+                attr("equipment", "equipment_name", "equipment_name", "varchar"),
+                attr("equipment", "equipment_type", "equipment_type", "varchar"),
                 attr("equipment", "status", "status", "varchar"),
                 attr("work_order", "order_no", "order_no", "varchar"),
                 attr("work_order", "product_name", "product_name", "varchar"),
                 attr("work_order", "shift", "shift", "varchar"),
                 attr("work_order", "order_date", "order_date", "date"),
+                attr("work_order", "started_at", "started_at", "timestamptz"),
                 attr("work_order", "status", "status", "varchar"),
+                attr("work_order", "planned_qty", "planned_qty", "int"),
                 attr("work_order", "actual_qty", "actual_qty", "int"),
-                attr("work_order", "downtime_minutes", "downtime_minutes", "int")
+                attr("work_order", "downtime_minutes", "downtime_minutes", "int"),
+                attr("work_order", "planned_runtime_minutes", "planned_runtime_minutes", "int"),
+                attr("work_order", "ideal_cycle_seconds", "ideal_cycle_seconds", "numeric"),
+                attr("downtime_event", "event_no", "event_no", "varchar"),
+                attr("downtime_event", "fault_category", "fault_category", "varchar"),
+                attr("downtime_event", "fault_reason", "fault_reason", "varchar"),
+                attr("downtime_event", "start_time", "start_time", "timestamptz"),
+                attr("downtime_event", "duration_minutes", "duration_minutes", "int"),
+                attr("downtime_event", "is_planned", "is_planned", "boolean"),
+                attr("defect_record", "record_no", "record_no", "varchar"),
+                attr("defect_record", "defect_category", "defect_category", "varchar"),
+                attr("defect_record", "defect_reason", "defect_reason", "varchar"),
+                attr("defect_record", "inspected_defect_qty", "defect_qty", "int"),
+                attr("defect_record", "inspected_at", "inspected_at", "timestamptz"),
+                attr("defect_record", "disposition", "disposition", "varchar")
         );
 
         private final List<DslRelation> relations = List.of(
@@ -183,7 +211,15 @@ class BaseCaseRegressionSuiteTest {
                 rel("rel_equipment_line", "equipment", "production_line",
                         "MANY_TO_ONE", "LEFT JOIN", "equipments.line_id = production_lines.id"),
                 rel("rel_work_order_line", "work_order", "production_line",
-                        "MANY_TO_ONE", "LEFT JOIN", "work_orders.line_id = production_lines.id")
+                        "MANY_TO_ONE", "LEFT JOIN", "work_orders.line_id = production_lines.id"),
+                rel("rel_downtime_equipment", "downtime_event", "equipment",
+                        "MANY_TO_ONE", "LEFT JOIN", "downtime_events.equipment_id = equipments.id"),
+                rel("rel_downtime_line", "downtime_event", "production_line",
+                        "MANY_TO_ONE", "LEFT JOIN", "downtime_events.line_id = production_lines.id"),
+                rel("rel_defect_work_order", "defect_record", "work_order",
+                        "MANY_TO_ONE", "LEFT JOIN", "defect_records.work_order_id = work_orders.id"),
+                rel("rel_defect_equipment", "defect_record", "equipment",
+                        "MANY_TO_ONE", "LEFT JOIN", "defect_records.equipment_id = equipments.id")
         );
 
         private final List<DslMetric> metrics = List.of(
@@ -195,12 +231,34 @@ class BaseCaseRegressionSuiteTest {
                 metric("total_downtime", "work_order", "SUM", "SUM(work_orders.downtime_minutes)", null, "NEGATIVE", null, null),
                 metric("work_order_count", "work_order", "COUNT", "COUNT(work_orders.id)", null, "NEUTRAL", null, null),
                 metric("equipment_count", "equipment", "COUNT", "COUNT(equipments.id)", null, "NEUTRAL", null, null),
-                metric("workshop_budget_sum", "workshop", "SUM", "SUM(workshops.budget)", null, "NEUTRAL", null, null)
+                metric("workshop_budget_sum", "workshop", "SUM", "SUM(workshops.budget)", null, "NEUTRAL", null, null),
+                metric("oee", "work_order", "RATIO",
+                        "ROUND(SUM(work_orders.good_qty * work_orders.ideal_cycle_seconds) * 100.0 / NULLIF(SUM(work_orders.planned_runtime_minutes) * 60.0, 0), 2)", null,
+                        "POSITIVE", "SUM(work_orders.good_qty * work_orders.ideal_cycle_seconds)", "SUM(work_orders.planned_runtime_minutes) * 60.0"),
+                metric("availability_rate", "work_order", "RATIO",
+                        "ROUND(SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0)) * 100.0 / NULLIF(SUM(work_orders.planned_runtime_minutes), 0), 2)", null,
+                        "POSITIVE", "SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0))", "SUM(work_orders.planned_runtime_minutes)"),
+                metric("plan_achievement_rate", "work_order", "RATIO",
+                        "ROUND(SUM(work_orders.actual_qty) * 100.0 / NULLIF(SUM(work_orders.planned_qty), 0), 2)", null,
+                        "POSITIVE", "SUM(work_orders.actual_qty)", "SUM(work_orders.planned_qty)"),
+                metric("defect_rate", "work_order", "RATIO",
+                        "ROUND(SUM(work_orders.defect_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)", null,
+                        "NEGATIVE", "SUM(work_orders.defect_qty)", "SUM(work_orders.actual_qty)"),
+                metric("equipment_downtime", "downtime_event", "SUM", "SUM(downtime_events.duration_minutes)", null, "NEGATIVE", null, null),
+                metric("downtime_count", "downtime_event", "COUNT", "COUNT(downtime_events.id)", null, "NEGATIVE", null, null),
+                metric("mttr_minutes", "downtime_event", "RATIO",
+                        "ROUND(SUM(downtime_events.duration_minutes) * 1.0 / NULLIF(COUNT(downtime_events.id), 0), 2)", null,
+                        "NEGATIVE", "SUM(downtime_events.duration_minutes)", "COUNT(downtime_events.id)"),
+                metric("defect_record_qty", "defect_record", "SUM", "SUM(defect_records.defect_qty)", null, "NEGATIVE", null, null)
         );
 
         private final List<DslFilter> namedFilters = List.of(
                 filter("abnormal_work_order", "异常工单", "work_order", DslFilter.SCOPE_NAMED,
-                        "work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60")
+                        "work_orders.status = 'DELAYED' OR work_orders.downtime_minutes >= 60"),
+                filter("unplanned_downtime", "非计划停机", "downtime_event", DslFilter.SCOPE_NAMED,
+                        "downtime_events.is_planned = false"),
+                filter("scrap_defect", "报废不良", "defect_record", DslFilter.SCOPE_NAMED,
+                        "defect_records.disposition = 'SCRAP'")
         );
 
         private final List<DslFilter> plantRlsFilters = List.of(
@@ -214,7 +272,12 @@ class BaseCaseRegressionSuiteTest {
                 dim("line_name", "production_line", "line_name", "production_lines.line_name"),
                 dim("shift", "work_order", "shift", "work_orders.shift"),
                 dim("order_status", "work_order", "status", "work_orders.status"),
-                dim("equipment_status", "equipment", "status", "equipments.status")
+                dim("equipment_status", "equipment", "status", "equipments.status"),
+                dim("equipment_name", "equipment", "equipment_name", "equipments.equipment_name"),
+                dim("equipment_type", "equipment", "equipment_type", "equipments.equipment_type"),
+                dim("fault_category", "downtime_event", "fault_category", "downtime_events.fault_category"),
+                dim("defect_category", "defect_record", "defect_category", "defect_records.defect_category"),
+                dim("disposition", "defect_record", "disposition", "defect_records.disposition")
         );
 
         private final List<DslDimensionValue> dimValues = List.of(
@@ -223,7 +286,12 @@ class BaseCaseRegressionSuiteTest {
                 dimVal("shift", "DAY", "白班", "DAY"),
                 dimVal("shift", "NIGHT", "夜班", "NIGHT"),
                 dimVal("order_status", "COMPLETED", "已完工", "COMPLETED"),
-                dimVal("order_status", "DELAYED", "已延期", "DELAYED")
+                dimVal("order_status", "DELAYED", "已延期", "DELAYED"),
+                dimVal("fault_category", "SENSOR", "传感器异常", "SENSOR"),
+                dimVal("fault_category", "MECHANICAL", "机械故障", "MECHANICAL"),
+                dimVal("defect_category", "WELD_SPATTER", "焊渣飞溅", "WELD_SPATTER"),
+                dimVal("disposition", "SCRAP", "报废", "SCRAP"),
+                dimVal("disposition", "REWORK", "返工", "REWORK")
         );
 
         private final List<DslMetricDimension> metricDimensions = List.of(
@@ -231,7 +299,12 @@ class BaseCaseRegressionSuiteTest {
                 md("total_output", "line_name"),
                 md("yield_rate", "workshop_name"),
                 md("total_downtime", "workshop_name"),
-                md("total_downtime", "line_name")
+                md("total_downtime", "line_name"),
+                md("oee", "workshop_name"),
+                md("equipment_downtime", "equipment_name"),
+                md("equipment_downtime", "fault_category"),
+                md("mttr_minutes", "fault_category"),
+                md("defect_record_qty", "defect_category")
         );
 
         DslCandidate toCandidate(boolean enablePlantRls) {

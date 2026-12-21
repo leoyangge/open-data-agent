@@ -1,6 +1,6 @@
 # ==============================================================================
 # Open Data Agent — Multi-Stage Production Dockerfile
-# Build:  docker build -t open-data-agent:0.5.0 .
+# Build:  docker build -t open-data-agent:0.6.0 .
 # Stack:  docker compose --profile full up -d --build
 # ==============================================================================
 

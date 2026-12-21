@@ -1,12 +1,12 @@
-# Open Data Agent (`v0.5.0`)
+# Open Data Agent (`v0.6.0`)
 
 **English** | [简体中文](README_zh.md)
 
-**Open Data Agent** is an open-source, production-oriented **Semantic NL2DSL2SQL Data Query & Analytics Platform** built with **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL (pgvector) + Redis**.
+**Open Data Agent** is an open-source, **PostgreSQL-native Smart Manufacturing Semantic NL2DSL2SQL Data Agent** built with **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL 16 (pgvector)** — running out-of-the-box with **just PostgreSQL + 1 LLM API key (zero-Redis & zero-Embedding quickstart)**, with opt-in Redis cluster sync and pgvector HNSW hybrid retrieval.
 
 Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column names and concatenate SQL strings, Open Data Agent enforces a **deterministic semantic layer**:
 
-> **Natural Language → Intent Classification → Hybrid RRF Retrieval (pgvector HNSW + Lexical/Enum) → Structured DSL → Server-Side Compile Loop (Validation → BFS JOIN Enrichment → PostgreSQL Parameterized SQL → JSqlParser AST Whitelist → PG EXPLAIN) → Immutable Plan HITL Approval → Read-Only Execution**
+> **Natural Language → Intent Classification → Zero-Embedding Lexical/Enum or Hybrid pgvector HNSW RRF Retrieval → Structured DSL → Server-Side Compile Loop (Validation → BFS JOIN Enrichment → PostgreSQL Parameterized SQL → JSqlParser AST Whitelist → PG EXPLAIN) → Immutable Plan HITL Approval → Read-Only Execution**
 
 ---
 
@@ -14,8 +14,8 @@ Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column 
 
 ```mermaid
 flowchart TB
-    UI["Web UI (Zero-Build 6-Tab Studio) / REST & SSE (POST/GET /api/v1/chat) / MCP Server (POST /mcp)"] --> Auth["ApiKeyAuthFilter + UserContextResolver (header / signed / jwt)"]
-    Auth --> Host["Host Agent (ReAct + Tiered Model Router) / Fast-Path"]
+    UI["Web UI (Zero-Build Dual-Theme Studio: Chat + Trace + 7-Tab Workbench) / REST & SSE (POST/GET /api/v1/chat) / MCP Server (POST /mcp)"] --> Auth["ApiKeyAuthFilter + UserContextResolver (header / signed / jwt)"]
+    Auth --> Host["Host Agent (ReAct + Tiered Model Router) / Direct Fast-Path (Live Steps + Streaming Summary)"]
     Host -->|call_sql_agent| Pipeline["Deterministic SemanticQueryPipeline (NL2DSL2SQL + HITL)"]
     Host -->|analyze_root_cause| RCA["RootCauseAnalysisService (First-Order Rate + Mix Decomposition)"]
 
@@ -27,9 +27,9 @@ flowchart TB
     Pipeline --> Safety["JSqlParser AST Read-Only Safety Validator"]
     Safety --> Executor["Isolated Read-Only PostgreSQL DataSource Router (EXPLAIN + SELECT)"]
 
-    Host <--> Redis["Redis (Sliding AgentState + 3-Turn Snapshot + Multi-Node Pub/Sub Sync)"]
-    Host --> PG["PostgreSQL + pgvector HNSW (data_agent: 12 dsl_* & 3 memory_*)"]
-    Executor --> BizDB["Read-Only Business PostgreSQL DBs (demo_factory / Multi-PG Routing)"]
+    Host <--> Store["Short-Term Store (Default Zero-Redis In-Memory | Optional Redis + Pub/Sub Sync)"]
+    Host --> PG["PostgreSQL 16 + pgvector HNSW (data_agent: 12 dsl_* & 3 memory_*)"]
+    Executor --> BizDB["Read-Only PostgreSQL Business DBs (demo_factory 6-Table MES/QMS/EAM / Multi-PG)"]
 ```
 
 ---
@@ -44,63 +44,75 @@ flowchart TB
 | **SQL Injection & Safety** | High risk of string concatenation | LLM never relays SQL; JDBC `?` parameter binding + JSqlParser AST function/schema/table whitelist |
 | **Human-in-the-Loop** | Usually absent | Bound to immutable server-side `CompiledQueryPlan` (smart EXPLAIN auto-pass + TOCTOU-free approval + optional Redis Pub/Sub cross-node sync) |
 | **DB & Tenant Isolation** | Shares read-write credentials | Dual-datasource isolation (`metaDataSource` vs read-only `businessDataSource`) + fail-closed `:user.<key>` RLS (`header` / HMAC `signed` / `jwt`) |
-| **Modeling & Flywheel** | Ad-hoc prompt tuning | Declarative **YAML Semantic Model as Code**, `information_schema` auto-bootstrap, Golden/Bad Case flywheel UI, and MCP Server |
+| **Latency & Streaming UX** | Multiple slow blind ReAct loops | Direct SQL Fast-Path skips redundant Host LLM hops (0-LLM compile on Golden Case / DSL cache hit), streams real-time `[STEP_PROGRESS]` stages + charts + token-by-token summary |
+| **Modeling & Flywheel** | Ad-hoc prompt tuning | Declarative **YAML Semantic Model as Code**, `information_schema` auto-bootstrap, minimalist light/dark Web UI (with tucked 7-tab governance workbench), and standard MCP Server |
 
 ---
 
-## 5-Minute Quickstart
+## 5-Minute Quickstart (Minimal Stack: PostgreSQL + 1 LLM Key)
 
-### Option A: Local App + Containerized PostgreSQL & Redis (Recommended for Dev)
+No Redis and no Embedding API key are required for standalone mode — multi-turn follow-ups, HITL approval, root-cause analysis, YAML modeling, and MCP Server all work out-of-the-box.
 
-1. **Start PostgreSQL (pgvector) & Redis**:
+### Option A: Local App + Containerized PostgreSQL (Recommended for Dev)
+
+1. **Start PostgreSQL 16 (pgvector)**:
 
 ```bash
 cp .env.example .env
 docker compose up -d
+# Optional multi-node cluster mode with Redis:
+# docker compose --profile redis up -d
 ```
 
 This automatically initializes:
-- `data_agent` schema: **12 semantic metadata tables** (`dsl_*`, with pgvector HNSW cosine indexes on all 8 vector tables) + **3 long-term memory tables** (`memory_*`)
-- `demo_factory` schema: **14-month dynamic smart manufacturing (MES) dataset** (~160 `CURRENT_DATE`-anchored work orders across `workshops`, `production_lines`, `equipments`, `work_orders` for out-of-the-box YoY, MoM, trend, and root-cause analysis)
+- `data_agent` schema (**required**): **12 semantic metadata tables** (`dsl_*`, with pgvector HNSW cosine indexes on all 8 vector tables) + **3 long-term memory tables** (`memory_*`)
+- `demo_factory` schema (**optional sample dataset**): **6-table Smart Manufacturing (MES + QMS + EAM) dataset** (`workshops`, `production_lines`, `equipments`, `work_orders` spanning 14 months + `downtime_events` + `defect_records`) with 17 built-in manufacturing KPIs (**OEE**, **Availability**, **Performance**, **Plan Achievement**, **Yield Rate**, **Defect Rate**, **Equipment Downtime**, **MTTR**, **Defect Pareto**)
 - `data_agent_reader` role: strict read-only PostgreSQL user granted `SELECT` only on `demo_factory` (zero access to `data_agent.*`)
 
-2. **Configure API Keys**:
+> **Using an existing native PostgreSQL 16 (+ `pgvector`) instead of Docker?** Create database `open_data_agent`, then run `docker/initdb/01_schema_metadata.sql` and `02_schema_memory.sql` (also run `03_demo_manufacturing.sql` if you want the 6-table sample factory; skip `03` if connecting directly to your own PostgreSQL business database).
 
-Export your OpenAI-compatible LLM and Embedding keys, or copy `config/application-local.yaml.example` to `./config/application-local.yaml` (gitignored and never packaged into JARs):
+2. **Configure Your LLM Key** (Embedding is optional and auto-disabled when blank):
+
+Copy `config/application-local.yaml.example` to `./config/application-local.yaml` (project root `config/`, gitignored and never packaged into JARs — **do not** place it under `src/main/resources/`), or export environment variables:
 
 ```bash
 export LLM_API_KEY=your-llm-key
 export LLM_BASE_URL=https://api.deepseek.com
 export LLM_MODEL_NAME=deepseek-chat
 
-export EMBEDDING_BASE_URL=https://api.siliconflow.cn
-export EMBEDDING_API_KEY=your-embedding-key
-export EMBEDDING_MODEL=BAAI/bge-m3
+# Optional: enable pgvector HNSW hybrid retrieval for large metadata catalogs
+# export EMBEDDING_BASE_URL=https://api.siliconflow.cn
+# export EMBEDDING_API_KEY=your-embedding-key
+# export EMBEDDING_MODEL=BAAI/bge-m3
+
+# Optional: disable Fast-Path streaming LLM summary for 0-LLM deterministic summaries (default: true)
+# export DATA_AGENT_FAST_PATH_LLM_SUMMARY=false
 ```
 
 3. **Run Open Data Agent**:
 
+`spring.profiles.default` is set to `local`, so `./config/application-local.yaml` is loaded automatically whether you run via Maven or click **Run / Debug** directly in your IDE (pass `-Dspring.profiles.active=prod` in production to bypass `local`):
+
 ```bash
 mvn spring-boot:run
-# Or with ./config/application-local.yaml:
-# mvn spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
 ### Option B: One-Command Full-Stack Docker Deployment
 
-Edit `.env` with your `LLM_API_KEY` and `EMBEDDING_API_KEY`, then build and launch PostgreSQL + Redis + Open Data Agent together:
+Edit `.env` with your `LLM_API_KEY`, then build and launch PostgreSQL + Open Data Agent together (zero-Redis default):
 
 ```bash
 cp .env.example .env
 docker compose --profile full up -d --build
 ```
 
-Verify readiness at `http://localhost:8080/actuator/health`, then open `http://localhost:8080/index.html` and try:
-- `总产量是多少？`
-- `按车间对比总产量和良品率`
-- `本月比上月各车间总产量环比增长多少？`
+Verify readiness at `http://localhost:8080/actuator/health`, then open **`http://localhost:8080`** (minimalist Light/Dark UI with live execution steps, SVG charts, Trace drawer, and tucked Workbench) and try:
+- `按车间对比OEE、时间开动率和计划达成率`
+- `哪台设备的非计划停机时长最长？`
+- `按故障分类统计停机次数和平均修复时间MTTR`
+- `按不良分类统计质检不良数及占比`
+- `按小时查看最近24小时设备停机时长趋势`
 - `最近7天为什么良品率下降了？`
-- `列出已延期的生产工单明细`
 - Follow-up: `那焊装车间呢？`
 
 ---
@@ -111,9 +123,9 @@ Verify readiness at `http://localhost:8080/actuator/health`, then open `http://l
    - `GET /api/v1/metadata/yaml/export` — export live metadata to YAML
    - `POST /api/v1/metadata/yaml/validate` — safe-parse (`SafeConstructor`) and validate cross-references
    - `POST /api/v1/metadata/yaml/apply` — idempotently upsert into `data_agent.dsl_*` and optionally reindex pgvector
-   - Or manage directly in the Web UI's **YAML Model** & **Bootstrap** tabs.
+   - Or manage directly inside the Web UI's right-hand **Workbench** drawer (**YAML 模型** / **自动建模** / **案例治理** / **设置** tabs).
 2. **100% PostgreSQL-Native Single-DB & Multi-PG Routing**:
-   - Both metadata (`data_agent.dsl_*` & `memory_*` with `pgvector` HNSW) and isolated read-only business queries run natively on **PostgreSQL**.
+   - **100% PostgreSQL-Native Policy**: Metadata and read-only business queries run exclusively on **PostgreSQL** (`org.postgresql.Driver` & `readOnly=true` hard-locked in code). For heterogeneous legacy MES/ERP databases (SQL Server / Oracle / MySQL), sync read-only tables into PostgreSQL via external ETL, CDC, or `postgres_fdw`.
    - Single business DB: keep `DSL_DIALECT=postgresql` and configure `BIZ_DB_URL`, `BIZ_DB_USERNAME`, `BIZ_DB_PASSWORD`.
    - Multi-PG coexistence: register additional read-only PostgreSQL databases in `data_agent.dsl_datasource` (supporting `${ENV_VAR}` placeholders for credentials) and bind `dsl_entity.datasource_code`.
 
@@ -124,9 +136,9 @@ Verify readiness at `http://localhost:8080/actuator/health`, then open `http://l
 - **`metaDataSource` (`@Primary`)**: Read-write pool for MyBatis-Plus (`data_agent.dsl_*` and `data_agent.memory_*`).
 - **`businessDataSource` (`businessJdbcTemplate`)**: Isolated read-only pool injected exclusively into `SqlExecuteTool` / `BusinessDataSourceRouter`, enforced with dedicated read-only role, `readOnly=true`, session timeout, and `maxRows`.
 - **Production Security Controls**:
-  - `API_KEY_REQUIRED=true` + `DATA_AGENT_API_KEY` protects `/api/v1/**`, `/mcp/**`, and RPC endpoints using constant-time comparison.
+  - `API_KEY_REQUIRED=true` + `DATA_AGENT_API_KEY` protects `/api/v1/**` and `/mcp/**` using constant-time comparison.
   - `DATA_AGENT_USER_CONTEXT_MODE` (`header` | `signed` | `jwt`) + `DATA_AGENT_USER_CONTEXT_SECRET` verifies identity claims for fail-closed `:user.<key>` RLS.
-  - `DATA_AGENT_CARD_ENABLED=false` by default (opt-in when exposing `/.well-known/agent-card.json`).
+  - Dynamic multi-PG pools (`dsl_datasource`) hard-lock `readOnly=true` and `org.postgresql.Driver` in code.
 
 ---
 
@@ -144,12 +156,12 @@ Open Data Agent exposes a standard JSON-RPC 2.0 **Model Context Protocol (MCP)**
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/api/v1/chat` | `POST` / `GET` (SSE) | Streaming query with structured `[QUERY_RESULT_JSON]` & HITL SQL confirmation events |
+| `/api/v1/chat` | `POST` / `GET` (SSE) | Streaming query with live `[STEP_PROGRESS]` stages, `[QUERY_RESULT_JSON]` cards, HITL confirmation & streaming summary |
 | `/api/v1/chat/confirm` | `POST` (JSON) | Approve or reject a pending HITL SQL execution (supports multi-node Redis Pub/Sub sync) |
 | `/mcp` | `POST` (JSON-RPC 2.0) | Standard MCP Server (`initialize`, `ping`, `tools/list`, `tools/call`) |
 | `/api/v1/traces` | `GET` (JSON) | List recent per-turn execution traces (indexed by `traceId`) |
 | `/api/v1/traces/{id}` | `GET` (JSON) | Detailed trace by `traceId` or latest by `sessionId` |
-| `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | Inspect or reset Redis state, 3-turn snapshot stack, PG turns & summary |
+| `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | Inspect or reset short-term state (in-memory or Redis), 3-turn snapshot stack, PG turns & summary |
 | `/api/v1/memory/user/{userId}` | `GET` / `DELETE` | Inspect or reset long-term user profile & domain summaries |
 | `/api/v1/metadata/overview` | `GET` (JSON) | Inspect loaded DSL metadata & dynamic suggested questions (`?domain=`) |
 | `/api/v1/metadata/datasources` | `GET` / `POST /reload` | List registered read-only PostgreSQL business DBs (passwords masked) or hot-reload pools |
@@ -157,12 +169,11 @@ Open Data Agent exposes a standard JSON-RPC 2.0 **Model Context Protocol (MCP)**
 | `/api/v1/metadata/yaml/export` | `GET` (`text/yaml`) | Export semantic model as declarative YAML (`?domain=`) |
 | `/api/v1/metadata/yaml/validate` | `POST` (JSON) | Validate declarative YAML syntax and cross-object integrity |
 | `/api/v1/metadata/yaml/apply` | `POST` (JSON) | Idempotently apply declarative YAML to `data_agent.dsl_*` (+ optional `reindex`) |
-| `/api/v1/metadata/golden-cases` | `GET` / `POST` | List or create validated Golden Cases (dynamic Few-Shot library) |
+| `/api/v1/metadata/golden-cases` | `GET` / `POST` | List or create validated Golden Cases (auto-defaults blank description to `question` & initializes audit fields) |
 | `/api/v1/metadata/bad-cases` | `GET` / `POST /feedback` | List or report Bad Cases pending review |
-| `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | Validate human-corrected DSL and promote into Golden Cases |
+| `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | Validate human-corrected DSL and promote into Golden Cases (`POST /dismiss` to ignore) |
 | `/api/v1/metadata/bootstrap` | `POST` / `POST /apply` | Scan DB metadata to generate and idempotently apply a semantic model draft |
 | `/actuator/health` | `GET` (JSON) | Spring Boot Actuator readiness/liveness probe |
-| `/.well-known/agent-card.json` | `GET` (JSON) | Optional Agent Card metadata (`DATA_AGENT_CARD_ENABLED=true`) |
 
 ---
 
@@ -174,11 +185,11 @@ See [docs/benchmark.md](docs/benchmark.md) and [docs/dsl-schema-reference.md](do
 # Architecture & static guardrails
 mvn -B test -Dtest=ArchitectureGuardsTest
 
-# Full unit test suite + base-case regression + multi-domain benchmark
+# Full unit test suite + 30-case manufacturing compiler regression + multi-domain benchmark
 mvn -B clean test
 
-# Multi-domain PostgreSQL NL2DSL2SQL benchmark report (Manufacturing + E-Commerce)
-mvn -B test -Dtest=Nl2Dsl2SqlBenchmarkRunnerTest
+# Opt-in live LLM end-to-end Smart Manufacturing NL2DSL2SQL eval (requires LLM_API_KEY)
+RUN_LIVE_E2E_EVAL=true LLM_API_KEY=your-key mvn -B test -Dtest=ManufacturingLiveE2eEvalTest
 
 # Real PostgreSQL 16 + pgvector Testcontainers integration tests (auto-skipped if Docker unavailable)
 mvn -B test -Dtest=PostgresIntegrationTest
@@ -192,7 +203,8 @@ mvn -B test -Dtest=PostgresIntegrationTest
 - **v0.2.0**: PostgreSQL-native semantic engine with `dsl_datasource` multi-DB routing, `DATE_TRUNC` trends, metric `filter_expression` (`FILTER (WHERE ...)`), `dsl_filter` (`SYSTEM` / `NAMED` / `:user.<key>` RLS), Golden/Bad Case flywheel, 3-turn Redis snapshot stack, and offline Base Case regression suite.
 - **v0.3.0**: Deterministic `timeRange` presets + CTE/Window `comparison` (`MOM` / `YOY` / `SHARE`), `information_schema` auto-modeling bootstrap, PG `EXPLAIN` smart HITL + clarification, structured SSE `[QUERY_RESULT_JSON]` with zero-CDN SVG charts, and `analyze_root_cause`.
 - **v0.4.0**: Deterministic server-side `SemanticQueryPipeline` + immutable `CompiledQueryPlan`, JSqlParser AST read-only whitelist (`SqlSafetyValidator`) + `ArchitectureGuardsTest`, gap-safe calendar-interval YoY/MoM self-joins, statistically exact `RootCauseAnalysisService` (`polarity` + Rate/Mix decomposition), and hybrid pgvector + lexical/enum RRF retrieval.
-- **v0.5.0 (Current)**: 100% **PostgreSQL-native** semantic engine upgrade with Declarative **YAML Semantic Model as Code**, standard **MCP Server** (`POST /mcp`), advanced DSL (**OR groups / grouped Top-N `windowRank` / `offset` / `GENERATE_SERIES` `fillMissingBuckets` / cross-fact `drillAcross`**), pluggable identity verification (`header` / `signed` / `jwt`) & distributed Redis Pub/Sub sync, pgvector HNSW indexes & 14-month dynamic demo data, multi-stage Docker full-stack deployment, 6-tab flywheel Web UI, Testcontainers PG integration tests, and reproducible multi-domain benchmark.
+- **v0.5.0**: 100% **PostgreSQL-native** semantic engine upgrade with Declarative **YAML Semantic Model as Code**, standard **MCP Server** (`POST /mcp`), advanced DSL (**OR groups / grouped Top-N `windowRank` / `offset` / `GENERATE_SERIES` `fillMissingBuckets` / cross-fact `drillAcross`**), pluggable identity verification (`header` / `signed` / `jwt`) & distributed Redis Pub/Sub sync, pgvector HNSW indexes & 14-month dynamic demo data, multi-stage Docker full-stack deployment, 6-tab flywheel Web UI, Testcontainers PG integration tests, and reproducible multi-domain benchmark.
+- **v0.6.0 (Current)**: **Smart Manufacturing Phase 1 & Zero-Friction Open-Source Release** — minimal quickstart with **PostgreSQL + 1 LLM Key only** (clean zero-Redis `InMemory` stores, zero-Embedding auto-disable + async batch vector seeding, and `spring.profiles.default=local` zero-flag IDE launch), 6-table **MES/QMS/EAM** reference model (`downtime_events`, `defect_records`, 17 KPIs including OEE / Availability / Performance / Plan Achievement / MTTR / Defect Pareto), native PG **`HOUR`** granularity & `LAST_24_HOURS`/`LAST_48_HOURS` presets, minimalist **Light/Dark Web UI** with live `[STEP_PROGRESS]` pipeline streaming + Fast-Path streaming summary (with deterministic fallback) + tucked 7-tab Workbench, PG-only security hard-locks & legacy A2A removal, aligned PG aggregate/percentile AST whitelist, thin `McpServerService`, zero `LambdaQueryWrapper`, and opt-in Live LLM E2E Manufacturing Eval.
 
 ## Contributing & Security
 

@@ -91,7 +91,7 @@ public class DslMetaDataServiceImpl implements IDslMetaDataService {
             DslGoldenCaseMapper dslGoldenCaseMapper,
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             @Autowired(required = false) RedisConnectionFactory redisConnectionFactory,
-            @Value("${data-agent.distributed.redis-sync-enabled:true}") boolean redisSyncEnabled) {
+            @Value("${data-agent.distributed.redis-sync-enabled:false}") boolean redisSyncEnabled) {
         this.dslDataSourceMapper = dslDataSourceMapper;
         this.dslEntityMapper = dslEntityMapper;
         this.dslAttributeMapper = dslAttributeMapper;

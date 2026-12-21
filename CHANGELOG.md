@@ -4,6 +4,35 @@ All notable changes to **Open Data Agent** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.6.0] - 2026-12-21
+
+### Added
+- **Zero-Redis & Zero-Embedding Minimal Open-Source Stack**:
+  - Added `ManagedAgentStateStore`, `InMemoryAgentStateStore`, and `InMemorySessionSnapshotStore` (`data-agent.memory.store=memory` by default), enabling full multi-turn conversations, 3-turn semantic snapshot stacks, and healthy `/actuator/health` with **PostgreSQL + 1 LLM API key only** (Redis remains opt-in via `--profile redis` and `DATA_AGENT_MEMORY_STORE=redis` for multi-node deployments).
+  - Added `embedding.enabled=auto|true|false` auto-detection and OpenAI-compatible `embedBatch` in `EmbeddingClient`, plus non-blocking virtual-thread startup seeding in `DslEmbeddingSeedService` (zero startup stall and zero error spam when no embedding key is configured).
+- **Smart Manufacturing Phase 1 Reference Model (MES + QMS + EAM)**:
+  - Expanded `demo_factory` (`03_demo_manufacturing.sql`, idempotent `docker/migrations/v0.6.0_upgrade.sql`, and `examples/semantic-model-manufacturing.yaml`) from 4 to **6 entities** by adding `downtime_events` (equipment fault events) and `defect_records` (quality defect Pareto records), plus `started_at`, `planned_runtime_minutes`, and `ideal_cycle_seconds` on `work_orders`.
+  - Added 9 industrial manufacturing KPIs (`oee`, `availability_rate`, `performance_rate`, `plan_achievement_rate`, `defect_rate`, `equipment_downtime`, `downtime_count`, `mttr_minutes`, `defect_record_qty`), 7 dimensions, 2 named filters (`unplanned_downtime`, `scrap_defect`), 12 synonyms, and 5 Golden Cases.
+- **Industrial Hourly Time Analytics**: Added native PostgreSQL `HOUR` granularity (`DATE_TRUNC('hour', ...)` + `GENERATE_SERIES(..., INTERVAL '1 hour')`) and `LAST_24_HOURS` / `LAST_48_HOURS` timestamp-aware presets.
+- **Minimalist Dual-Theme Web UI & Live Streaming UX**:
+  - Redesigned zero-build `index.html` with pearl-white light (default) & obsidian dark themes, centered Welcome Hero 2x2 prompt cards, minimalist 4-action header (`New Chat` / `Traces` / `Workbench` / Theme toggle), floating capsule composer with live abort (`Stop`), and tucked 7-tab Workbench drawer (including dedicated `Settings` tab for Domain, API Key, and RLS `X-User-Context`).
+  - Added real-time `[STEP_PROGRESS]` SSE stage streaming across `SqlHitlRunner` and `DataAgentServiceImpl`, enabled Fast-Path streaming LLM business summaries by default (`DATA_AGENT_FAST_PATH_LLM_SUMMARY=true`, supporting both single-row KPIs and grouped results with deterministic fallback on stream errors), and subscribed `bridgeFlux` before `workFlux` to prevent early progress loss.
+- **Live End-to-End Manufacturing Evaluation**: Added opt-in `ManufacturingLiveE2eEvalTest` (`RUN_LIVE_E2E_EVAL=true`) measuring real LLM end-to-end NL → Intent → Retrieval → DSL → PG SQL → AST accuracy and latency, alongside 7 new manufacturing regression cases (`BC-24..BC-30`) and `StandaloneZeroDepTest`.
+
+### Changed & Removed
+- **Removed Legacy A2A/AgentCard Server**: Removed `agentscope-a2a-spring-boot-starter`, `DataAgentServerConfig`, `SqlAgentPrompt`, and `AgentToolRegistry` (guarded by `ArchitectureGuardsTest`), unifying external agent integration on REST/SSE and standard MCP (`POST /mcp`).
+- **Thin MCP Controller & Explicit XML Memory Queries**: Extracted `McpServerService` from `McpServerController` (reading app version dynamically from configuration) and migrated remaining `LambdaQueryWrapper` calls in `MemorySummaryJob` and `MemoryProfileJob` to explicit PostgreSQL Mapper XML SQL.
+- **PG-Only Cleanup**: Removed dead `SqlDialect.extraForbiddenKeywords()` and duplicate `dsl.translator.dialect` config; reused singleton `PostgreSqlTranslator` across dynamic pools.
+
+### Fixed
+- **PG Read-Only & Driver Security Hard-Lock**: `BusinessDataSourceRouter` and `DataSourceConfig` now enforce `readOnly=true` and `org.postgresql.Driver` unconditionally in code, rejecting non-PG driver class names and ignoring `read_only=false`.
+- **AST Whitelist Alignment**: Added PostgreSQL native aggregates and statistical functions (`STRING_AGG`, `ARRAY_AGG`, `BOOL_AND`, `BOOL_OR`, `JSON_AGG`, `JSONB_AGG`, `STDDEV*`, `VARIANCE`/`VAR_*`, `PERCENTILE_CONT`, `PERCENTILE_DISC`) to `SqlSafetyValidator`, eliminating false rejections on Enricher-supported expressions.
+- **Developer Ergonomics & Data Integrity**:
+  - Set `spring.profiles.default=local` and inherited `agentscope.openai.*` into `data-agent.model.tiers.*` so `./config/application-local.yaml` loads automatically when running directly from IDEs without explicit profile flags and works consistently with any OpenAI-compatible provider.
+  - Updated Golden Case creation/promotion (`BadCaseService` & `DslGoldenCaseMapper.xml`) to initialize `last_editor`/`last_edited_dt` on insert and default blank `description` to `question`.
+  - Handled `NoResourceFoundException` (404) and `HttpRequestMethodNotSupportedException` (405) cleanly in `GlobalExceptionHandler` and embedded an inline SVG favicon in `index.html`.
+- **Concurrency Isolation**: Bound unique per-turn `traceId` on `DataAgentChatContext` to prevent same-session concurrent trace cross-contamination, and guarded `SqlConfirmRegistry` Redis session-key deletion with compare-before-delete so completing an older confirmation never wipes a newer concurrent slot.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

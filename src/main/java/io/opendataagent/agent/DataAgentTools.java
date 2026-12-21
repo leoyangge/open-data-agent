@@ -56,7 +56,7 @@ public class DataAgentTools {
                     chatCtx.getSessionId(), trimmed);
             if (traceRecorder != null) {
                 try (var timer = traceRecorder.timedStep(
-                        chatCtx.getSessionId(), "call_sql_agent", trimmed)) {
+                        chatCtx.resolveTraceKey(), "call_sql_agent", trimmed)) {
                     return sqlHitlRunner.run(trimmed, chatCtx);
                 }
             }
@@ -96,7 +96,7 @@ public class DataAgentTools {
         var userCtx = chatCtx != null ? chatCtx.getUserContext() : java.util.Map.<String, String>of();
         try {
             if (chatCtx != null && traceRecorder != null) {
-                traceRecorder.step(chatCtx.getSessionId(), "analyze_root_cause",
+                traceRecorder.step(chatCtx.resolveTraceKey(), "analyze_root_cause",
                         "metric=" + metric + ", direction=" + direction
                                 + ", range=" + timeRangePreset + ", compare=" + compareMode);
             }

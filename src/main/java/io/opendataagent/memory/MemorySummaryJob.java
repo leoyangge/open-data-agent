@@ -1,6 +1,5 @@
 package io.opendataagent.memory;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
@@ -162,18 +161,9 @@ public class MemorySummaryJob {
         Object domainObj = candidate.get("domainCode");
         String domainCode = domainObj == null ? null : String.valueOf(domainObj);
 
-        MemorySessionSummary previous = summaryMapper.selectOne(
-                new LambdaQueryWrapper<MemorySessionSummary>()
-                        .eq(MemorySessionSummary::getSessionId, sessionId));
-        LambdaQueryWrapper<MemorySessionArchive> query =
-                new LambdaQueryWrapper<MemorySessionArchive>()
-                        .eq(MemorySessionArchive::getSessionId, sessionId);
-        if (previous != null && previous.getLastTurnAt() != null) {
-            query.gt(MemorySessionArchive::getCreatedAt, previous.getLastTurnAt());
-        }
-        query.orderByAsc(MemorySessionArchive::getCreatedAt);
-
-        List<MemorySessionArchive> newTurns = archiveMapper.selectList(query);
+        MemorySessionSummary previous = summaryMapper.selectBySessionId(sessionId);
+        List<MemorySessionArchive> newTurns = archiveMapper.selectBySessionIdAfter(
+                sessionId, previous != null ? previous.getLastTurnAt() : null);
         if (newTurns == null || newTurns.size() < Math.max(1, minNewTurns)) {
             log.debug("[MemorySummary] 新增轮次不足，跳过: sessionId={}, newTurns={}, min={}",
                     sessionId, newTurns == null ? 0 : newTurns.size(), minNewTurns);
@@ -217,7 +207,8 @@ public class MemorySummaryJob {
     }
 
     private void updateSummaryEmbeddingQuietly(String sessionId, String summaryText) {
-        if (embeddingClient == null || summaryText == null || summaryText.isBlank()) {
+        if (embeddingClient == null || embeddingClient.isDisabled()
+                || summaryText == null || summaryText.isBlank()) {
             return;
         }
         try {

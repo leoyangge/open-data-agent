@@ -451,8 +451,8 @@ public class SemanticDslEnricher {
                 joins, joinedEntities, entityTableAliases, whereConditions, attributeCache, fanOutSensitive);
 
         if (timeBucket != null && timeRangeResult != null) {
-            timeBucket.setRangeStart(java.sql.Date.valueOf(timeRangeResult.bounds().startInclusive()));
-            timeBucket.setRangeEnd(java.sql.Date.valueOf(timeRangeResult.bounds().endExclusive()));
+            timeBucket.setRangeStart(timeRangeResult.rangeStartParam());
+            timeBucket.setRangeEnd(timeRangeResult.rangeEndParam());
         }
 
         if (Boolean.TRUE.equals(semanticDSL.getFillMissingBuckets())) {
@@ -503,6 +503,8 @@ public class SemanticDslEnricher {
             String physicalColumn,
             String preset,
             SemanticTimeRange.DateBounds bounds,
+            Object rangeStartParam,
+            Object rangeEndParam,
             int whereIndex) {
     }
 
@@ -528,12 +530,18 @@ public class SemanticDslEnricher {
         }
 
         String qualifiedCol;
+        String columnDataType = null;
         if (timeRange.getField() == null || timeRange.getField().isBlank()) {
             if (mainEntity.getDefaultTimeColumn() == null || mainEntity.getDefaultTimeColumn().isBlank()) {
                 throw new DataAgentException("timeRange.field 为空且主实体未配置 default_time_column");
             }
             String defCol = mainEntity.getDefaultTimeColumn().trim();
             qualifiedCol = defCol.contains(".") ? defCol : mainEntity.getPhysicalTable() + "." + defCol;
+            String bareCol = defCol.contains(".") ? defCol.substring(defCol.lastIndexOf('.') + 1) : defCol;
+            DslAttribute matchedAttr = findAttribute(bareCol, mainEntity.getEntityCode(), joinedEntities, candidate, attributeCache);
+            if (matchedAttr != null) {
+                columnDataType = matchedAttr.getDataType();
+            }
         } else {
             String field = timeRange.getField().trim();
             DslDimension dim = field.contains(".") ? null : findDimension(field, candidate);
@@ -550,18 +558,36 @@ public class SemanticDslEnricher {
                 ensureJoinsForEntity(attr.getEntityCode(), mainEntity, candidate,
                         joins, joinedEntities, entityTableAliases, fanOutSensitive);
                 qualifiedCol = qualifyAttributeColumn(attr, mainEntity, candidate, entityTableAliases);
+                columnDataType = attr.getDataType();
             }
+        }
+
+        Object startParam;
+        Object endParam;
+        if (timeRange.isHourlyPreset() && isTimestampDataType(columnDataType)) {
+            SemanticTimeRange.TimestampBounds tsBounds = timeRange.resolveTimestampBounds();
+            startParam = tsBounds.startInclusive();
+            endParam = tsBounds.endExclusive();
+        } else {
+            startParam = java.sql.Date.valueOf(bounds.startInclusive());
+            endParam = java.sql.Date.valueOf(bounds.endExclusive());
         }
 
         int idx = whereConditions.size();
         EnrichedQueryDSL.WhereColumn where = new EnrichedQueryDSL.WhereColumn();
         where.setExpression(qualifiedCol + " >= ? AND " + qualifiedCol + " < ?");
-        where.setParameters(List.of(
-                java.sql.Date.valueOf(bounds.startInclusive()),
-                java.sql.Date.valueOf(bounds.endExclusive())));
+        where.setParameters(List.of(startParam, endParam));
         where.setSystemFilter(false);
         whereConditions.add(where);
-        return new TimeRangeEnrichResult(qualifiedCol, preset, bounds, idx);
+        return new TimeRangeEnrichResult(qualifiedCol, preset, bounds, startParam, endParam, idx);
+    }
+
+    private static boolean isTimestampDataType(String dataType) {
+        if (dataType == null || dataType.isBlank()) {
+            return false;
+        }
+        String lower = dataType.trim().toLowerCase(Locale.ROOT);
+        return lower.contains("timestamp") || lower.contains("datetime");
     }
 
     private EnrichedQueryDSL.EnrichedComparison enrichComparison(

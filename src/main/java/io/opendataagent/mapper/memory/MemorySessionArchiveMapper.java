@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -24,6 +25,13 @@ public interface MemorySessionArchiveMapper extends BaseMapper<MemorySessionArch
     List<MemorySessionArchive> selectRecentBySessionId(
             @Param("sessionId") String sessionId,
             @Param("limit") int limit);
+
+    /**
+     * 按 sessionId 查询指定时间点之后的增量轮次（正序，显式 XML PG SQL）。
+     */
+    List<MemorySessionArchive> selectBySessionIdAfter(
+            @Param("sessionId") String sessionId,
+            @Param("afterCreatedAt") OffsetDateTime afterCreatedAt);
 
     /**
      * 找"已结束且有新增轮次待摘要"的会话候选：

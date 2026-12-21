@@ -5,6 +5,7 @@ import io.opendataagent.config.MemoryProperties;
 import io.opendataagent.memory.SessionSnapshotStore;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,7 @@ import java.util.Objects;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "data-agent.memory.store", havingValue = "redis")
 public class RedisSessionSnapshotStore implements SessionSnapshotStore {
 
     /** 快照键前缀 */

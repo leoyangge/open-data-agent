@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: open-data-agent
+  profiles:
+    # Auto-load ./config/application-local.yaml when running directly from an IDE without explicit profile flags
+    default: local
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/open_data_agent?options=-c%20search_path%3Ddata_agent%2Cpublic}
     username: ${DB_USERNAME:postgres}
@@ -29,19 +32,23 @@ data-agent:
     # User context extraction mode for RLS (:user.<key>): header (local dev) | signed (HMAC-SHA256) | jwt (HS256 Bearer)
     user-context-mode: ${DATA_AGENT_USER_CONTEXT_MODE:header}
     user-context-secret: ${DATA_AGENT_USER_CONTEXT_SECRET:}
+  memory:
+    # Short-term session store: memory (zero-Redis standalone default) | redis (multi-node cluster)
+    store: ${DATA_AGENT_MEMORY_STORE:memory}
   distributed:
-    redis-sync-enabled: ${DATA_AGENT_REDIS_SYNC_ENABLED:true}
+    # Cross-node Redis Pub/Sub sync (HITL confirm + metadata cache eviction); enable in multi-node Redis mode
+    redis-sync-enabled: ${DATA_AGENT_REDIS_SYNC_ENABLED:false}
   model:
     default-tier: strong
     tiers:
       fast:
-        model-name: ${LLM_FAST_MODEL_NAME:${LLM_MODEL_NAME:deepseek-chat}}
-        api-key: ${LLM_API_KEY:}
-        base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+        model-name: ${LLM_FAST_MODEL_NAME:${agentscope.openai.model-name:deepseek-chat}}
+        api-key: ${LLM_API_KEY:${agentscope.openai.api-key:}}
+        base-url: ${LLM_BASE_URL:${agentscope.openai.base-url:https://api.deepseek.com}}
       strong:
-        model-name: ${LLM_MODEL_NAME:deepseek-chat}
-        api-key: ${LLM_API_KEY:}
-        base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+        model-name: ${LLM_MODEL_NAME:${agentscope.openai.model-name:deepseek-chat}}
+        api-key: ${LLM_API_KEY:${agentscope.openai.api-key:}}
+        base-url: ${LLM_BASE_URL:${agentscope.openai.base-url:https://api.deepseek.com}}
     complexity:
       simple-keywords: [是多少, 有多少, 数量, 总数, 总计, 均值, 平均, 最高, 最低]
       complex-keywords: [对比, 比较, 分别, 各个, 同比, 环比, 明细, 列出, 清单, 以及, 并且, 同时]
@@ -62,7 +69,7 @@ data-agent:
     smart-detail-auto-limit: ${DATA_AGENT_CONFIRM_SMART_DETAIL_LIMIT:50}
   fast-path:
     enabled: ${DATA_AGENT_FAST_PATH_ENABLED:true}
-    llm-summary: ${DATA_AGENT_FAST_PATH_LLM_SUMMARY:false}
+    llm-summary: ${DATA_AGENT_FAST_PATH_LLM_SUMMARY:true}
 
 agentscope:
   model:
@@ -71,16 +78,11 @@ agentscope:
     api-key: ${LLM_API_KEY:}
     base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     model-name: ${LLM_MODEL_NAME:deepseek-chat}
-  a2a:
-    server:
-      # Disabled by default to prevent unauthenticated AgentCard / RPC exposure; opt-in via DATA_AGENT_CARD_ENABLED=true
-      enabled: ${DATA_AGENT_CARD_ENABLED:false}
-      card:
-        name: open-data-agent
-        description: Open Data Agent — Semantic NL2DSL2SQL Data Query Agent (NLP -> DSL -> SQL)
 
 embedding:
-  base-url: ${EMBEDDING_BASE_URL:http://localhost:8082}
+  # auto (default: enabled only when base-url + key or local endpoint is set) | true | false
+  enabled: ${EMBEDDING_ENABLED:auto}
+  base-url: ${EMBEDDING_BASE_URL:}
   api-key: ${EMBEDDING_API_KEY:}
   model: ${EMBEDDING_MODEL:BAAI/bge-m3}
   endpoint-path: ${EMBEDDING_ENDPOINT_PATH:/v1/embeddings}
@@ -125,8 +127,6 @@ dsl:
   dialect: ${DSL_DIALECT:postgresql}
   metadata:
     cache-ttl-ms: ${DSL_METADATA_CACHE_TTL_MS:60000}
-  translator:
-    dialect: ${DSL_DIALECT:postgresql}
   pipeline:
     max-compile-attempts: ${DSL_PIPELINE_MAX_COMPILE_ATTEMPTS:3}
     dsl-cache-enabled: ${DSL_PIPELINE_DSL_CACHE_ENABLED:true}
@@ -150,6 +150,11 @@ dsl:
     golden-case-top-k: ${DSL_RETRIEVER_GOLDEN_CASE_TOP_K:3}
     named-filter-top-k: ${DSL_RETRIEVER_NAMED_FILTER_TOP_K:5}
 
+info:
+  app:
+    name: open-data-agent
+    version: 0.6.0
+
 management:
   endpoints:
     web:
@@ -158,6 +163,10 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+  health:
+    redis:
+      # Disabled by default in standalone zero-Redis mode so /actuator/health stays UP without Redis
+      enabled: ${DATA_AGENT_REDIS_HEALTH_ENABLED:false}
 
 logging:
   level:

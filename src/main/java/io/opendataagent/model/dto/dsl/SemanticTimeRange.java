@@ -2,21 +2,25 @@ package io.opendataagent.model.dto.dsl;
 
 import lombok.Data;
 
+import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Deterministic relative or explicit date range filter for PostgreSQL queries.
+ * Deterministic relative or explicit date/timestamp range filter for PostgreSQL queries.
  * Compiles to index-friendly half-open predicates {@code col >= ? AND col < ?}.
  */
 @Data
 public class SemanticTimeRange {
 
     public static final Set<String> SUPPORTED_PRESETS = Set.of(
+            "LAST_24_HOURS", "LAST_48_HOURS",
             "TODAY", "YESTERDAY",
             "LAST_7_DAYS", "LAST_30_DAYS",
             "THIS_WEEK", "LAST_WEEK",
@@ -52,6 +56,32 @@ public class SemanticTimeRange {
 
     /** Optional anchor date (YYYY-MM-DD) overriding LocalDate.now() for deterministic evaluation */
     private String anchorDate;
+
+    public record TimestampBounds(Timestamp startInclusive, Timestamp endExclusive) {
+    }
+
+    public boolean isHourlyPreset() {
+        String p = normalizedPreset();
+        return "LAST_24_HOURS".equals(p) || "LAST_48_HOURS".equals(p);
+    }
+
+    public TimestampBounds resolveTimestampBounds() {
+        return resolveTimestampBounds(defaultZoneId);
+    }
+
+    public TimestampBounds resolveTimestampBounds(ZoneId zoneId) {
+        ZoneId zone = zoneId != null ? zoneId : defaultZoneId;
+        String p = normalizedPreset();
+        int hours = "LAST_48_HOURS".equals(p) ? 48 : 24;
+        ZonedDateTime end;
+        if (anchorDate != null && !anchorDate.isBlank()) {
+            end = LocalDate.parse(anchorDate.trim()).plusDays(1).atStartOfDay(zone);
+        } else {
+            end = ZonedDateTime.now(zone).truncatedTo(ChronoUnit.MINUTES);
+        }
+        ZonedDateTime start = end.minusHours(hours);
+        return new TimestampBounds(Timestamp.from(start.toInstant()), Timestamp.from(end.toInstant()));
+    }
 
     public record DateBounds(LocalDate startInclusive, LocalDate endExclusive) {
 
@@ -92,7 +122,7 @@ public class SemanticTimeRange {
                 return "WEEK".equals(g) ? alignedStart.minusWeeks(52) : alignedStart.minusYears(1);
             }
             return switch (g) {
-                case "DAY" -> alignedStart.minusDays(1);
+                case "HOUR", "DAY" -> alignedStart.minusDays(1);
                 case "WEEK" -> alignedStart.minusWeeks(1);
                 case "MONTH" -> alignedStart.minusMonths(1);
                 case "QUARTER" -> alignedStart.minusMonths(3);
@@ -146,6 +176,8 @@ public class SemanticTimeRange {
             throw new IllegalArgumentException("timeRange.preset 不能为空");
         }
         return switch (p) {
+            case "LAST_24_HOURS" -> new DateBounds(anchor.minusDays(1), anchor.plusDays(1));
+            case "LAST_48_HOURS" -> new DateBounds(anchor.minusDays(2), anchor.plusDays(1));
             case "TODAY" -> new DateBounds(anchor, anchor.plusDays(1));
             case "YESTERDAY" -> new DateBounds(anchor.minusDays(1), anchor);
             case "LAST_7_DAYS" -> new DateBounds(anchor.minusDays(6), anchor.plusDays(1));

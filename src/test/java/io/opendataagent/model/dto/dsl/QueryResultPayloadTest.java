@@ -90,7 +90,7 @@ class QueryResultPayloadTest {
         }
 
         // 1. LLM tool result truncates serialized JSON to first 30 rows & includes safety cap warning
-        String llmText = io.opendataagent.tools.AgentToolRegistry.formatToolResultForLlm(bigRows, 30, 500);
+        String llmText = io.opendataagent.semantic.pipeline.SemanticQueryPipeline.formatToolResultForLlm(bigRows, 30, 500);
         assertTrue(llmText.contains("返回 500 行数据"));
         assertTrue(llmText.contains("已触达安全返回行数上限（500 行）"));
         assertTrue(llmText.contains("仅向模型展示前 30 行样本"));

@@ -401,18 +401,18 @@ class SemanticModelYamlServiceTest {
         assertTrue(result.getErrors().isEmpty());
         assertTrue(result.getWarnings().isEmpty(), "Example YAML should have no warnings: " + result.getWarnings());
 
-        // Exact equivalence with docker/initdb/03_demo_manufacturing.sql
+        // Exact equivalence with docker/initdb/03_demo_manufacturing.sql (v0.6.0 MES/QMS/EAM suite)
         assertEquals(0, result.getCounts().get("datasources"));
-        assertEquals(4, result.getCounts().get("entities"));
-        assertEquals(24, result.getCounts().get("attributes"));
-        assertEquals(3, result.getCounts().get("relations"));
-        assertEquals(8, result.getCounts().get("metrics"));
-        assertEquals(8, result.getCounts().get("dimensions"));
-        assertEquals(16, result.getCounts().get("dimensionValues"));
-        assertEquals(15, result.getCounts().get("metricDimensions"));
-        assertEquals(2, result.getCounts().get("filters"));
-        assertEquals(12, result.getCounts().get("synonyms"));
-        assertEquals(5, result.getCounts().get("goldenCases"));
+        assertEquals(6, result.getCounts().get("entities"));
+        assertEquals(42, result.getCounts().get("attributes"));
+        assertEquals(7, result.getCounts().get("relations"));
+        assertEquals(17, result.getCounts().get("metrics"));
+        assertEquals(15, result.getCounts().get("dimensions"));
+        assertEquals(29, result.getCounts().get("dimensionValues"));
+        assertEquals(32, result.getCounts().get("metricDimensions"));
+        assertEquals(4, result.getCounts().get("filters"));
+        assertEquals(24, result.getCounts().get("synonyms"));
+        assertEquals(10, result.getCounts().get("goldenCases"));
     }
 
     @Test

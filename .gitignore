@@ -12,6 +12,8 @@ build/
 .vscode/
 .classpath
 .project
+.openidea
+.github
 .settings/
 
 ### Local secrets & runtime data ###

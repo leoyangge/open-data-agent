@@ -2,6 +2,7 @@
 #   mvn spring-boot:run -Dspring-boot.run.profiles=local
 # Spring Boot automatically loads ./config/application-local.yaml outside the JAR.
 # config/application-local.yaml is gitignored and never packaged into target/*.jar.
+# Minimal quickstart requires ONLY PostgreSQL + agentscope.openai.api-key (no Redis / no Embedding needed).
 
 spring:
   datasource:
@@ -16,19 +17,20 @@ data-agent:
     username: data_agent_reader
     password: "data_agent_reader"
     read-only: true
+  memory:
+    # memory (zero-Redis standalone default) | redis (multi-node cluster)
+    store: memory
+  distributed:
+    redis-sync-enabled: false
   security:
     api-key-required: false
     api-key: ""
     # header (local dev) | signed (HMAC-SHA256) | jwt (HS256 Bearer)
     user-context-mode: header
     user-context-secret: ""
-  distributed:
-    redis-sync-enabled: true
 
 dsl:
   dialect: postgresql
-  translator:
-    dialect: postgresql
 
 agentscope:
   openai:
@@ -36,7 +38,10 @@ agentscope:
     base-url: "https://api.deepseek.com"
     model-name: "deepseek-chat"
 
+# Optional: leave enabled=auto with blank base-url for zero-embedding lexical mode,
+# or fill base-url + api-key to enable pgvector HNSW hybrid RRF recall.
 embedding:
-  base-url: "https://api.siliconflow.cn"
-  api-key: "sk-your-embedding-api-key"
+  enabled: auto
+  base-url: ""
+  api-key: ""
   model: "BAAI/bge-m3"

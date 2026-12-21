@@ -108,19 +108,24 @@ public class BadCaseService {
             throw new DataAgentException("question 不能为空");
         }
         String normalizedDsl = validateAndNormalizeDsl(dslJson, intent);
+        String trimmedQuestion = question.trim();
         String code = (caseCode != null && !caseCode.isBlank())
                 ? caseCode.trim()
                 : "gc_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String operator = (creator == null || creator.isBlank()) ? "admin" : creator.trim();
+        long now = System.currentTimeMillis();
 
         DslGoldenCase gc = new DslGoldenCase();
         gc.setCaseCode(code);
-        gc.setQuestion(question.trim());
+        gc.setQuestion(trimmedQuestion);
         gc.setIntent(resolveIntentName(intent, normalizedDsl));
         gc.setDslJson(normalizedDsl);
-        gc.setDescription(description);
+        gc.setDescription(resolveDescription(description, trimmedQuestion));
         gc.setSource("MANUAL");
-        gc.setCreator(creator == null || creator.isBlank() ? "admin" : creator.trim());
-        gc.setCreatedDt(System.currentTimeMillis());
+        gc.setCreator(operator);
+        gc.setCreatedDt(now);
+        gc.setLastEditor(operator);
+        gc.setLastEditedDt(now);
         goldenCaseMapper.insertCase(gc);
 
         trySeedGoldenCaseEmbedding(gc);
@@ -146,17 +151,20 @@ public class BadCaseService {
                 : bad.getDslJson();
         String normalizedDsl = validateAndNormalizeDsl(dslToUse, targetIntent);
 
+        String operator = (reviewer == null || reviewer.isBlank()) ? "reviewer" : reviewer.trim();
+        long now = System.currentTimeMillis();
+
         DslGoldenCase gc = new DslGoldenCase();
-        gc.setCaseCode("gc_bc_" + badCaseId + "_" + Long.toString(System.currentTimeMillis(), 36));
+        gc.setCaseCode("gc_bc_" + badCaseId + "_" + Long.toString(now, 36));
         gc.setQuestion(bad.getQuestion());
         gc.setIntent(resolveIntentName(targetIntent, normalizedDsl));
         gc.setDslJson(normalizedDsl);
-        gc.setDescription(description != null && !description.isBlank()
-                ? description.trim()
-                : "Promoted from bad_case #" + badCaseId);
+        gc.setDescription(resolveDescription(description, bad.getQuestion()));
         gc.setSource("PROMOTED_BAD_CASE");
-        gc.setCreator(reviewer == null || reviewer.isBlank() ? "reviewer" : reviewer.trim());
-        gc.setCreatedDt(System.currentTimeMillis());
+        gc.setCreator(operator);
+        gc.setCreatedDt(now);
+        gc.setLastEditor(operator);
+        gc.setLastEditedDt(now);
         goldenCaseMapper.insertCase(gc);
 
         trySeedGoldenCaseEmbedding(gc);
@@ -219,19 +227,26 @@ public class BadCaseService {
     }
 
     private void trySeedGoldenCaseEmbedding(DslGoldenCase gc) {
-        if (gc.getId() == null) {
+        if (gc.getId() == null || embeddingClient == null || embeddingClient.isDisabled()) {
             return;
         }
         try {
-            String text = gc.getQuestion()
-                    + (gc.getDescription() != null && !gc.getDescription().isBlank()
-                    ? " " + gc.getDescription() : "");
+            String desc = gc.getDescription();
+            boolean appendDesc = desc != null && !desc.isBlank() && !desc.equals(gc.getQuestion());
+            String text = appendDesc ? (gc.getQuestion() + " " + desc) : gc.getQuestion();
             float[] vec = embeddingClient.embed(text);
             goldenCaseMapper.updateEmbedding(gc.getId(), EmbeddingClient.toVectorStr(vec));
         } catch (Exception e) {
             log.warn("[GoldenCase] Embedding skipped for caseCode={} (can reindex later): {}",
                     gc.getCaseCode(), e.getMessage());
         }
+    }
+
+    private static String resolveDescription(String description, String fallbackQuestion) {
+        String raw = (description != null && !description.isBlank())
+                ? description.trim()
+                : (fallbackQuestion != null ? fallbackQuestion.trim() : null);
+        return abbreviate(raw, 497);
     }
 
     private static String abbreviate(String text, int maxLen) {

@@ -5,7 +5,7 @@ import java.util.Locale;
 
 /**
  * Supported business database SQL dialect (PostgreSQL-only).
- * Encapsulates display name, read-only session init SQL, and forbidden functions.
+ * Encapsulates display name and read-only session init SQL.
  */
 public enum SqlDialect {
     POSTGRESQL("postgresql", "PostgreSQL");
@@ -34,13 +34,6 @@ public enum SqlDialect {
         return readOnly
                 ? "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY; SET statement_timeout = " + safeTimeout
                 : "SET statement_timeout = " + safeTimeout;
-    }
-
-    /**
-     * PostgreSQL dangerous functions/keywords blocked in read-only SQL execution.
-     */
-    public List<String> extraForbiddenKeywords() {
-        return List.of("pg_sleep", "pg_terminate_backend", "copy", "lo_import", "lo_export");
     }
 
     /**

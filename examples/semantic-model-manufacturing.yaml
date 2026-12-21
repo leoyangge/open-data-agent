@@ -75,7 +75,25 @@ entities:
     physicalTable: work_orders
     primaryKey: id
     defaultTimeColumn: order_date
-    description: 车间生产工单执行记录，包含计划产量、实际产量、良品数、不良数、停机时长与班次
+    description: 车间生产工单执行记录，包含计划产量、实际产量、良品数、不良数、停机时长、计划稼动时长与标准节拍
+
+  - code: downtime_event
+    name: 设备停机事件
+    type: ENTITY
+    datasource: default
+    physicalTable: downtime_events
+    primaryKey: id
+    defaultTimeColumn: start_time
+    description: 设备停机与故障事件流水，关联具体设备与产线，用于设备停机时长、停机次数、故障分类与MTTR分析
+
+  - code: defect_record
+    name: 质量不良记录
+    type: ENTITY
+    datasource: default
+    physicalTable: defect_records
+    primaryKey: id
+    defaultTimeColumn: inspected_at
+    description: 质量检验不良原因明细记录，关联工单与设备，用于不良原因柏拉图与返工/报废处置分析
 
 # ------------------------------------------------------------------------------
 # 2. Entity Attributes (data_agent.dsl_attribute)
@@ -326,6 +344,188 @@ attributes:
     aggregatable: true
     description: 工单生产期间非计划停机分钟数
 
+  - entityCode: work_order
+    code: planned_runtime_minutes
+    name: 计划稼动时长
+    physicalColumn: planned_runtime_minutes
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 工单班次计划可用运行分钟数（默认480分钟）
+
+  - entityCode: work_order
+    code: ideal_cycle_seconds
+    name: 标准节拍(秒)
+    physicalColumn: ideal_cycle_seconds
+    dataType: numeric
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 单件产品理论标准加工节拍（秒/件）
+
+  - entityCode: work_order
+    code: started_at
+    name: 开工时间
+    physicalColumn: started_at
+    dataType: timestamptz
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 工单实际开工时间戳（支持按小时趋势分析）
+
+  # --- downtime_event ---
+  - entityCode: downtime_event
+    code: event_no
+    name: 停机事件编号
+    physicalColumn: event_no
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一设备停机事件编号
+
+  - entityCode: downtime_event
+    code: fault_category
+    name: 故障分类
+    physicalColumn: fault_category
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 故障大类（MECHANICAL、ELECTRICAL、SENSOR、MATERIAL、CHANGEOVER）
+
+  - entityCode: downtime_event
+    code: fault_code
+    name: 故障代码
+    physicalColumn: fault_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 标准化设备故障代码
+
+  - entityCode: downtime_event
+    code: fault_reason
+    name: 故障原因
+    physicalColumn: fault_reason
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 设备停机故障详细原因描述
+
+  - entityCode: downtime_event
+    code: start_time
+    name: 停机开始时间
+    physicalColumn: start_time
+    dataType: timestamptz
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 停机事件开始时间戳
+
+  - entityCode: downtime_event
+    code: end_time
+    name: 停机结束时间
+    physicalColumn: end_time
+    dataType: timestamptz
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 停机事件恢复时间戳
+
+  - entityCode: downtime_event
+    code: duration_minutes
+    name: 停机持续分钟
+    physicalColumn: duration_minutes
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 单次设备停机持续分钟数
+
+  - entityCode: downtime_event
+    code: is_planned
+    name: 是否计划停机
+    physicalColumn: is_planned
+    dataType: boolean
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 是否计划内换型/维保停机（false为非计划故障停机）
+
+  # --- defect_record ---
+  - entityCode: defect_record
+    code: record_no
+    name: 质检不良单号
+    physicalColumn: record_no
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 唯一质量不良检验记录编号
+
+  - entityCode: defect_record
+    code: defect_category
+    name: 不良分类
+    physicalColumn: defect_category
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 质量不良大类（WELD_SPATTER、DIMENSIONAL、SURFACE_SCRATCH、TORQUE_FAIL、ALIGNMENT）
+
+  - entityCode: defect_record
+    code: defect_code
+    name: 不良代码
+    physicalColumn: defect_code
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 标准化质量缺陷代码
+
+  - entityCode: defect_record
+    code: defect_reason
+    name: 不良原因
+    physicalColumn: defect_reason
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 具体质量缺陷原因说明
+
+  - entityCode: defect_record
+    code: inspected_defect_qty
+    name: 质检不良数量
+    physicalColumn: defect_qty
+    dataType: int
+    type: MEASURE
+    queryable: true
+    aggregatable: true
+    description: 本次质检记录的不良品数量
+
+  - entityCode: defect_record
+    code: inspected_at
+    name: 检验时间
+    physicalColumn: inspected_at
+    dataType: timestamptz
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 质量检验发生时间戳
+
+  - entityCode: defect_record
+    code: disposition
+    name: 处置方式
+    physicalColumn: disposition
+    dataType: varchar
+    type: ATTRIBUTE
+    queryable: true
+    aggregatable: false
+    description: 不良品处置方式（REWORK返工、SCRAP报废、CONCESSION让步接收）
+
 # ------------------------------------------------------------------------------
 # 3. Entity Relations / JOIN Graph (data_agent.dsl_relation)
 # Used by SemanticDslEnricher BFS JOIN planner & 1:N fan-out protection.
@@ -358,6 +558,42 @@ relations:
     joinCondition: work_orders.line_id = production_lines.id
     priority: 10
     description: 每张生产工单在一条产线上执行
+
+  - code: rel_downtime_equipment
+    sourceEntity: downtime_event
+    targetEntity: equipment
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: downtime_events.equipment_id = equipments.id
+    priority: 10
+    description: 每次停机事件归属于具体生产设备
+
+  - code: rel_downtime_line
+    sourceEntity: downtime_event
+    targetEntity: production_line
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: downtime_events.line_id = production_lines.id
+    priority: 20
+    description: 每次停机事件关联所属产线
+
+  - code: rel_defect_work_order
+    sourceEntity: defect_record
+    targetEntity: work_order
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: defect_records.work_order_id = work_orders.id
+    priority: 10
+    description: 每条质检不良记录归属于生产工单
+
+  - code: rel_defect_equipment
+    sourceEntity: defect_record
+    targetEntity: equipment
+    relationType: MANY_TO_ONE
+    joinType: LEFT JOIN
+    joinCondition: defect_records.equipment_id = equipments.id
+    priority: 10
+    description: 每条质检不良记录关联责任设备
 
 # ------------------------------------------------------------------------------
 # 4. Semantic Metrics (data_agent.dsl_metric)
@@ -465,6 +701,126 @@ metrics:
     polarity: NEUTRAL
     description: 生产设备台账总数
 
+  - code: oee
+    name: 设备综合效率OEE
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(work_orders.good_qty * work_orders.ideal_cycle_seconds) * 100.0 / NULLIF(SUM(work_orders.planned_runtime_minutes) * 60.0, 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: POSITIVE
+    numeratorExpression: SUM(work_orders.good_qty * work_orders.ideal_cycle_seconds)
+    denominatorExpression: SUM(work_orders.planned_runtime_minutes) * 60.0
+    description: 设备综合效率 OEE = 时间开动率 × 性能开动率 × 良品率
+
+  - code: availability_rate
+    name: 时间开动率
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0)) * 100.0 / NULLIF(SUM(work_orders.planned_runtime_minutes), 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: POSITIVE
+    numeratorExpression: SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0))
+    denominatorExpression: SUM(work_orders.planned_runtime_minutes)
+    description: 时间开动率/稼动率 = (计划稼动时长 - 停机时长) / 计划稼动时长 × 100%
+
+  - code: performance_rate
+    name: 性能开动率
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(work_orders.actual_qty * work_orders.ideal_cycle_seconds) * 100.0 / NULLIF(SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0)) * 60.0, 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: POSITIVE
+    numeratorExpression: SUM(work_orders.actual_qty * work_orders.ideal_cycle_seconds)
+    denominatorExpression: SUM(GREATEST(work_orders.planned_runtime_minutes - work_orders.downtime_minutes, 0)) * 60.0
+    description: 性能开动率 = 实际产量标准工时 / 实际运行净时长 × 100%
+
+  - code: plan_achievement_rate
+    name: 计划达成率
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(work_orders.actual_qty) * 100.0 / NULLIF(SUM(work_orders.planned_qty), 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: POSITIVE
+    numeratorExpression: SUM(work_orders.actual_qty)
+    denominatorExpression: SUM(work_orders.planned_qty)
+    description: 生产计划达成率/完工率 = 实际产量 / 计划产量 × 100%
+
+  - code: defect_rate
+    name: 不良率
+    type: STATISTICS
+    entityCode: work_order
+    aggregationType: RATIO
+    expression: ROUND(SUM(work_orders.defect_qty) * 100.0 / NULLIF(SUM(work_orders.actual_qty), 0), 2)
+    unit: "%"
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: NEGATIVE
+    numeratorExpression: SUM(work_orders.defect_qty)
+    denominatorExpression: SUM(work_orders.actual_qty)
+    description: 生产不良率/废品率 = 不良数 / 实际产量 × 100%
+
+  - code: equipment_downtime
+    name: 设备停机时长
+    type: STATISTICS
+    entityCode: downtime_event
+    aggregationType: SUM
+    expression: SUM(downtime_events.duration_minutes)
+    unit: 分钟
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEGATIVE
+    description: 按设备停机事件统计的累计停机持续分钟数
+
+  - code: downtime_count
+    name: 停机次数
+    type: STATISTICS
+    entityCode: downtime_event
+    aggregationType: COUNT
+    expression: COUNT(downtime_events.id)
+    unit: 次
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEGATIVE
+    description: 设备停机故障发生总次数
+
+  - code: mttr_minutes
+    name: 平均修复时间MTTR
+    type: STATISTICS
+    entityCode: downtime_event
+    aggregationType: RATIO
+    expression: ROUND(SUM(downtime_events.duration_minutes) * 1.0 / NULLIF(COUNT(downtime_events.id), 0), 2)
+    unit: 分钟
+    precisionValue: 2
+    resultType: NUMBER
+    polarity: NEGATIVE
+    numeratorExpression: SUM(downtime_events.duration_minutes)
+    denominatorExpression: COUNT(downtime_events.id)
+    description: 平均故障修复时间 MTTR = 累计停机时长 / 停机次数
+
+  - code: defect_record_qty
+    name: 质检不良数
+    type: STATISTICS
+    entityCode: defect_record
+    aggregationType: SUM
+    expression: SUM(defect_records.defect_qty)
+    unit: 件
+    precisionValue: 0
+    resultType: INTEGER
+    polarity: NEGATIVE
+    description: 质量检验明细表统计的不良品总数
+
 # ------------------------------------------------------------------------------
 # 5. Dimensions (data_agent.dsl_dimension)
 # ------------------------------------------------------------------------------
@@ -540,6 +896,69 @@ dimensions:
     physicalColumn: equipments.status
     queryable: true
     description: 设备状态：RUNNING、MAINTENANCE、FAULT
+
+  - code: equipment_name
+    name: 设备名称
+    entityCode: equipment
+    attributeCode: equipment_name
+    type: ATTRIBUTE
+    physicalColumn: equipments.equipment_name
+    queryable: true
+    description: 具体生产设备/机台名称
+
+  - code: equipment_type
+    name: 设备类型
+    entityCode: equipment
+    attributeCode: equipment_type
+    type: ENUM
+    physicalColumn: equipments.equipment_type
+    queryable: true
+    description: 设备工艺类别：PRESS、ROBOT、WELDER、SENSOR、AGV、TORQUE、VISION
+
+  - code: fault_category
+    name: 故障分类
+    entityCode: downtime_event
+    attributeCode: fault_category
+    type: ENUM
+    physicalColumn: downtime_events.fault_category
+    queryable: true
+    description: 设备故障大类：MECHANICAL、ELECTRICAL、SENSOR、MATERIAL、CHANGEOVER
+
+  - code: fault_reason
+    name: 故障原因
+    entityCode: downtime_event
+    attributeCode: fault_reason
+    type: ATTRIBUTE
+    physicalColumn: downtime_events.fault_reason
+    queryable: true
+    description: 设备停机具体故障原因
+
+  - code: defect_category
+    name: 不良分类
+    entityCode: defect_record
+    attributeCode: defect_category
+    type: ENUM
+    physicalColumn: defect_records.defect_category
+    queryable: true
+    description: 质量缺陷大类：WELD_SPATTER、DIMENSIONAL、SURFACE_SCRATCH、TORQUE_FAIL、ALIGNMENT
+
+  - code: defect_reason
+    name: 不良原因
+    entityCode: defect_record
+    attributeCode: defect_reason
+    type: ATTRIBUTE
+    physicalColumn: defect_records.defect_reason
+    queryable: true
+    description: 具体质量不良原因描述
+
+  - code: disposition
+    name: 处置方式
+    entityCode: defect_record
+    attributeCode: disposition
+    type: ENUM
+    physicalColumn: defect_records.disposition
+    queryable: true
+    description: 不良品处置方式：REWORK、SCRAP、CONCESSION
 
 # ------------------------------------------------------------------------------
 # 6. Dimension Enum Values (data_agent.dsl_dimension_value)
@@ -642,6 +1061,84 @@ dimensionValues:
     physicalValue: FAULT
     description: 故障停机设备
 
+  - dimensionCode: fault_category
+    valueCode: MECHANICAL
+    valueName: 机械故障
+    physicalValue: MECHANICAL
+    description: 机械传动与夹具类故障
+
+  - dimensionCode: fault_category
+    valueCode: ELECTRICAL
+    valueName: 电气故障
+    physicalValue: ELECTRICAL
+    description: 电气与变频控制类故障
+
+  - dimensionCode: fault_category
+    valueCode: SENSOR
+    valueName: 传感器异常
+    physicalValue: SENSOR
+    description: 视觉/激光传感器检测异常
+
+  - dimensionCode: fault_category
+    valueCode: MATERIAL
+    valueName: 缺料等待
+    physicalValue: MATERIAL
+    description: 物流上料等待停机
+
+  - dimensionCode: fault_category
+    valueCode: CHANGEOVER
+    valueName: 换模换型
+    physicalValue: CHANGEOVER
+    description: 计划换模换型调试
+
+  - dimensionCode: defect_category
+    valueCode: WELD_SPATTER
+    valueName: 焊渣飞溅
+    physicalValue: WELD_SPATTER
+    description: 焊接飞溅缺陷
+
+  - dimensionCode: defect_category
+    valueCode: DIMENSIONAL
+    valueName: 尺寸超差
+    physicalValue: DIMENSIONAL
+    description: 关键尺寸公差超标
+
+  - dimensionCode: defect_category
+    valueCode: SURFACE_SCRATCH
+    valueName: 表面划伤
+    physicalValue: SURFACE_SCRATCH
+    description: 冲压件外观表面划伤
+
+  - dimensionCode: defect_category
+    valueCode: TORQUE_FAIL
+    valueName: 扭矩不合格
+    physicalValue: TORQUE_FAIL
+    description: 拧紧枪扭矩检测不达标
+
+  - dimensionCode: defect_category
+    valueCode: ALIGNMENT
+    valueName: 装配偏移
+    physicalValue: ALIGNMENT
+    description: 定位或装配间隙偏移
+
+  - dimensionCode: disposition
+    valueCode: REWORK
+    valueName: 返工
+    physicalValue: REWORK
+    description: 返工修复处理
+
+  - dimensionCode: disposition
+    valueCode: SCRAP
+    valueName: 报废
+    physicalValue: SCRAP
+    description: 直接报废处理
+
+  - dimensionCode: disposition
+    valueCode: CONCESSION
+    valueName: 让步接收
+    physicalValue: CONCESSION
+    description: 评审让步接收
+
 # ------------------------------------------------------------------------------
 # 7. Metric-Dimension Compatibility Whitelist (data_agent.dsl_metric_dimension)
 # ------------------------------------------------------------------------------
@@ -736,6 +1233,108 @@ metricDimensions:
     required: false
     description: 按状态统计设备数
 
+  - metricCode: oee
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计OEE
+
+  - metricCode: oee
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计OEE
+
+  - metricCode: oee
+    dimensionCode: shift
+    relationType: GROUP
+    required: false
+    description: 按班次统计OEE
+
+  - metricCode: availability_rate
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计时间开动率
+
+  - metricCode: availability_rate
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计时间开动率
+
+  - metricCode: plan_achievement_rate
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计计划达成率
+
+  - metricCode: plan_achievement_rate
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计计划达成率
+
+  - metricCode: defect_rate
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计不良率
+
+  - metricCode: defect_rate
+    dimensionCode: line_name
+    relationType: GROUP
+    required: false
+    description: 按产线统计不良率
+
+  - metricCode: equipment_downtime
+    dimensionCode: equipment_name
+    relationType: GROUP
+    required: false
+    description: 按设备统计停机时长
+
+  - metricCode: equipment_downtime
+    dimensionCode: fault_category
+    relationType: GROUP
+    required: false
+    description: 按故障分类统计停机时长
+
+  - metricCode: equipment_downtime
+    dimensionCode: workshop_name
+    relationType: GROUP
+    required: false
+    description: 按车间统计设备停机时长
+
+  - metricCode: mttr_minutes
+    dimensionCode: equipment_name
+    relationType: GROUP
+    required: false
+    description: 按设备统计平均修复时间MTTR
+
+  - metricCode: mttr_minutes
+    dimensionCode: fault_category
+    relationType: GROUP
+    required: false
+    description: 按故障分类统计MTTR
+
+  - metricCode: defect_record_qty
+    dimensionCode: defect_category
+    relationType: GROUP
+    required: false
+    description: 按不良分类做柏拉图统计
+
+  - metricCode: defect_record_qty
+    dimensionCode: disposition
+    relationType: GROUP
+    required: false
+    description: 按处置方式统计质检不良数
+
+  - metricCode: defect_record_qty
+    dimensionCode: equipment_name
+    relationType: GROUP
+    required: false
+    description: 按设备统计质检不良数
+
 # ------------------------------------------------------------------------------
 # 8. Business Filters & Row-Level Security (data_agent.dsl_filter)
 # Allowed scope:
@@ -771,6 +1370,24 @@ filters:
     scope: NAMED
     expression: "work_orders.planned_qty >= 400"
     description: 计划产量大于等于400件的大批量生产工单
+
+  - code: unplanned_downtime
+    name: 非计划停机
+    entityCode: downtime_event
+    attributeCode: is_planned
+    operatorType: EQ
+    scope: NAMED
+    expression: "downtime_events.is_planned = false"
+    description: 排除计划换模维保后的非计划设备故障停机事件
+
+  - code: scrap_defect
+    name: 报废不良
+    entityCode: defect_record
+    attributeCode: disposition
+    operatorType: EQ
+    scope: NAMED
+    expression: "defect_records.disposition = 'SCRAP'"
+    description: 处置方式为直接报废的严重质量缺陷记录
 
 # ------------------------------------------------------------------------------
 # 9. Business Synonyms (data_agent.dsl_synonym)
@@ -849,6 +1466,78 @@ synonyms:
     standardName: 设备状态
     description: 设备运行状态映射 equipment_status
 
+  - synonymText: 设备综合效率
+    objectType: METRIC
+    objectCode: oee
+    standardName: 设备综合效率OEE
+    description: OEE综合效率映射 oee
+
+  - synonymText: 综合效率
+    objectType: METRIC
+    objectCode: oee
+    standardName: 设备综合效率OEE
+    description: 综合效率映射 oee
+
+  - synonymText: 稼动率
+    objectType: METRIC
+    objectCode: availability_rate
+    standardName: 时间开动率
+    description: 稼动率/可用率映射 availability_rate
+
+  - synonymText: 开动率
+    objectType: METRIC
+    objectCode: availability_rate
+    standardName: 时间开动率
+    description: 时间开动率映射 availability_rate
+
+  - synonymText: 计划完成率
+    objectType: METRIC
+    objectCode: plan_achievement_rate
+    standardName: 计划达成率
+    description: 生产计划完成率映射 plan_achievement_rate
+
+  - synonymText: 完工率
+    objectType: METRIC
+    objectCode: plan_achievement_rate
+    standardName: 计划达成率
+    description: 计划完工率映射 plan_achievement_rate
+
+  - synonymText: 次品率
+    objectType: METRIC
+    objectCode: defect_rate
+    standardName: 不良率
+    description: 次品率映射 defect_rate
+
+  - synonymText: 废品率
+    objectType: METRIC
+    objectCode: defect_rate
+    standardName: 不良率
+    description: 废品率映射 defect_rate
+
+  - synonymText: 平均修复时间
+    objectType: METRIC
+    objectCode: mttr_minutes
+    standardName: 平均修复时间MTTR
+    description: MTTR平均维修时长映射 mttr_minutes
+
+  - synonymText: 故障停机
+    objectType: METRIC
+    objectCode: equipment_downtime
+    standardName: 设备停机时长
+    description: 设备故障停机时长映射 equipment_downtime
+
+  - synonymText: 故障原因
+    objectType: DIMENSION
+    objectCode: fault_category
+    standardName: 故障分类
+    description: 停机故障原因分类映射 fault_category
+
+  - synonymText: 不良原因
+    objectType: DIMENSION
+    objectCode: defect_category
+    standardName: 不良分类
+    description: 质量缺陷原因/柏拉图映射 defect_category
+
 # ------------------------------------------------------------------------------
 # 10. Golden Cases (data_agent.dsl_golden_case)
 # Verified Question -> SemanticQueryDSL few-shot & 0-LLM fast-path library.
@@ -887,4 +1576,39 @@ goldenCases:
     intent: DETAIL_QUERY
     dslJson: '{"entity":"work_order","attributes":["order_no","product_name","order_date","planned_qty","actual_qty","downtime_minutes"],"dimensions":["line_name","shift"],"filters":[{"dimension":"order_status","value":"DELAYED"}],"orderBy":[{"field":"downtime_minutes","direction":"DESC"}],"limit":50}'
     description: 按工单状态过滤的明细列表查询
+    source: SEED
+
+  - code: gc_oee_by_workshop
+    question: 按车间对比OEE、时间开动率和计划达成率
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metrics":["oee","availability_rate","plan_achievement_rate"],"entity":"work_order","dimensions":["workshop_name"],"orderBy":[{"field":"oee","direction":"DESC"}]}'
+    description: 智能制造核心KPI：按车间对比OEE、时间开动率与计划达成率
+    source: SEED
+
+  - code: gc_equipment_downtime_top
+    question: 哪台设备的非计划停机时长最长？
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metric":"equipment_downtime","entity":"downtime_event","dimensions":["equipment_name"],"presetFilters":["unplanned_downtime"],"orderBy":[{"field":"equipment_downtime","direction":"DESC"}],"limit":5}'
+    description: 设备维度非计划停机时长Top-N（经downtime_event->equipment无扇出）
+    source: SEED
+
+  - code: gc_fault_mttr
+    question: 按故障分类统计停机次数和平均修复时间MTTR
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metrics":["downtime_count","mttr_minutes","equipment_downtime"],"entity":"downtime_event","dimensions":["fault_category"],"orderBy":[{"field":"equipment_downtime","direction":"DESC"}]}'
+    description: 按故障大类分析停机频次与MTTR
+    source: SEED
+
+  - code: gc_defect_pareto
+    question: 按不良分类统计质检不良数及占比
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metric":"defect_record_qty","entity":"defect_record","dimensions":["defect_category"],"comparison":{"type":"SHARE","targetMetric":"defect_record_qty"},"orderBy":[{"field":"defect_record_qty","direction":"DESC"}]}'
+    description: 质量不良原因柏拉图占比分析
+    source: SEED
+
+  - code: gc_hourly_downtime
+    question: 按小时查看最近24小时设备停机时长趋势
+    intent: DIMENSION_ANALYSIS
+    dslJson: '{"metric":"equipment_downtime","entity":"downtime_event","timeDimension":{"field":"downtime_event.start_time","granularity":"HOUR","alias":"time_bucket"},"timeRange":{"field":"downtime_event.start_time","preset":"LAST_24_HOURS"},"fillMissingBuckets":true,"orderBy":[{"field":"time_bucket","direction":"ASC"}]}'
+    description: 最近24小时按小时粒度设备停机趋势（含GENERATE_SERIES补零）
     source: SEED

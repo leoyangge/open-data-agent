@@ -76,14 +76,15 @@ public class DataSourceConfig {
         ds.setJdbcUrl(url);
         ds.setUsername(username);
         ds.setPassword(password);
-        if (StringUtils.hasText(driver)) {
-            ds.setDriverClassName(driver);
+        if (!bizProps.isReadOnly()) {
+            log.warn("[DataSource] Security policy forces readOnly=true on businessDataSource (ignoring read-only=false)");
         }
-        ds.setReadOnly(bizProps.isReadOnly());
+        ds.setDriverClassName(BusinessDataSourceRouter.POSTGRESQL_DRIVER);
+        ds.setReadOnly(true);
         ds.setMaximumPoolSize(Math.max(1, bizProps.getMaximumPoolSize()));
 
         int timeoutMs = Math.max(1000, bizProps.getStatementTimeoutMs());
-        ds.setConnectionInitSql(bizDialect.buildConnectionInitSql(bizProps.isReadOnly(), timeoutMs));
+        ds.setConnectionInitSql(bizDialect.buildConnectionInitSql(true, timeoutMs));
 
         if (sameDatabaseEndpoint(url, metaProps.getUrl())
                 && username != null && username.equals(metaProps.getUsername())) {

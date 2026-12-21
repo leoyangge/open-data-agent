@@ -2,6 +2,7 @@ package io.opendataagent.memory;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -15,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 记忆后台任务轻量分布式防重锁：
  * <ul>
- *   <li>优先使用 Redis {@code SET key token NX EX} + Lua 原子比对释放，防止多副本同时压缩同一会话或画像重复烧 Token；</li>
- *   <li>Redis 不可用时自动降级为进程内 {@link ConcurrentHashMap} 互斥集，绝不阻塞也不占用数据库连接池。</li>
+ *   <li>当启用 Redis 模式（{@code data-agent.memory.store=redis}）时使用 Redis {@code SET key token NX EX} + Lua 原子释放；</li>
+ *   <li>单机 {@code memory} 模式或 Redis 不可用时使用进程内 {@link ConcurrentHashMap} 互斥集，零外部连接开销。</li>
  * </ul>
  */
 @Slf4j
@@ -30,15 +31,27 @@ public class MemoryJobLock {
             Long.class);
 
     private final StringRedisTemplate redisTemplate;
+    private final boolean redisLockEnabled;
     private final Set<String> localLocks = ConcurrentHashMap.newKeySet();
 
     public MemoryJobLock() {
-        this(null);
+        this(null, false);
+    }
+
+    public MemoryJobLock(StringRedisTemplate redisTemplate) {
+        this(redisTemplate, redisTemplate != null);
     }
 
     @Autowired
-    public MemoryJobLock(@Autowired(required = false) StringRedisTemplate redisTemplate) {
+    public MemoryJobLock(
+            @Autowired(required = false) StringRedisTemplate redisTemplate,
+            @Value("${data-agent.memory.store:memory}") String memoryStore) {
+        this(redisTemplate, redisTemplate != null && "redis".equalsIgnoreCase(memoryStore == null ? "" : memoryStore.trim()));
+    }
+
+    private MemoryJobLock(StringRedisTemplate redisTemplate, boolean redisLockEnabled) {
         this.redisTemplate = redisTemplate;
+        this.redisLockEnabled = redisLockEnabled && redisTemplate != null;
     }
 
     /**
@@ -52,7 +65,7 @@ public class MemoryJobLock {
         Duration safeTtl = (ttl == null || ttl.isZero() || ttl.isNegative())
                 ? Duration.ofMinutes(3) : ttl;
 
-        if (redisTemplate != null) {
+        if (redisLockEnabled) {
             String token = UUID.randomUUID().toString();
             try {
                 Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, token, safeTtl);

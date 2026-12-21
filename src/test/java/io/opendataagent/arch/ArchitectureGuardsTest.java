@@ -465,6 +465,14 @@ class ArchitectureGuardsTest {
         for (Class<?> clazz : productionClasses) {
             violations.addAll(checkNoOutboundRemoteAgentOrLegacyNaming(clazz));
         }
+        Path pomFile = PROJECT_ROOT.resolve("pom.xml");
+        if (Files.isRegularFile(pomFile)) {
+            String pomContent = Files.readString(pomFile, StandardCharsets.UTF_8);
+            if (pomContent.contains("agentscope-a2a-spring-boot-starter")) {
+                violations.add("pom.xml: legacy `agentscope-a2a-spring-boot-starter` dependency must not be reintroduced. "
+                        + "Fix: expose external agent tools exclusively via REST/SSE and standard MCP (`POST /mcp`).");
+            }
+        }
         assertNoViolations("No outbound remote agent calls & Open Data Agent naming", violations);
     }
 
@@ -659,8 +667,6 @@ class ArchitectureGuardsTest {
 
         @ConfigurationProperties(prefix = "a2a.legacy")
         static class BadA2aLegacyTool {
-            private io.agentscope.core.a2a.agent.A2aAgent externalAgent;
-
             @Tool(name = "call_external_agent", description = "forbidden remote agent call")
             public String callExternal(String query) {
                 return "";
@@ -740,10 +746,9 @@ class ArchitectureGuardsTest {
         @Test
         void catchesOutboundRemoteClientAndLegacyA2aNamingViolation() {
             List<String> violations = checkNoOutboundRemoteAgentOrLegacyNaming(BadA2aLegacyTool.class);
-            assertTrue(violations.size() >= 4, "Expected class name, prefix, remote client field, and external tool violations: " + violations);
+            assertTrue(violations.size() >= 3, "Expected class name, prefix, and external tool violations: " + violations);
             assertTrue(violations.stream().anyMatch(v -> v.contains("must not contain `A2A`/`A2a`")));
             assertTrue(violations.stream().anyMatch(v -> v.contains("data-agent.*")));
-            assertTrue(violations.stream().anyMatch(v -> v.contains("A2aAgent")));
             assertTrue(violations.stream().anyMatch(v -> v.contains("call_external_agent")));
         }
     }

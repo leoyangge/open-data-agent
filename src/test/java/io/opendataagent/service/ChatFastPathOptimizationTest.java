@@ -1,6 +1,9 @@
 package io.opendataagent.service;
 
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.model.ChatResponse;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.opendataagent.agent.DataAgentChatContext;
 import io.opendataagent.agent.DataAgentFactory;
 import io.opendataagent.agent.DataAgentModelRouter;
 import io.opendataagent.agent.SqlConfirmRegistry;
@@ -38,6 +41,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import reactor.core.publisher.Flux;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -350,5 +355,102 @@ class ChatFastPathOptimizationTest {
         assertNotNull(trace);
         assertEquals(HostTraceRecord.STATUS_COMPLETED, trace.getStatus());
         assertNotNull(trace.getSql());
+        assertTrue(fullSse.contains(DataAgentChatContext.STEP_PROGRESS_START));
+        assertTrue(fullSse.contains("\"step\":\"prepare\""));
+        assertTrue(fullSse.contains("\"step\":\"compile\""));
+        assertTrue(fullSse.contains("\"step\":\"confirm\""));
+        assertTrue(fullSse.contains("\"step\":\"execute\""));
+    }
+
+    @Test
+    void fastPathStreamsLlmSummaryIncrementallyAndFallsBackCleanlyOnStreamError() {
+        DataAgentFactory hostFactory = mock(DataAgentFactory.class);
+        DataAgentModelRouter modelRouter = mock(DataAgentModelRouter.class);
+        OpenAIChatModel mockModel = mock(OpenAIChatModel.class);
+        when(mockModel.getModelName()).thenReturn("deepseek-chat");
+        when(modelRouter.route(anyString())).thenReturn(new DataAgentModelRouter.ModelRoute("fast", mockModel));
+
+        ChatResponse c1 = ChatResponse.builder().content(List.of(TextBlock.builder().text("总产量为 ").build())).build();
+        ChatResponse c2 = ChatResponse.builder().content(List.of(TextBlock.builder().text("12000件，").build())).build();
+        ChatResponse c3 = ChatResponse.builder().content(List.of(TextBlock.builder().text("表现稳健。").build())).build();
+        when(mockModel.stream(anyList(), anyList(), any()))
+                .thenReturn(Flux.just(c1, c2, c3))
+                .thenReturn(Flux.error(new RuntimeException("stream reset")));
+
+        DataAgentConfirmProperties confirmProps = new DataAgentConfirmProperties();
+        confirmProps.setEnabled(true);
+        confirmProps.setMode("smart");
+        SqlConfirmRegistry confirmRegistry = new SqlConfirmRegistry(confirmProps);
+        HostTraceRecorder traceRecorder = new HostTraceRecorder(new DataAgentTraceProperties());
+        QueryPreprocessor queryPreprocessor = mock(QueryPreprocessor.class);
+        when(queryPreprocessor.preprocess(anyString(), anyString(), anyString()))
+                .thenAnswer(inv -> inv.getArgument(2));
+
+        BusinessDataSourceProperties bizProps = new BusinessDataSourceProperties();
+        SemanticQueryPipeline pipeline = new SemanticQueryPipeline(
+                intentTool, retrievalTool, candidateContextTool, dslGenerationTool,
+                validationTool, enrichmentTool, translationTool, sqlExecuteTool,
+                null, null, null, bizProps, new QueryClarificationService(), null);
+
+        DslMetric totalOutput = new DslMetric();
+        totalOutput.setMetricCode("total_output");
+        totalOutput.setMetricName("总产量");
+        totalOutput.setUnit("件");
+        DslGoldenCase gc = new DslGoldenCase();
+        gc.setQuestion("总产量是多少？");
+        gc.setDslJson("{\"metric\":\"total_output\",\"entity\":\"work_order\"}");
+        DslCandidate cand = new DslCandidate();
+        cand.setMetrics(List.of(totalOutput));
+        cand.setGoldenCases(List.of(gc));
+
+        IntentResult metricIntent = new IntentResult();
+        metricIntent.setIntent("METRIC_QUERY");
+        when(intentTool.classify("总产量是多少？")).thenReturn(metricIntent);
+        when(retrievalTool.retrieve("总产量是多少？", "mfg")).thenReturn(cand);
+        when(candidateContextTool.buildCandidateContext(cand)).thenReturn("ctx");
+        when(validationTool.validate(any(), eq(IntentResult.IntentType.METRIC_QUERY)))
+                .thenReturn(new SemanticDslValidator.ValidationResult(true, List.of()));
+
+        EnrichedQueryDSL enriched = new EnrichedQueryDSL();
+        enriched.setDatasourceCode("default");
+        enriched.setMainEntity("work_order");
+        enriched.setMainPhysicalTable("work_orders");
+        when(enrichmentTool.enrich(any(), eq(cand), anyMap())).thenReturn(enriched);
+        when(translationTool.translate(enriched))
+                .thenReturn(new DslTranslator.TranslatedSql("SELECT SUM(actual_qty) AS total_output FROM work_orders", List.of()));
+        when(sqlExecuteTool.explainSql(eq("default"), anyString(), anyList(), eq(enriched)))
+                .thenReturn(new SqlExecuteTool.ExplainResult(true, "ok", 8.0, 1L));
+        when(sqlExecuteTool.executeSql(eq("default"), anyString(), anyList(), eq(enriched)))
+                .thenReturn(List.of(Map.of("total_output", 12000)));
+
+        SqlHitlRunner runner = new SqlHitlRunner(
+                pipeline, confirmRegistry, traceRecorder, queryPreprocessor, null, confirmProps);
+        DataAgentServiceImpl service = new DataAgentServiceImpl(
+                hostFactory, modelRouter, confirmRegistry, traceRecorder,
+                null, queryPreprocessor, runner, new RuleIntentClassifier(),
+                new QueryContextRewriter(null, new MemoryProperties()), null);
+        service.setFastPathLlmSummary(true);
+
+        // 1. Single-row KPI also streams incrementally token-by-token when fastPathLlmSummary=true
+        List<String> streamedChunks = service.chat("sid-stream-1", "u1", "总产量是多少？", "mfg", Map.of())
+                .collectList()
+                .block();
+        assertNotNull(streamedChunks);
+        assertTrue(streamedChunks.contains("总产量为 "));
+        assertTrue(streamedChunks.contains("12000件，"));
+        assertTrue(streamedChunks.contains("表现稳健。"));
+        String combined = String.join("", streamedChunks);
+        assertTrue(combined.contains("\"step\":\"summary\""));
+        verify(queryPreprocessor).rememberTurn(
+                eq("sid-stream-1"), eq("u1"), eq("mfg"), eq("总产量是多少？"), eq("总产量是多少？"),
+                any(), eq("总产量为 12000件，表现稳健。"), eq("SQL"), eq(true));
+
+        // 2. Mid-stream LLM error gracefully falls back to deterministic summary (never fails after SQL succeeded)
+        List<String> fallbackChunks = service.chat("sid-stream-2", "u1", "总产量是多少？", "mfg", Map.of())
+                .collectList()
+                .block();
+        assertNotNull(fallbackChunks);
+        String fallbackCombined = String.join("", fallbackChunks);
+        assertTrue(fallbackCombined.contains("总产量：12000 件"));
     }
 }

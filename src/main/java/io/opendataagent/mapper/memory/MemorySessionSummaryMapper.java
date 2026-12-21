@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -18,6 +19,14 @@ public interface MemorySessionSummaryMapper extends BaseMapper<MemorySessionSumm
      * 按 sessionId 查询单条会话摘要（显式 XML PG SQL）。
      */
     MemorySessionSummary selectBySessionId(@Param("sessionId") String sessionId);
+
+    /**
+     * 查询指定用户待消化的增量会话摘要（id &gt; seenId 或 summarized_at &gt; updatedAfter，显式 XML PG SQL）。
+     */
+    List<MemorySessionSummary> selectFreshByUserId(
+            @Param("userId") String userId,
+            @Param("seenId") long seenId,
+            @Param("updatedAfter") OffsetDateTime updatedAfter);
 
     /**
      * 删除指定用户的全部会话摘要（显式 XML PG SQL）。

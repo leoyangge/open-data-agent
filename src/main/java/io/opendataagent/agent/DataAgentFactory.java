@@ -4,7 +4,7 @@ import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.tool.Toolkit;
 import io.opendataagent.agent.trace.JsonlTraceMiddleware;
-import io.opendataagent.memory.impl.SpringRedisAgentStateStore;
+import io.opendataagent.memory.ManagedAgentStateStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -21,13 +21,13 @@ public class DataAgentFactory {
     public static final String AGENT_NAME = "openDataAgent";
 
     private final Toolkit templateToolkit;
-    private final SpringRedisAgentStateStore stateStore;
+    private final ManagedAgentStateStore stateStore;
     private final ObjectProvider<JsonlTraceMiddleware> traceMiddleware;
 
     @Autowired
     public DataAgentFactory(
             DataAgentTools tools,
-            SpringRedisAgentStateStore stateStore,
+            ManagedAgentStateStore stateStore,
             ObjectProvider<JsonlTraceMiddleware> traceMiddleware) {
         this.templateToolkit = new Toolkit();
         if (tools != null) {

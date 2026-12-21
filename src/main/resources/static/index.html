@@ -4,95 +4,217 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Open Data Agent</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230284c7'/%3E%3Cpath d='M8 22V14m8 8V10m8 12v-5' stroke='%23e2e8f0' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
     <style>
         :root {
-            --bg: #0f172a;
-            --surface: #1e293b;
-            --surface-2: #273449;
-            --surface-3: #13203a;
-            --border: #334155;
-            --text: #e2e8f0;
-            --muted: #94a3b8;
+            --bg: #f6f8fb;
+            --bg-glow: radial-gradient(900px 420px at 50% -80px, rgba(37, 99, 235, 0.08), transparent 70%);
+            --surface: #ffffff;
+            --surface-2: #f1f5f9;
+            --surface-3: #f8fafc;
+            --header-bg: rgba(246, 248, 251, 0.82);
+            --code-bg: #0f172a;
+            --code-border: #1e293b;
+            --code-text: #e2e8f0;
+            --border: rgba(15, 23, 42, 0.09);
+            --border-strong: rgba(15, 23, 42, 0.16);
+            --text: #0f172a;
+            --text-secondary: #334155;
+            --muted: #64748b;
+            --accent: #2563eb;
+            --accent-strong: #1d4ed8;
+            --accent-soft: rgba(37, 99, 235, 0.09);
+            --accent-border: rgba(37, 99, 235, 0.28);
+            --green: #16a34a;
+            --green-soft: rgba(22, 163, 74, 0.1);
+            --green-text: #15803d;
+            --red: #dc2626;
+            --red-soft: rgba(220, 38, 38, 0.09);
+            --red-text: #b91c1c;
+            --amber: #d97706;
+            --amber-soft: rgba(217, 119, 6, 0.1);
+            --amber-text: #b45309;
+            --user-bubble: #1e293b;
+            --user-bubble-text: #f8fafc;
+            --chart-track: #e2e8f0;
+            --chart-grid: rgba(15, 23, 42, 0.1);
+            --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+            --shadow-md: 0 6px 24px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+            --shadow-lg: 0 16px 44px rgba(15, 23, 42, 0.12);
+            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+        [data-theme="dark"] {
+            --bg: #0b0e14;
+            --bg-glow: radial-gradient(900px 420px at 50% -100px, rgba(56, 189, 248, 0.09), transparent 70%);
+            --surface: #131822;
+            --surface-2: #1b2230;
+            --surface-3: #171d29;
+            --header-bg: rgba(11, 14, 20, 0.82);
+            --code-bg: #080b10;
+            --code-border: rgba(255, 255, 255, 0.08);
+            --code-text: #dbeafe;
+            --border: rgba(255, 255, 255, 0.09);
+            --border-strong: rgba(255, 255, 255, 0.16);
+            --text: #f1f5f9;
+            --text-secondary: #cbd5e1;
+            --muted: #8b9bb4;
             --accent: #38bdf8;
             --accent-strong: #0284c7;
+            --accent-soft: rgba(56, 189, 248, 0.12);
+            --accent-border: rgba(56, 189, 248, 0.34);
             --green: #22c55e;
+            --green-soft: rgba(34, 197, 94, 0.14);
+            --green-text: #86efac;
             --red: #ef4444;
+            --red-soft: rgba(239, 68, 68, 0.14);
+            --red-text: #fca5a5;
             --amber: #f59e0b;
-            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            --amber-soft: rgba(245, 158, 11, 0.14);
+            --amber-text: #fde68a;
+            --user-bubble: #2563eb;
+            --user-bubble-text: #ffffff;
+            --chart-track: #1e293b;
+            --chart-grid: rgba(255, 255, 255, 0.1);
+            --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+            --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.32);
+            --shadow-lg: 0 20px 54px rgba(0, 0, 0, 0.52);
         }
         * { box-sizing: border-box; }
         body {
             margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: var(--bg);
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg);
+            background-image: var(--bg-glow);
+            background-attachment: fixed;
             color: var(--text);
             height: 100vh;
             display: flex;
             flex-direction: column;
             overflow: hidden;
+            -webkit-font-smoothing: antialiased;
         }
         header {
+            height: 56px;
+            flex-shrink: 0;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 10px 18px;
-            background: var(--surface);
+            padding: 0 24px;
+            background: var(--header-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
             border-bottom: 1px solid var(--border);
-            gap: 10px;
-            flex-wrap: wrap;
+            gap: 12px;
+            z-index: 20;
         }
         .brand {
             display: flex;
             align-items: center;
             gap: 10px;
-            font-weight: 700;
-            font-size: 16px;
+            font-weight: 650;
+            font-size: 15.5px;
+            letter-spacing: -0.02em;
+            color: var(--text);
+            user-select: none;
         }
-        .badge {
+        .brand-mark {
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #2563eb, #0ea5e9);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+            flex-shrink: 0;
+        }
+        .brand-ver {
             font-size: 11px;
-            padding: 2px 8px;
-            border-radius: 999px;
-            background: rgba(56, 189, 248, 0.15);
-            color: var(--accent);
-            border: 1px solid rgba(56, 189, 248, 0.35);
             font-weight: 500;
-        }
-        .session-label {
-            font-size: 12px;
             color: var(--muted);
-            font-weight: 400;
-            font-family: var(--mono);
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            letter-spacing: 0;
         }
         .toolbar {
             display: flex;
             align-items: center;
-            gap: 7px;
-            flex-wrap: wrap;
+            gap: 8px;
         }
         .btn {
-            background: var(--surface-2);
-            color: var(--text);
+            background: var(--surface);
+            color: var(--text-secondary);
             border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 6px 11px;
-            font-size: 12px;
+            border-radius: 9px;
+            padding: 6px 12px;
+            font-size: 12.5px;
+            font-weight: 500;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
-            gap: 5px;
-            transition: border-color 0.15s, background 0.15s;
+            justify-content: center;
+            gap: 6px;
+            transition: background 0.16s, border-color 0.16s, color 0.16s, transform 0.12s;
+            box-shadow: var(--shadow-sm);
         }
-        .btn:hover:not(:disabled) { border-color: var(--accent); }
-        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
-        .btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-        .btn-primary:hover:not(:disabled) { background: #0369a1; border-color: var(--accent); }
-        .btn-success { background: #15803d; border-color: #15803d; color: #fff; }
-        .btn-success:hover:not(:disabled) { background: #166534; }
-        .btn-danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
-        .btn-danger:hover:not(:disabled) { background: #991b1b; }
-        .btn-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
-        .btn-active { border-color: var(--accent); background: rgba(56, 189, 248, 0.15); color: #e0f2fe; }
+        .btn:hover:not(:disabled) {
+            color: var(--text);
+            border-color: var(--border-strong);
+            background: var(--surface-2);
+        }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .btn-ghost {
+            background: transparent;
+            border-color: transparent;
+            box-shadow: none;
+            color: var(--muted);
+            padding: 6px 11px;
+        }
+        .btn-ghost:hover:not(:disabled) {
+            background: var(--surface-2);
+            border-color: transparent;
+            color: var(--text);
+        }
+        .btn-icon {
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border-radius: 9px;
+        }
+        .btn-sm { padding: 4px 10px; font-size: 11.5px; border-radius: 7px; }
+        .btn-primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #ffffff;
+            box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+        }
+        .btn-primary:hover:not(:disabled) {
+            background: var(--accent-strong);
+            border-color: var(--accent-strong);
+            color: #ffffff;
+        }
+        .btn-success { background: var(--green); border-color: var(--green); color: #ffffff; }
+        .btn-success:hover:not(:disabled) { filter: brightness(0.92); color: #ffffff; }
+        .btn-danger { background: var(--red); border-color: var(--red); color: #ffffff; }
+        .btn-danger:hover:not(:disabled) { filter: brightness(0.92); color: #ffffff; }
+        .btn-amber {
+            background: var(--amber-soft);
+            border-color: rgba(217, 119, 6, 0.3);
+            color: var(--amber-text);
+            box-shadow: none;
+        }
+        .btn-amber:hover:not(:disabled) {
+            border-color: var(--amber);
+            background: var(--amber-soft);
+            color: var(--amber-text);
+        }
+        .btn-active {
+            border-color: var(--accent-border) !important;
+            background: var(--accent-soft) !important;
+            color: var(--accent) !important;
+        }
         .status-dot {
             width: 7px;
             height: 7px;
@@ -100,189 +222,424 @@
             background: var(--muted);
             display: inline-block;
         }
-        .status-dot.on { background: var(--green); box-shadow: 0 0 6px rgba(34, 197, 94, 0.7); }
+        .status-dot.on { background: var(--green); box-shadow: 0 0 6px rgba(34, 197, 94, 0.65); }
         input.toolbar-input, select.field-input, input.field-input, textarea.field-input {
-            background: var(--bg);
+            background: var(--surface);
             color: var(--text);
-            border: 1px solid var(--border);
+            border: 1px solid var(--border-strong);
             border-radius: 8px;
-            padding: 6px 10px;
-            font-size: 12px;
+            padding: 7px 10px;
+            font-size: 12.5px;
             outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
         }
         input.toolbar-input:focus, select.field-input:focus, input.field-input:focus, textarea.field-input:focus {
             border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
         }
-        input.api-key { width: 155px; }
-        input.domain-input { width: 130px; }
         textarea.code-area {
             width: 100%;
             font-family: var(--mono);
             font-size: 11.5px;
-            line-height: 1.45;
+            line-height: 1.5;
             resize: vertical;
-            background: #0b1120;
-            color: #e2e8f0;
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 9px 10px;
+            background: var(--code-bg);
+            color: var(--code-text);
+            border: 1px solid var(--code-border);
+            border-radius: 9px;
+            padding: 10px 12px;
+            outline: none;
         }
+        textarea.code-area:focus { border-color: var(--accent); }
         main {
             flex: 1;
             display: flex;
             min-height: 0;
+            position: relative;
         }
         .chat-pane {
             flex: 1;
             display: flex;
             flex-direction: column;
             min-width: 0;
+            position: relative;
         }
-        .quick-bar {
-            padding: 9px 18px;
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            align-items: center;
-            border-bottom: 1px solid var(--border);
-            background: rgba(30, 41, 59, 0.55);
-        }
-        .chip {
-            font-size: 12px;
-            padding: 5px 10px;
-            border-radius: 999px;
-            background: var(--surface-2);
-            color: var(--muted);
-            border: 1px solid var(--border);
-            cursor: pointer;
-        }
-        .chip:hover { color: var(--text); border-color: var(--accent); }
-        .messages {
+        .chat-scroll {
             flex: 1;
             overflow-y: auto;
-            padding: 20px;
+            padding: 28px 24px 20px;
             display: flex;
             flex-direction: column;
-            gap: 14px;
+        }
+        .chat-inner {
+            width: min(100%, 860px);
+            margin: 0 auto;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+        /* Welcome Hero (Empty State) */
+        .welcome-hero {
+            margin: auto 0;
+            padding: 24px 0 40px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+        }
+        .welcome-hero.hidden { display: none; }
+        .hero-icon {
+            width: 52px;
+            height: 52px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, #2563eb, #0ea5e9);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 18px;
+            box-shadow: 0 10px 26px rgba(37, 99, 235, 0.24);
+        }
+        .hero-title {
+            margin: 0;
+            font-size: 28px;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            color: var(--text);
+            line-height: 1.25;
+        }
+        .hero-sub {
+            margin: 10px 0 28px;
+            font-size: 14px;
+            color: var(--muted);
+            max-width: 520px;
+            line-height: 1.6;
+        }
+        .hero-domain-badge {
+            display: none;
+            margin-bottom: 16px;
+            font-size: 12px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: var(--accent-soft);
+            color: var(--accent);
+            border: 1px solid var(--accent-border);
+            font-weight: 500;
+        }
+        .hero-domain-badge.visible { display: inline-flex; align-items: center; gap: 6px; }
+        .hero-grid {
+            width: 100%;
+            max-width: 720px;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            text-align: left;
+        }
+        @media (max-width: 680px) {
+            .hero-grid { grid-template-columns: 1fr; }
+            .hero-title { font-size: 22px; }
+            header { padding: 0 14px; }
+        }
+        .hero-card {
+            padding: 15px 17px;
+            border-radius: 14px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow-sm);
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+        .hero-card:hover {
+            transform: translateY(-2px);
+            border-color: var(--accent-border);
+            box-shadow: var(--shadow-md);
+        }
+        .hero-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: var(--accent);
+        }
+        .hero-card-arrow {
+            color: var(--muted);
+            transition: transform 0.16s ease, color 0.16s ease;
+        }
+        .hero-card:hover .hero-card-arrow {
+            color: var(--accent);
+            transform: translateX(3px);
+        }
+        .hero-card-q {
+            font-size: 13.5px;
+            color: var(--text);
+            line-height: 1.5;
+            font-weight: 500;
+        }
+        /* Conversation Stream */
+        .messages {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            padding-bottom: 12px;
         }
         .msg {
-            max-width: 88%;
-            padding: 12px 16px;
-            border-radius: 12px;
-            line-height: 1.55;
-            font-size: 14px;
-            white-space: pre-wrap;
+            line-height: 1.7;
+            font-size: 14.5px;
             word-break: break-word;
         }
         .msg.user {
             align-self: flex-end;
-            background: var(--accent-strong);
-            color: #fff;
+            max-width: 78%;
+            padding: 11px 17px;
+            border-radius: 18px 18px 4px 18px;
+            background: var(--user-bubble);
+            color: var(--user-bubble-text);
+            box-shadow: var(--shadow-sm);
+            white-space: pre-wrap;
         }
         .msg.assistant {
-            align-self: flex-start;
+            align-self: stretch;
             background: var(--surface);
             border: 1px solid var(--border);
-            width: min(100%, 880px);
+            border-radius: 16px;
+            padding: 18px 22px;
+            box-shadow: var(--shadow-sm);
         }
         .meta-line {
-            font-size: 11px;
+            font-size: 11.5px;
             color: var(--muted);
-            margin-bottom: 6px;
+            margin-bottom: 8px;
             font-family: var(--mono);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .step-panel {
+            margin: 4px 0 12px;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            background: var(--surface-3);
+            font-size: 12.5px;
+            overflow: hidden;
+            display: none;
+        }
+        .step-panel.visible { display: block; }
+        .step-head {
+            padding: 8px 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+            color: var(--muted);
+            user-select: none;
+            transition: color 0.15s;
+        }
+        .step-head:hover { color: var(--text); }
+        .step-head-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            font-weight: 500;
+        }
+        .step-list {
+            padding: 7px 12px 10px;
+            border-top: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .step-panel.collapsed .step-list { display: none; }
+        .step-item {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            line-height: 1.5;
+        }
+        .step-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            position: relative;
+            top: -1px;
+            background: var(--muted);
+        }
+        .step-dot.running {
+            background: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+            animation: stepPulse 1.1s ease-in-out infinite;
+        }
+        .step-dot.done { background: var(--green); }
+        .step-dot.failed { background: var(--red); }
+        @keyframes stepPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.45; transform: scale(0.85); }
+        }
+        .step-label { color: var(--text); font-weight: 500; }
+        .step-detail {
+            color: var(--muted);
+            font-family: var(--mono);
+            font-size: 11px;
+            overflow-wrap: anywhere;
+        }
+        .msg-body {
+            margin-top: 10px;
+            color: var(--text);
+            white-space: pre-wrap;
+            line-height: 1.75;
+        }
+        .msg-body:empty { margin-top: 0; }
+        .msg-body strong { font-weight: 650; color: var(--text); }
+        .msg-body code {
+            font-family: var(--mono);
+            font-size: 12.5px;
+            padding: 1px 6px;
+            border-radius: 5px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+        }
+        .msg-body.streaming::after {
+            content: '▍';
+            display: inline-block;
+            margin-left: 2px;
+            color: var(--accent);
+            animation: cursorBlink 0.9s steps(2, start) infinite;
+        }
+        @keyframes cursorBlink {
+            to { visibility: hidden; }
         }
         .hitl-card {
-            margin-top: 10px;
-            padding: 12px;
-            border-radius: 10px;
-            background: rgba(245, 158, 11, 0.08);
-            border: 1px solid rgba(245, 158, 11, 0.45);
+            margin: 10px 0;
+            padding: 14px 16px;
+            border-radius: 12px;
+            background: var(--amber-soft);
+            border: 1px solid rgba(217, 119, 6, 0.35);
         }
         .hitl-card pre {
-            margin: 8px 0;
-            padding: 10px;
-            background: #0b1120;
-            border-radius: 6px;
+            margin: 10px 0;
+            padding: 11px 12px;
+            background: var(--code-bg);
+            border-radius: 8px;
             overflow-x: auto;
             font-size: 12px;
-            color: #93c5fd;
+            color: var(--code-text);
             font-family: var(--mono);
         }
         .hitl-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        /* Floating Capsule Composer */
+        .composer-wrap {
+            flex-shrink: 0;
+            padding: 8px 24px 18px;
+            background: linear-gradient(to top, var(--bg) 72%, transparent);
+        }
         .composer {
-            padding: 12px 18px;
+            width: min(100%, 860px);
+            margin: 0 auto;
             background: var(--surface);
-            border-top: 1px solid var(--border);
+            border: 1px solid var(--border-strong);
+            border-radius: 18px;
+            padding: 7px 8px 7px 18px;
             display: flex;
+            align-items: center;
             gap: 10px;
+            box-shadow: var(--shadow-md);
+            transition: border-color 0.18s, box-shadow 0.18s;
+        }
+        .composer:focus-within {
+            border-color: var(--accent);
+            box-shadow: var(--shadow-md), 0 0 0 3px var(--accent-soft);
         }
         .composer input {
             flex: 1;
-            background: var(--bg);
+            background: transparent;
             color: var(--text);
-            border: 1px solid var(--border);
-            border-radius: 10px;
-            padding: 10px 14px;
-            font-size: 14px;
+            border: none;
+            padding: 9px 0;
+            font-size: 14.5px;
             outline: none;
+            min-width: 0;
         }
-        .composer input:focus { border-color: var(--accent); }
+        .composer input::placeholder { color: var(--muted); }
+        .send-btn {
+            height: 38px;
+            padding: 0 18px;
+            border-radius: 12px;
+            font-size: 13.5px;
+            font-weight: 600;
+            flex-shrink: 0;
+        }
+        .composer-foot {
+            width: min(100%, 860px);
+            margin: 8px auto 0;
+            text-align: center;
+            font-size: 11.5px;
+            color: var(--muted);
+        }
 
-        /* 6-tab Side Drawer Workbench */
+        /* Side Drawer (Trace & Governance Workbench) */
         .side-drawer {
-            width: 500px;
-            max-width: 52vw;
-            min-width: 340px;
+            width: 520px;
+            max-width: 54vw;
+            min-width: 350px;
             border-left: 1px solid var(--border);
             background: var(--surface);
             display: none;
             flex-direction: column;
+            box-shadow: -8px 0 30px rgba(15, 23, 42, 0.06);
+            z-index: 15;
         }
         .side-drawer.open { display: flex; }
         .drawer-head {
-            padding: 10px 14px;
+            padding: 13px 16px;
             border-bottom: 1px solid var(--border);
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-weight: 600;
+            font-weight: 650;
             font-size: 14px;
+            color: var(--text);
         }
         .drawer-tabs {
             display: flex;
             gap: 4px;
-            padding: 8px 10px;
+            padding: 8px 12px;
             border-bottom: 1px solid var(--border);
-            background: rgba(15, 23, 42, 0.45);
+            background: var(--surface-3);
             flex-wrap: wrap;
         }
         .drawer-tab {
             background: transparent;
             color: var(--muted);
             border: 1px solid transparent;
-            border-radius: 6px;
-            padding: 5px 9px;
-            font-size: 11.5px;
+            border-radius: 7px;
+            padding: 5px 10px;
+            font-size: 12px;
             cursor: pointer;
             font-weight: 500;
+            transition: background 0.15s, color 0.15s;
         }
         .drawer-tab:hover { color: var(--text); background: var(--surface-2); }
         .drawer-tab.active {
-            color: #e0f2fe;
-            background: rgba(56, 189, 248, 0.16);
-            border-color: rgba(56, 189, 248, 0.4);
+            color: var(--accent);
+            background: var(--accent-soft);
+            border-color: var(--accent-border);
         }
         .drawer-body {
             flex: 1;
             overflow-y: auto;
-            padding: 12px 14px;
-            font-size: 12px;
+            padding: 14px 16px;
+            font-size: 12.5px;
         }
         .section-title {
-            font-size: 12px;
-            font-weight: 600;
-            color: #cbd5e1;
-            margin: 12px 0 6px;
+            font-size: 12.5px;
+            font-weight: 650;
+            color: var(--text);
+            margin: 14px 0 8px;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -292,75 +649,77 @@
         .stat-grid {
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 7px;
-            margin-bottom: 10px;
+            gap: 8px;
+            margin-bottom: 12px;
         }
         .stat-card {
-            background: var(--bg);
+            background: var(--surface-3);
             border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 8px 10px;
+            border-radius: 10px;
+            padding: 10px 12px;
         }
-        .stat-card .k { font-size: 10.5px; color: var(--muted); }
-        .stat-card .v { font-size: 17px; font-weight: 700; color: var(--accent); margin-top: 2px; }
+        .stat-card .k { font-size: 11px; color: var(--muted); }
+        .stat-card .v { font-size: 18px; font-weight: 700; color: var(--accent); margin-top: 3px; font-variant-numeric: tabular-nums; }
         .panel-card {
-            padding: 10px;
+            padding: 12px;
             border: 1px solid var(--border);
-            border-radius: 8px;
-            margin-bottom: 8px;
-            background: var(--bg);
+            border-radius: 10px;
+            margin-bottom: 10px;
+            background: var(--surface-3);
         }
         .trace-item {
-            padding: 10px;
+            padding: 11px 13px;
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: 10px;
             margin-bottom: 8px;
             cursor: pointer;
-            background: var(--bg);
-            transition: border-color 0.15s;
+            background: var(--surface-3);
+            transition: border-color 0.15s, box-shadow 0.15s;
         }
-        .trace-item:hover { border-color: var(--accent); }
+        .trace-item:hover { border-color: var(--accent-border); box-shadow: var(--shadow-sm); }
         .pill {
             display: inline-block;
-            font-size: 10.5px;
-            padding: 2px 7px;
+            font-size: 11px;
+            padding: 2px 8px;
             border-radius: 999px;
             font-weight: 600;
             border: 1px solid var(--border);
             background: var(--surface-2);
-            color: var(--text);
+            color: var(--text-secondary);
         }
-        .pill-green { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.4); color: #86efac; }
-        .pill-red { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; }
-        .pill-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.4); color: #fde68a; }
-        .pill-sky { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.4); color: #bae6fd; }
+        .pill-green { background: var(--green-soft); border-color: rgba(22, 163, 74, 0.3); color: var(--green-text); }
+        .pill-red { background: var(--red-soft); border-color: rgba(220, 38, 38, 0.3); color: var(--red-text); }
+        .pill-amber { background: var(--amber-soft); border-color: rgba(217, 119, 6, 0.3); color: var(--amber-text); }
+        .pill-sky { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
         pre.json-box {
-            background: #0b1120;
-            padding: 10px;
-            border-radius: 8px;
+            background: var(--code-bg);
+            padding: 11px 13px;
+            border-radius: 9px;
             overflow-x: auto;
-            font-size: 11px;
-            color: #cbd5e1;
+            font-size: 11.5px;
+            line-height: 1.5;
+            color: var(--code-text);
             font-family: var(--mono);
-            border: 1px solid #1e293b;
-            margin: 6px 0;
+            border: 1px solid var(--code-border);
+            margin: 8px 0;
             white-space: pre-wrap;
             word-break: break-word;
         }
         .form-grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
+            gap: 10px;
             margin-bottom: 8px;
         }
         .form-field {
             display: flex;
             flex-direction: column;
-            gap: 4px;
-            margin-bottom: 8px;
+            gap: 5px;
+            margin-bottom: 10px;
         }
         .form-field label {
-            font-size: 11px;
+            font-size: 11.5px;
+            font-weight: 500;
             color: var(--muted);
         }
         .check-row {
@@ -370,7 +729,7 @@
             flex-wrap: wrap;
             margin: 6px 0 10px;
             font-size: 12px;
-            color: #cbd5e1;
+            color: var(--text-secondary);
         }
         .check-row label {
             display: inline-flex;
@@ -379,17 +738,17 @@
             cursor: pointer;
         }
         .notice {
-            padding: 7px 10px;
-            border-radius: 7px;
-            font-size: 11.5px;
+            padding: 8px 11px;
+            border-radius: 8px;
+            font-size: 12px;
             margin: 8px 0;
             white-space: pre-wrap;
             word-break: break-word;
         }
-        .notice-info { background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3); color: #bae6fd; }
-        .notice-ok { background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(34, 197, 94, 0.35); color: #86efac; }
-        .notice-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; }
-        .notice-err { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; }
+        .notice-info { background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent); }
+        .notice-ok { background: var(--green-soft); border: 1px solid rgba(22, 163, 74, 0.3); color: var(--green-text); }
+        .notice-warn { background: var(--amber-soft); border: 1px solid rgba(217, 119, 6, 0.3); color: var(--amber-text); }
+        .notice-err { background: var(--red-soft); border: 1px solid rgba(220, 38, 38, 0.3); color: var(--red-text); }
         .row-actions {
             display: flex;
             gap: 6px;
@@ -399,11 +758,11 @@
 
         /* Result Card & Inline Flywheel Forms */
         .result-card {
-            margin-top: 12px;
-            padding: 12px;
-            border-radius: 10px;
-            background: #0d1629;
-            border: 1px solid #26354f;
+            margin: 10px 0 6px;
+            padding: 15px 16px;
+            border-radius: 13px;
+            background: var(--surface-3);
+            border: 1px solid var(--border);
             white-space: normal;
         }
         .result-head {
@@ -424,82 +783,93 @@
         }
         .formula-pill {
             font-size: 11px;
-            padding: 4px 8px;
-            border-radius: 6px;
-            background: rgba(56, 189, 248, 0.1);
-            border: 1px solid rgba(56, 189, 248, 0.25);
-            color: #bae6fd;
+            padding: 4px 9px;
+            border-radius: 7px;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            color: var(--accent);
         }
         .filter-pill {
             font-size: 11px;
-            padding: 4px 8px;
-            border-radius: 6px;
-            background: rgba(245, 158, 11, 0.1);
-            border: 1px solid rgba(245, 158, 11, 0.25);
-            color: #fde68a;
+            padding: 4px 9px;
+            border-radius: 7px;
+            background: var(--amber-soft);
+            border: 1px solid rgba(217, 119, 6, 0.28);
+            color: var(--amber-text);
         }
         .flywheel-box {
-            margin: 8px 0 10px;
-            padding: 10px;
-            border-radius: 8px;
-            background: #111c33;
-            border: 1px solid #334155;
+            margin: 10px 0;
+            padding: 12px 14px;
+            border-radius: 10px;
+            background: var(--surface);
+            border: 1px solid var(--border-strong);
             font-size: 12px;
         }
         .chart-box {
-            margin: 10px 0;
-            padding: 10px;
-            border-radius: 8px;
-            background: #0b1220;
+            margin: 10px 0 12px;
+            padding: 14px 16px;
+            border-radius: 10px;
+            background: var(--surface);
             border: 1px solid var(--border);
             overflow-x: auto;
         }
         .kpi-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
             gap: 10px;
         }
         .kpi-tile {
-            padding: 12px;
-            border-radius: 8px;
-            background: #111c33;
+            padding: 14px 16px;
+            border-radius: 10px;
+            background: var(--surface-3);
             border: 1px solid var(--border);
         }
-        .kpi-label { font-size: 11px; color: var(--muted); }
-        .kpi-val { font-size: 22px; font-weight: 700; color: var(--accent); margin-top: 4px; }
+        .kpi-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+        .kpi-val {
+            font-size: 24px;
+            font-weight: 700;
+            color: var(--accent);
+            margin-top: 4px;
+            font-variant-numeric: tabular-nums;
+        }
         .data-table-wrap {
-            max-height: 300px;
+            max-height: 320px;
             overflow: auto;
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: 10px;
+            background: var(--surface);
         }
         table.data-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 12px;
+            font-size: 12.5px;
+            font-variant-numeric: tabular-nums;
         }
         table.data-table th, table.data-table td {
-            padding: 6px 10px;
+            padding: 8px 12px;
             border-bottom: 1px solid var(--border);
             text-align: left;
             white-space: nowrap;
         }
+        table.data-table tbody tr:last-child td { border-bottom: none; }
         table.data-table th {
             position: sticky;
             top: 0;
             background: var(--surface-3);
-            color: #cbd5e1;
+            color: var(--text-secondary);
+            font-weight: 600;
             cursor: pointer;
             user-select: none;
         }
         table.data-table th:hover { color: var(--accent); }
-        table.data-table tr:hover td { background: rgba(56, 189, 248, 0.05); }
+        table.data-table tr:hover td { background: var(--accent-soft); }
 
         /* Modal for X-User-Context */
         .modal-backdrop {
             position: fixed;
             inset: 0;
-            background: rgba(2, 6, 23, 0.72);
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(4px);
             display: none;
             align-items: center;
             justify-content: center;
@@ -511,16 +881,16 @@
             width: min(520px, 100%);
             background: var(--surface);
             border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 16px;
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: var(--shadow-lg);
         }
         .modal-head {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-weight: 600;
-            font-size: 14px;
+            font-weight: 650;
+            font-size: 14.5px;
             margin-bottom: 10px;
         }
         details > summary {
@@ -535,50 +905,78 @@
 <body>
 <header>
     <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <path d="M5 19V11M12 19V5M19 19V13" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+            </svg>
+        </span>
         <span>Open Data Agent</span>
-        <span class="badge">v0.5.0 · Semantic NL2DSL2SQL</span>
-        <span id="sessionLabel" class="session-label"></span>
+        <span class="brand-ver">v0.6</span>
     </div>
     <div class="toolbar">
-        <input id="domainInput" class="toolbar-input domain-input" type="text" placeholder="Domain (default)" title="Optional business domain code (refreshes suggestions)">
-        <button id="userCtxBtn" class="btn" type="button" title="Configure X-User-Context JSON header for RLS :user.<key> testing">
-            <span id="userCtxDot" class="status-dot"></span>
-            <span>User Context</span>
+        <button id="newSessionBtn" class="btn btn-ghost" type="button" title="开启新的分析对话">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M12 5v14M5 12h14"/>
+            </svg>
+            <span>新对话</span>
         </button>
-        <input id="apiKeyInput" class="toolbar-input api-key" type="password" placeholder="Optional X-API-KEY" title="Optional API Key header">
-        <button id="btnDrawerMetadata" class="btn" type="button">Metadata</button>
-        <button id="btnDrawerBadCases" class="btn" type="button">Bad Cases</button>
-        <button id="btnDrawerModeling" class="btn" type="button">Modeling</button>
-        <button id="btnDrawerTrace" class="btn" type="button">Traces</button>
-        <button id="btnDrawerMemory" class="btn" type="button">Memory</button>
-        <button id="newSessionBtn" class="btn" type="button">New Session</button>
+        <button id="btnDrawerTrace" class="btn btn-ghost" type="button" title="查看查询执行轨迹、SQL 与耗时">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <span>执行轨迹</span>
+        </button>
+        <button id="btnWorkbench" class="btn btn-ghost" type="button" title="数据建模、案例治理与连接设置">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>工作台</span>
+        </button>
+        <button id="themeToggleBtn" class="btn btn-ghost btn-icon" type="button" title="切换浅色 / 深色主题" aria-label="切换主题"></button>
     </div>
 </header>
 
 <main>
     <section class="chat-pane">
-        <div id="quickBar" class="quick-bar">
-            <span style="font-size:12px;color:var(--muted);">Loading suggested questions from DSL metadata...</span>
+        <div id="chatScroll" class="chat-scroll">
+            <div class="chat-inner">
+                <div id="welcomeHero" class="welcome-hero">
+                    <div class="hero-icon" aria-hidden="true">
+                        <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 19V11M12 19V5M19 19V13" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                    <h1 class="hero-title">智能制造数据洞察助手</h1>
+                    <p class="hero-sub">直接用自然语言提问，实时生成安全可审计的 PostgreSQL 查询、指标口径与可视化图表。</p>
+                    <div id="heroDomainBadge" class="hero-domain-badge"></div>
+                    <div id="heroSuggestions" class="hero-grid"></div>
+                </div>
+                <div id="messages" class="messages"></div>
+            </div>
         </div>
-        <div id="messages" class="messages"></div>
-        <div class="composer">
-            <input id="questionInput" type="text" placeholder="Ask a question about your business data...">
-            <button id="sendBtn" class="btn btn-primary" type="button">Send</button>
+        <div class="composer-wrap">
+            <div class="composer">
+                <input id="questionInput" type="text" placeholder="输入业务问题，例如：最近30天各车间的产量、良品率和OEE分别是多少？">
+                <button id="sendBtn" class="btn btn-primary send-btn" type="button">发送</button>
+            </div>
+            <div class="composer-foot">PostgreSQL 语义层只读安全执行 · 所有图表支持一键查看 SQL 与数据口径</div>
         </div>
     </section>
 
     <aside id="sideDrawer" class="side-drawer">
         <div class="drawer-head">
-            <span id="drawerTitle">Workbench</span>
-            <button id="closeDrawerBtn" class="btn btn-sm" type="button">Close</button>
+            <span id="drawerTitle">工作台</span>
+            <button id="closeDrawerBtn" class="btn btn-sm" type="button">关闭</button>
         </div>
         <div id="drawerTabs" class="drawer-tabs">
-            <button class="drawer-tab" type="button" data-tab="metadata">Metadata</button>
-            <button class="drawer-tab" type="button" data-tab="bad-cases">Bad Cases</button>
-            <button class="drawer-tab" type="button" data-tab="bootstrap">Bootstrap</button>
-            <button class="drawer-tab" type="button" data-tab="yaml">YAML Model</button>
-            <button class="drawer-tab" type="button" data-tab="trace">Traces</button>
-            <button class="drawer-tab" type="button" data-tab="memory">Memory</button>
+            <button class="drawer-tab" type="button" data-tab="trace">执行轨迹</button>
+            <button class="drawer-tab" type="button" data-tab="metadata">元数据</button>
+            <button class="drawer-tab" type="button" data-tab="bad-cases">案例治理</button>
+            <button class="drawer-tab" type="button" data-tab="bootstrap">自动建模</button>
+            <button class="drawer-tab" type="button" data-tab="yaml">YAML 模型</button>
+            <button class="drawer-tab" type="button" data-tab="memory">记忆</button>
+            <button class="drawer-tab" type="button" data-tab="settings">设置</button>
         </div>
         <div id="drawerBody" class="drawer-body"></div>
     </aside>
@@ -616,36 +1014,47 @@
         sessionId: 'open_data_agent.sessionId',
         apiKey: 'open_data_agent.apiKey',
         domain: 'open_data_agent.domain',
-        userContext: 'open_data_agent.userContext'
+        userContext: 'open_data_agent.userContext',
+        theme: 'open_data_agent.theme'
     };
 
     const DRAWER_TITLES = {
-        metadata: 'Semantic DSL Metadata',
-        'bad-cases': 'Bad Cases Flywheel',
-        bootstrap: 'Metadata Auto-Bootstrap',
-        yaml: 'Declarative YAML Model',
-        trace: 'Execution Traces',
-        memory: 'Session Memory'
+        trace: '执行轨迹',
+        metadata: '语义元数据',
+        'bad-cases': '案例治理',
+        bootstrap: '自动建模',
+        yaml: 'YAML 语义模型',
+        memory: '会话记忆',
+        settings: '连接与权限设置'
     };
+
+    const DEFAULT_HERO_QUESTIONS = [
+        '最近30天各车间的产量、良品率和OEE分别是多少？',
+        '最近30天非计划停机时长最多的前5个故障原因是什么？',
+        '过去24小时按小时统计设备停机时长趋势',
+        '为什么焊装车间最近良品率偏低？帮我分析一下原因'
+    ];
 
     let sessionId = localStorage.getItem(STORAGE_KEYS.sessionId) || generateSessionId();
     localStorage.setItem(STORAGE_KEYS.sessionId, sessionId);
 
     let activeAbortController = null;
     let currentDrawer = null;
+    let lastWorkbenchTab = 'metadata';
     let bootstrapDraftText = '';
     let yamlEditorText = '';
 
     const el = {
-        sessionLabel: document.getElementById('sessionLabel'),
-        domainInput: document.getElementById('domainInput'),
-        userCtxBtn: document.getElementById('userCtxBtn'),
-        userCtxDot: document.getElementById('userCtxDot'),
-        apiKeyInput: document.getElementById('apiKeyInput'),
-        quickBar: document.getElementById('quickBar'),
+        chatScroll: document.getElementById('chatScroll'),
+        welcomeHero: document.getElementById('welcomeHero'),
+        heroDomainBadge: document.getElementById('heroDomainBadge'),
+        heroSuggestions: document.getElementById('heroSuggestions'),
         messages: document.getElementById('messages'),
         questionInput: document.getElementById('questionInput'),
         sendBtn: document.getElementById('sendBtn'),
+        btnDrawerTrace: document.getElementById('btnDrawerTrace'),
+        btnWorkbench: document.getElementById('btnWorkbench'),
+        themeToggleBtn: document.getElementById('themeToggleBtn'),
         sideDrawer: document.getElementById('sideDrawer'),
         drawerTitle: document.getElementById('drawerTitle'),
         drawerTabs: document.getElementById('drawerTabs'),
@@ -659,9 +1068,21 @@
         return 'oda-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
     }
 
+    function applyTheme(theme) {
+        const dark = theme === 'dark';
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        localStorage.setItem(STORAGE_KEYS.theme, dark ? 'dark' : 'light');
+        el.themeToggleBtn.innerHTML = dark
+            ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+            : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+        el.themeToggleBtn.title = dark ? '切换到浅色模式' : '切换到深色模式';
+    }
+
     function updateSessionLabel() {
-        el.sessionLabel.textContent = 'session: ' + sessionId.slice(0, 8);
-        el.sessionLabel.title = sessionId;
+        if (currentDrawer === 'settings') {
+            const label = document.getElementById('settingsSessionVal');
+            if (label) label.textContent = sessionId;
+        }
     }
 
     function getApiKey() {
@@ -677,9 +1098,55 @@
     }
 
     function updateUserContextIndicator() {
-        const raw = getUserContextRaw();
-        el.userCtxDot.classList.toggle('on', raw.length > 0);
-        el.userCtxBtn.classList.toggle('btn-active', raw.length > 0);
+        if (currentDrawer === 'settings') {
+            const dot = document.getElementById('settingsUserCtxDot');
+            const badge = document.getElementById('settingsUserCtxStatus');
+            const hasCtx = getUserContextRaw().length > 0;
+            if (dot) dot.classList.toggle('on', hasCtx);
+            if (badge) badge.textContent = hasCtx ? '已配置' : '未配置';
+        }
+    }
+
+    function scrollChatToBottom() {
+        el.chatScroll.scrollTop = el.chatScroll.scrollHeight;
+    }
+
+    function syncWelcomeHero() {
+        const hasMessages = el.messages.childNodes.length > 0;
+        el.welcomeHero.classList.toggle('hidden', hasMessages);
+    }
+
+    function setStreamingUi(active) {
+        el.sendBtn.textContent = active ? '停止' : '发送';
+        el.sendBtn.classList.toggle('btn-primary', !active);
+        el.sendBtn.classList.toggle('btn-danger', active);
+    }
+
+    function renderRichText(container, text) {
+        container.textContent = '';
+        if (!text) return;
+        const tokenRegex = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+        let lastIndex = 0;
+        let match;
+        while ((match = tokenRegex.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+            }
+            const token = match[0];
+            if (token.startsWith('**')) {
+                const strong = document.createElement('strong');
+                strong.textContent = token.slice(2, -2);
+                container.appendChild(strong);
+            } else {
+                const code = document.createElement('code');
+                code.textContent = token.slice(1, -1);
+                container.appendChild(code);
+            }
+            lastIndex = tokenRegex.lastIndex;
+        }
+        if (lastIndex < text.length) {
+            container.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
     }
 
     function apiHeaders(includeUserContext = false) {
@@ -804,9 +1271,11 @@
         localStorage.setItem(STORAGE_KEYS.sessionId, sessionId);
         updateSessionLabel();
         el.messages.textContent = '';
+        syncWelcomeHero();
         if (currentDrawer === 'memory') {
             loadMemoryTab();
         }
+        el.questionInput.focus();
     }
 
     function askPreset(q) {
@@ -819,7 +1288,8 @@
         node.className = 'msg ' + role;
         if (text) node.textContent = text;
         el.messages.appendChild(node);
-        el.messages.scrollTop = el.messages.scrollHeight;
+        syncWelcomeHero();
+        scrollChatToBottom();
         return node;
     }
 
@@ -832,21 +1302,115 @@
         const assistantEl = appendMessage('assistant', '');
         const metaEl = document.createElement('div');
         metaEl.className = 'meta-line';
-        metaEl.textContent = 'Connecting...';
+        metaEl.textContent = '正在连接分析引擎…';
+        const stepPanelEl = createStepPanel();
+        const cardsEl = document.createElement('div');
         const bodyEl = document.createElement('div');
+        bodyEl.className = 'msg-body streaming';
         assistantEl.appendChild(metaEl);
+        assistantEl.appendChild(stepPanelEl);
+        assistantEl.appendChild(cardsEl);
         assistantEl.appendChild(bodyEl);
 
         abortActiveStream();
-        streamWithPost(question, metaEl, bodyEl, assistantEl);
+        streamWithPost(question, metaEl, stepPanelEl, cardsEl, bodyEl);
     }
 
-    async function streamWithPost(question, metaEl, bodyEl, assistantEl) {
+    function createStepPanel() {
+        const panel = document.createElement('div');
+        panel.className = 'step-panel';
+        panel.dataset.userToggled = 'false';
+
+        const head = document.createElement('div');
+        head.className = 'step-head';
+        const headLeft = document.createElement('span');
+        headLeft.className = 'step-head-left';
+        const headDot = document.createElement('span');
+        headDot.className = 'step-dot running';
+        const headText = document.createElement('span');
+        headText.textContent = '正在执行查询流水线…';
+        headLeft.appendChild(headDot);
+        headLeft.appendChild(headText);
+
+        const toggleText = document.createElement('span');
+        toggleText.textContent = '收起';
+        head.appendChild(headLeft);
+        head.appendChild(toggleText);
+
+        const list = document.createElement('div');
+        list.className = 'step-list';
+
+        head.addEventListener('click', () => {
+            panel.dataset.userToggled = 'true';
+            const collapsed = panel.classList.toggle('collapsed');
+            toggleText.textContent = collapsed ? '展开' : '收起';
+        });
+
+        panel.appendChild(head);
+        panel.appendChild(list);
+        panel._headDot = headDot;
+        panel._headText = headText;
+        panel._toggleText = toggleText;
+        panel._list = list;
+        return panel;
+    }
+
+    function updateStepPanel(panel, stepsMap, finished) {
+        if (!panel || stepsMap.size === 0) return;
+        panel.classList.add('visible');
+        const list = panel._list;
+        list.textContent = '';
+
+        let runningStep = null;
+        let failedCount = 0;
+        let doneCount = 0;
+        for (const item of stepsMap.values()) {
+            if (item.status === 'running') runningStep = item;
+            else if (item.status === 'failed') failedCount++;
+            else doneCount++;
+
+            const row = document.createElement('div');
+            row.className = 'step-item';
+            const dot = document.createElement('span');
+            dot.className = 'step-dot ' + (item.status || 'running');
+            const label = document.createElement('span');
+            label.className = 'step-label';
+            label.textContent = item.label || item.step;
+            row.appendChild(dot);
+            row.appendChild(label);
+            if (item.detail) {
+                const detail = document.createElement('span');
+                detail.className = 'step-detail';
+                detail.textContent = item.detail;
+                row.appendChild(detail);
+            }
+            list.appendChild(row);
+        }
+
+        if (failedCount > 0) {
+            panel._headDot.className = 'step-dot failed';
+            panel._headText.textContent = `执行中断（${doneCount} 步完成，${failedCount} 步失败）`;
+        } else if (!finished && runningStep) {
+            panel._headDot.className = 'step-dot running';
+            panel._headText.textContent = runningStep.label || '正在执行…';
+        } else {
+            panel._headDot.className = 'step-dot done';
+            panel._headText.textContent = `已完成 ${stepsMap.size} 个执行步骤`;
+            if (finished && panel.dataset.userToggled !== 'true') {
+                panel.classList.add('collapsed');
+                panel._toggleText.textContent = '展开';
+            }
+        }
+    }
+
+    async function streamWithPost(question, metaEl, stepPanelEl, cardsEl, bodyEl) {
         const controller = new AbortController();
         activeAbortController = controller;
+        setStreamingUi(true);
         let fullText = '';
         const renderedConfirmIds = new Set();
         const renderedResults = new Set();
+        const stepsMap = new Map();
 
         const payloadBody = { sessionId, question };
         const domain = getDomain();
@@ -865,13 +1429,13 @@
             });
 
             if (!resp.ok) {
-                metaEl.textContent = 'Request failed';
+                metaEl.textContent = '请求失败';
                 bodyEl.textContent = await extractErrorMessage(resp);
                 return;
             }
             if (!resp.body) {
-                metaEl.textContent = 'Error';
-                bodyEl.textContent = 'Streaming response body is unavailable in this browser.';
+                metaEl.textContent = '错误';
+                bodyEl.textContent = '当前浏览器不支持流式响应。';
                 return;
             }
 
@@ -884,8 +1448,8 @@
                 if (data !== null) {
                     fullText += data;
                     renderAssistantStream(
-                        fullText, metaEl, bodyEl, assistantEl,
-                        renderedConfirmIds, renderedResults, question
+                        fullText, metaEl, stepPanelEl, cardsEl, bodyEl,
+                        renderedConfirmIds, renderedResults, stepsMap, question
                     );
                 }
             };
@@ -906,26 +1470,32 @@
             if (buffer.length > 0) {
                 processEvent(buffer);
             }
-            if (metaEl.textContent === 'Connecting...') {
-                metaEl.textContent = 'Completed';
+            if (metaEl.textContent === '正在连接分析引擎…') {
+                metaEl.textContent = '分析完成';
             }
         } catch (err) {
             if (err && err.name === 'AbortError') {
-                if (metaEl.textContent === 'Connecting...') {
-                    metaEl.textContent = 'Cancelled';
+                if (metaEl.textContent === '正在连接分析引擎…') {
+                    metaEl.textContent = '已停止生成';
                 }
                 return;
             }
-            metaEl.textContent = 'Connection error';
-            bodyEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+            metaEl.textContent = '连接异常';
+            bodyEl.textContent = '错误: ' + (err && err.message ? err.message : String(err));
         } finally {
+            bodyEl.classList.remove('streaming');
+            updateStepPanel(stepPanelEl, stepsMap, true);
             if (activeAbortController === controller) {
                 activeAbortController = null;
+                setStreamingUi(false);
             }
         }
     }
 
-    function renderAssistantStream(fullText, metaEl, bodyEl, assistantEl, renderedConfirmIds, renderedResults, userQuestion) {
+    function renderAssistantStream(
+        fullText, metaEl, stepPanelEl, cardsEl, bodyEl,
+        renderedConfirmIds, renderedResults, stepsMap, userQuestion
+    ) {
         const sidMatch = fullText.match(/sessionId:\s*([^\s\n]+)/);
         const tierMatch = fullText.match(/tier:\s*([^\s\n]+)/);
         const modelMatch = fullText.match(/model:\s*([^\s\n]+)/);
@@ -935,19 +1505,37 @@
             updateSessionLabel();
         }
         const metaParts = [];
-        if (tierMatch) metaParts.push('tier: ' + tierMatch[1]);
-        if (modelMatch) metaParts.push('model: ' + modelMatch[1]);
+        if (modelMatch) metaParts.push(modelMatch[1]);
+        if (tierMatch) metaParts.push(tierMatch[1]);
         const activeDomain = getDomain();
         if (activeDomain) metaParts.push('domain: ' + activeDomain);
         if (metaParts.length > 0) metaEl.textContent = metaParts.join(' · ');
 
+        const stepRegex = /\[STEP_PROGRESS\]([\s\S]*?)\[\/STEP_PROGRESS\]/g;
+        let sMatch;
+        while ((sMatch = stepRegex.exec(fullText)) !== null) {
+            try {
+                const evt = JSON.parse(sMatch[1]);
+                if (evt && evt.step) {
+                    stepsMap.set(evt.step, evt);
+                }
+            } catch (_) {
+                // Ignore malformed progress chunks
+            }
+        }
+        updateStepPanel(stepPanelEl, stepsMap, false);
+
         const cleanText = fullText
             .replace(/^(sessionId:.*\n|tier:.*\n|model:.*\n)+/, '')
+            .replace(/\n?\[STEP_PROGRESS\][\s\S]*?\[\/STEP_PROGRESS\]\n?/g, '')
+            .replace(/\n?========== \[SQL智能放行\] [^\n]* ==========\n?/g, '')
             .replace(/\n*\n========== \[SQL确认待审批\] ==========[\s\S]*?========== \[请输入 yes 或 确认\] ==========(\n\n)?/g, '\n')
-            .replace(/\n?\[QUERY_RESULT_JSON\][\s\S]*?\[\/QUERY_RESULT_JSON\]\n?/g, '\n');
+            .replace(/\n?\[QUERY_RESULT_JSON\][\s\S]*?\[\/QUERY_RESULT_JSON\]\n?/g, '\n')
+            .replace(/\n?\[(?:STEP_PROGRESS|QUERY_RESULT_JSON)\][\s\S]*$/, '')
+            .replace(/^\s+/, '');
 
-        bodyEl.textContent = cleanText;
-        el.messages.scrollTop = el.messages.scrollHeight;
+        renderRichText(bodyEl, cleanText);
+        scrollChatToBottom();
 
         const pendingRegex = /========== \[SQL确认待审批\] ==========\nsessionId: ([^\n]*)\nconfirmId: ([^\n]*)\nsql:\n([\s\S]*?)\n========== \[请输入 yes 或 确认\] ==========/g;
         let match;
@@ -956,7 +1544,7 @@
             const sql = match[3].trim();
             if (!renderedConfirmIds.has(cid)) {
                 renderedConfirmIds.add(cid);
-                appendHitlCard(assistantEl, cid, sql);
+                appendHitlCard(cardsEl, cid, sql);
             }
         }
 
@@ -969,7 +1557,7 @@
                 renderedResults.add(key);
                 try {
                     const payload = JSON.parse(rMatch[1]);
-                    appendStructuredResultCard(assistantEl, payload, userQuestion);
+                    appendStructuredResultCard(cardsEl, payload, userQuestion);
                 } catch (e) {
                     console.warn('Failed to parse QUERY_RESULT_JSON', e);
                 }
@@ -1024,22 +1612,22 @@
         const sqlBtn = document.createElement('button');
         sqlBtn.type = 'button';
         sqlBtn.className = 'btn btn-sm';
-        sqlBtn.textContent = 'SQL';
+        sqlBtn.textContent = '查看 SQL';
 
         const csvBtn = document.createElement('button');
         csvBtn.type = 'button';
         csvBtn.className = 'btn btn-sm';
-        csvBtn.textContent = 'Export CSV';
+        csvBtn.textContent = '导出 CSV';
 
         const goldenBtn = document.createElement('button');
         goldenBtn.type = 'button';
         goldenBtn.className = 'btn btn-sm btn-amber';
-        goldenBtn.textContent = '★ Save Golden';
+        goldenBtn.textContent = '★ 存为标准案例';
 
         const issueBtn = document.createElement('button');
         issueBtn.type = 'button';
         issueBtn.className = 'btn btn-sm';
-        issueBtn.textContent = '👎 Report Issue';
+        issueBtn.textContent = '反馈纠错';
 
         btnGroup.append(sqlBtn, csvBtn, goldenBtn, issueBtn);
         head.append(summarySpan, btnGroup);
@@ -1163,7 +1751,7 @@
             card.appendChild(wrap);
         }
         parent.appendChild(card);
-        el.messages.scrollTop = el.messages.scrollHeight;
+        scrollChatToBottom();
     }
 
     function buildSaveGoldenBox(payload, question) {
@@ -1171,7 +1759,7 @@
         box.className = 'flywheel-box';
 
         const heading = document.createElement('div');
-        heading.style.cssText = 'font-weight:600;color:#fde68a;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;';
+        heading.style.cssText = 'font-weight:600;color:var(--amber-text);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;';
         const titleSpan = document.createElement('span');
         titleSpan.textContent = '★ Save as Golden Case';
         const loadDslBtn = document.createElement('button');
@@ -1276,8 +1864,8 @@
         box.className = 'flywheel-box';
 
         const heading = document.createElement('div');
-        heading.style.cssText = 'font-weight:600;color:#fca5a5;margin-bottom:8px;';
-        heading.textContent = '👎 Report Issue (Record Bad Case)';
+        heading.style.cssText = 'font-weight:600;color:var(--red-text);margin-bottom:8px;';
+        heading.textContent = '反馈纠错（记录 Bad Case）';
         box.appendChild(heading);
 
         const reasonField = makeField('What went wrong?', 'input', '', 'e.g. Wrong metric formula, missing date filter, or wrong grouping');
@@ -1365,9 +1953,9 @@
         const numCols = cols.slice(1).filter(c => rows.some(r => r[c] !== null && r[c] !== '' && !Number.isNaN(Number(r[c]))));
         if (numCols.length === 0) return '';
 
-        const palette = ['#38bdf8', '#22c55e', '#f59e0b', '#a78bfa', '#f472b6', '#2dd4bf'];
+        const palette = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
         if (hint === 'LINE' && rows.length >= 2) {
-            const w = 580, h = 190, padL = 48, padR = 16, padT = 18, padB = 34;
+            const w = 620, h = 200, padL = 52, padR = 18, padT = 18, padB = 34;
             const plotW = w - padL - padR, plotH = h - padT - padB;
             const allVals = numCols.flatMap(c => rows.map(r => Number(r[c]) || 0));
             const maxV = Math.max(...allVals, 1), minV = Math.min(...allVals, 0);
@@ -1375,29 +1963,32 @@
             const xOf = i => padL + (i / (rows.length - 1)) * plotW;
             const yOf = v => padT + plotH - ((v - minV) / range) * plotH;
 
-            let svg = `<svg width="100%" viewBox="0 0 ${w} ${h}" style="max-width:620px;display:block;">`;
-            svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#334155"/>`;
-            svg += `<text x="${padL - 6}" y="${padT + 8}" fill="#94a3b8" font-size="10" text-anchor="end">${maxV.toFixed(0)}</text>`;
-            svg += `<text x="${padL - 6}" y="${padT + plotH}" fill="#94a3b8" font-size="10" text-anchor="end">${minV.toFixed(0)}</text>`;
+            let svg = `<svg width="100%" viewBox="0 0 ${w} ${h}" style="max-width:680px;display:block;">`;
+            const midY = padT + plotH / 2;
+            svg += `<line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="var(--chart-grid)" stroke-dasharray="3 3"/>`;
+            svg += `<line x1="${padL}" y1="${midY}" x2="${w - padR}" y2="${midY}" stroke="var(--chart-grid)" stroke-dasharray="3 3"/>`;
+            svg += `<line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="var(--chart-grid)"/>`;
+            svg += `<text x="${padL - 8}" y="${padT + 4}" fill="var(--muted)" font-size="10.5" text-anchor="end">${maxV.toFixed(0)}</text>`;
+            svg += `<text x="${padL - 8}" y="${padT + plotH + 3}" fill="var(--muted)" font-size="10.5" text-anchor="end">${minV.toFixed(0)}</text>`;
             numCols.slice(0, 3).forEach((c, si) => {
                 const color = palette[si % palette.length];
                 const pts = rows.map((r, i) => `${xOf(i).toFixed(1)},${yOf(Number(r[c]) || 0).toFixed(1)}`).join(' ');
-                svg += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}"/>`;
+                svg += `<polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>`;
                 rows.forEach((r, i) => {
                     const cx = xOf(i).toFixed(1), cy = yOf(Number(r[c]) || 0).toFixed(1);
-                    svg += `<circle cx="${cx}" cy="${cy}" r="3" fill="${color}"><title>${escapeHtml(r[labelCol])} · ${escapeHtml(c)}: ${escapeHtml(r[c])}</title></circle>`;
+                    svg += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="${color}"><title>${escapeHtml(r[labelCol])} · ${escapeHtml(c)}: ${escapeHtml(r[c])}</title></circle>`;
                 });
             });
             rows.forEach((r, i) => {
                 if (rows.length <= 8 || i === 0 || i === rows.length - 1 || i % Math.ceil(rows.length / 6) === 0) {
-                    svg += `<text x="${xOf(i).toFixed(1)}" y="${h - 10}" fill="#94a3b8" font-size="10" text-anchor="middle">${escapeHtml(String(r[labelCol] ?? '').slice(0, 10))}</text>`;
+                    svg += `<text x="${xOf(i).toFixed(1)}" y="${h - 10}" fill="var(--muted)" font-size="10.5" text-anchor="middle">${escapeHtml(String(r[labelCol] ?? '').slice(0, 10))}</text>`;
                 }
             });
             svg += '</svg>';
             const legend = numCols.slice(0, 3).map((c, si) =>
-                `<span style="margin-right:12px;font-size:11px;color:${palette[si % palette.length]};">● ${escapeHtml(c)}</span>`
+                `<span style="margin-right:14px;font-size:11.5px;font-weight:500;color:${palette[si % palette.length]};">● ${escapeHtml(c)}</span>`
             ).join('');
-            return `<div>${legend}</div>${svg}`;
+            return `<div style="margin-bottom:6px;">${legend}</div>${svg}`;
         }
 
         const valCol = numCols[0];
@@ -1407,15 +1998,15 @@
             const pct = Math.max(2, Math.round((Math.abs(v) / maxVal) * 100));
             const color = palette[i % palette.length];
             return `
-                <div style="display:flex;align-items:center;gap:8px;margin:5px 0;font-size:12px;">
-                    <div style="width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cbd5e1;" title="${escapeHtml(r[labelCol])}">${escapeHtml(r[labelCol])}</div>
-                    <div style="flex:1;background:#1e293b;border-radius:4px;height:16px;overflow:hidden;">
-                        <div style="width:${pct}%;height:100%;background:${color};"></div>
+                <div style="display:flex;align-items:center;gap:10px;margin:7px 0;font-size:12.5px;">
+                    <div style="width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-weight:500;" title="${escapeHtml(r[labelCol])}">${escapeHtml(r[labelCol])}</div>
+                    <div style="flex:1;background:var(--chart-track);border-radius:999px;height:10px;overflow:hidden;">
+                        <div style="width:${pct}%;height:100%;background:${color};border-radius:999px;"></div>
                     </div>
-                    <div style="width:72px;text-align:right;color:#e2e8f0;font-variant-numeric:tabular-nums;">${escapeHtml(r[valCol])}</div>
+                    <div style="width:76px;text-align:right;color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;">${escapeHtml(r[valCol])}</div>
                 </div>`;
         }).join('');
-        return `<div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">${escapeHtml(valCol)}</div>${barRows}`;
+        return `<div style="font-size:11.5px;color:var(--muted);font-weight:500;margin-bottom:6px;">${escapeHtml(valCol)}</div>${barRows}`;
     }
 
     function exportCsv(payload) {
@@ -1480,19 +2071,27 @@
     }
 
     // -------------------------------------------------------------------------
-    // 6-Tab Workbench Drawer
+    // Workbench Drawer (Trace + Admin / Modeling / Settings)
     // -------------------------------------------------------------------------
+    function syncHeaderDrawerButtons() {
+        const isOpen = el.sideDrawer.classList.contains('open');
+        el.btnDrawerTrace.classList.toggle('btn-active', isOpen && currentDrawer === 'trace');
+        el.btnWorkbench.classList.toggle('btn-active', isOpen && currentDrawer !== null && currentDrawer !== 'trace');
+    }
+
     function openDrawerTab(tab, allowToggle = false) {
         if (allowToggle && currentDrawer === tab && el.sideDrawer.classList.contains('open')) {
             closeDrawer();
             return;
         }
         currentDrawer = tab;
+        if (tab !== 'trace') lastWorkbenchTab = tab;
         el.sideDrawer.classList.add('open');
-        el.drawerTitle.textContent = DRAWER_TITLES[tab] || 'Workbench';
+        el.drawerTitle.textContent = DRAWER_TITLES[tab] || '工作台';
         el.drawerTabs.querySelectorAll('.drawer-tab').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.tab === tab);
         });
+        syncHeaderDrawerButtons();
 
         if (tab === 'metadata') loadMetadataTab();
         else if (tab === 'bad-cases') loadBadCasesTab();
@@ -1500,11 +2099,80 @@
         else if (tab === 'yaml') renderYamlTab();
         else if (tab === 'trace') loadTracesTab();
         else if (tab === 'memory') loadMemoryTab();
+        else if (tab === 'settings') renderSettingsTab();
     }
 
     function closeDrawer() {
         el.sideDrawer.classList.remove('open');
         currentDrawer = null;
+        syncHeaderDrawerButtons();
+    }
+
+    function renderSettingsTab() {
+        el.drawerBody.textContent = '';
+
+        const intro = createNotice('info', '普通业务查询无需配置任何参数；以下选项供管理员或开发者进行业务域切换、API 鉴权和行级权限（RLS）联调。');
+        el.drawerBody.appendChild(intro);
+
+        const sessionCard = document.createElement('div');
+        sessionCard.className = 'panel-card';
+        const sTitle = document.createElement('div');
+        sTitle.className = 'section-title';
+        sTitle.textContent = '当前会话';
+        const sVal = document.createElement('div');
+        sVal.id = 'settingsSessionVal';
+        sVal.style.cssText = 'font-family:var(--mono);font-size:12px;color:var(--muted);word-break:break-all;';
+        sVal.textContent = sessionId;
+        sessionCard.append(sTitle, sVal);
+        el.drawerBody.appendChild(sessionCard);
+
+        const connCard = document.createElement('div');
+        connCard.className = 'panel-card';
+        const cTitle = document.createElement('div');
+        cTitle.className = 'section-title';
+        cTitle.textContent = '业务域与接口鉴权';
+        const domainField = makeField('业务域代码（Domain，留空默认全部）', 'input', getDomain(), '例如：manufacturing');
+        const keyField = makeField('X-API-KEY（仅服务端开启鉴权时填写）', 'input', getApiKey(), '留空即可');
+        keyField.input.type = 'password';
+        const saveMsg = document.createElement('div');
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-sm btn-primary';
+        saveBtn.textContent = '保存设置';
+        saveBtn.addEventListener('click', () => {
+            localStorage.setItem(STORAGE_KEYS.domain, domainField.input.value.trim());
+            localStorage.setItem(STORAGE_KEYS.apiKey, keyField.input.value.trim());
+            loadMetadataSuggestions();
+            saveMsg.textContent = '';
+            saveMsg.appendChild(createNotice('ok', '已保存配置并刷新首页推荐问题。'));
+        });
+        connCard.append(cTitle, domainField.wrap, keyField.wrap, saveBtn, saveMsg);
+        el.drawerBody.appendChild(connCard);
+
+        const rlsCard = document.createElement('div');
+        rlsCard.className = 'panel-card';
+        const rTitle = document.createElement('div');
+        rTitle.className = 'section-title';
+        rTitle.textContent = '行级数据权限（X-User-Context）';
+        const rStatusRow = document.createElement('div');
+        rStatusRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;';
+        const rLeft = document.createElement('span');
+        rLeft.style.cssText = 'display:inline-flex;align-items:center;gap:6px;color:var(--muted);';
+        const dot = document.createElement('span');
+        dot.id = 'settingsUserCtxDot';
+        dot.className = 'status-dot' + (getUserContextRaw() ? ' on' : '');
+        const statusSpan = document.createElement('span');
+        statusSpan.id = 'settingsUserCtxStatus';
+        statusSpan.textContent = getUserContextRaw() ? '已配置' : '未配置';
+        rLeft.append(dot, statusSpan);
+        const editCtxBtn = document.createElement('button');
+        editCtxBtn.type = 'button';
+        editCtxBtn.className = 'btn btn-sm';
+        editCtxBtn.textContent = '编辑 JSON 上下文';
+        editCtxBtn.addEventListener('click', openUserContextModal);
+        rStatusRow.append(rLeft, editCtxBtn);
+        rlsCard.append(rTitle, rStatusRow);
+        el.drawerBody.appendChild(rlsCard);
     }
 
     // Tab 1: Metadata (Overview + Embeddings Reindex + DataSources & Reload Pools)
@@ -1779,7 +2447,7 @@
         qDiv.textContent = bc.question || '(no question)';
 
         const reasonDiv = document.createElement('div');
-        reasonDiv.style.cssText = 'margin-top:4px;color:#fca5a5;font-size:11.5px;';
+        reasonDiv.style.cssText = 'margin-top:4px;color:var(--red-text);font-size:11.5px;';
         reasonDiv.textContent = bc.failureReason || '';
 
         const details = document.createElement('details');
@@ -2459,52 +3127,68 @@
     }
 
     // -------------------------------------------------------------------------
-    // Suggested Questions (Domain-aware)
+    // Suggested Questions (Welcome Hero 2x2 Cards)
     // -------------------------------------------------------------------------
+    function inferQuestionTag(q) {
+        if (/OEE|效率|开动|稼动|产量|达成/i.test(q)) return '核心生产 KPI';
+        if (/停机|故障|MTTR|设备/i.test(q)) return '设备运维 EAM';
+        if (/不良|缺陷|良品|报废|质检/i.test(q)) return '质量分析 QMS';
+        if (/为什么|原因|归因|排查|诊断/i.test(q)) return '智能异常归因';
+        if (/小时|趋势|环比|同比/i.test(q)) return '时序趋势分析';
+        return '快捷问数';
+    }
+
+    function renderHeroCards(questions) {
+        el.heroSuggestions.textContent = '';
+        const list = (Array.isArray(questions) && questions.length > 0 ? questions : DEFAULT_HERO_QUESTIONS).slice(0, 4);
+        list.forEach(q => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'hero-card';
+
+            const top = document.createElement('div');
+            top.className = 'hero-card-top';
+            const tag = document.createElement('span');
+            tag.textContent = inferQuestionTag(q);
+            const arrow = document.createElement('span');
+            arrow.className = 'hero-card-arrow';
+            arrow.textContent = '→';
+            top.append(tag, arrow);
+
+            const qText = document.createElement('div');
+            qText.className = 'hero-card-q';
+            qText.textContent = q;
+
+            card.append(top, qText);
+            card.addEventListener('click', () => askPreset(q));
+            el.heroSuggestions.appendChild(card);
+        });
+    }
+
     async function loadMetadataSuggestions() {
-        el.quickBar.textContent = '';
         const domain = getDomain();
+        if (domain) {
+            el.heroDomainBadge.textContent = '当前业务域：' + domain;
+            el.heroDomainBadge.classList.add('visible');
+        } else {
+            el.heroDomainBadge.textContent = '';
+            el.heroDomainBadge.classList.remove('visible');
+        }
+
         const url = domain
             ? `/api/v1/metadata/overview?domain=${encodeURIComponent(domain)}`
             : '/api/v1/metadata/overview';
         try {
             const resp = await fetch(url, { headers: apiHeaders() });
             if (!resp.ok) {
-                const span = document.createElement('span');
-                span.style.cssText = 'font-size:12px;color:var(--muted);';
-                span.textContent = 'Configure X-API-KEY or ask any question below.';
-                el.quickBar.appendChild(span);
+                renderHeroCards(DEFAULT_HERO_QUESTIONS);
                 return;
             }
             const data = await resp.json();
             const questions = Array.isArray(data.suggestedQuestions) ? data.suggestedQuestions : [];
-            if (questions.length === 0) {
-                const span = document.createElement('span');
-                span.style.cssText = 'font-size:12px;color:var(--muted);';
-                span.textContent = domain
-                    ? `No DSL metadata found in domain "${domain}".`
-                    : 'No DSL metadata loaded yet. Populate dsl_* tables or use Bootstrap / YAML Model.';
-                el.quickBar.appendChild(span);
-                return;
-            }
-            if (domain) {
-                const tag = document.createElement('span');
-                tag.className = 'pill pill-sky';
-                tag.textContent = 'domain: ' + domain;
-                el.quickBar.appendChild(tag);
-            }
-            questions.forEach(q => {
-                const chip = document.createElement('span');
-                chip.className = 'chip';
-                chip.textContent = q;
-                chip.addEventListener('click', () => askPreset(q));
-                el.quickBar.appendChild(chip);
-            });
+            renderHeroCards(questions.length > 0 ? questions : DEFAULT_HERO_QUESTIONS);
         } catch (_) {
-            const span = document.createElement('span');
-            span.style.cssText = 'font-size:12px;color:var(--muted);';
-            span.textContent = 'Ask any question about your business data below.';
-            el.quickBar.appendChild(span);
+            renderHeroCards(DEFAULT_HERO_QUESTIONS);
         }
     }
 
@@ -2539,27 +3223,14 @@
     // -------------------------------------------------------------------------
     // Event Wiring (Zero Inline Handlers)
     // -------------------------------------------------------------------------
-    el.apiKeyInput.value = getApiKey();
-    el.domainInput.value = getDomain();
-    updateSessionLabel();
-    updateUserContextIndicator();
+    applyTheme(localStorage.getItem(STORAGE_KEYS.theme) || 'light');
+    syncWelcomeHero();
 
-    el.apiKeyInput.addEventListener('change', () => {
-        localStorage.setItem(STORAGE_KEYS.apiKey, el.apiKeyInput.value.trim());
-        loadMetadataSuggestions();
+    el.themeToggleBtn.addEventListener('click', () => {
+        const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
     });
 
-    const handleDomainChange = () => {
-        localStorage.setItem(STORAGE_KEYS.domain, el.domainInput.value.trim());
-        loadMetadataSuggestions();
-        if (currentDrawer === 'metadata') loadMetadataTab();
-    };
-    el.domainInput.addEventListener('change', handleDomainChange);
-    el.domainInput.addEventListener('keydown', e => {
-        if (e.key === 'Enter') handleDomainChange();
-    });
-
-    el.userCtxBtn.addEventListener('click', openUserContextModal);
     document.getElementById('userCtxCloseBtn').addEventListener('click', closeUserContextModal);
     document.getElementById('userCtxCancelBtn').addEventListener('click', closeUserContextModal);
     el.userCtxModal.addEventListener('click', e => {
@@ -2599,14 +3270,14 @@
         closeUserContextModal();
     });
 
-    document.getElementById('btnDrawerMetadata').addEventListener('click', () => openDrawerTab('metadata', true));
-    document.getElementById('btnDrawerBadCases').addEventListener('click', () => openDrawerTab('bad-cases', true));
-    document.getElementById('btnDrawerModeling').addEventListener('click', () => {
-        const target = (currentDrawer === 'bootstrap' || currentDrawer === 'yaml') ? currentDrawer : 'bootstrap';
-        openDrawerTab(target, true);
+    el.btnDrawerTrace.addEventListener('click', () => openDrawerTab('trace', true));
+    el.btnWorkbench.addEventListener('click', () => {
+        if (el.sideDrawer.classList.contains('open') && currentDrawer !== 'trace') {
+            closeDrawer();
+        } else {
+            openDrawerTab(lastWorkbenchTab || 'metadata', false);
+        }
     });
-    document.getElementById('btnDrawerTrace').addEventListener('click', () => openDrawerTab('trace', true));
-    document.getElementById('btnDrawerMemory').addEventListener('click', () => openDrawerTab('memory', true));
     document.getElementById('newSessionBtn').addEventListener('click', newSession);
     document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer);
 
@@ -2615,9 +3286,15 @@
     });
 
     el.questionInput.addEventListener('keydown', e => {
-        if (e.key === 'Enter') sendQuestion();
+        if (e.key === 'Enter' && !activeAbortController) sendQuestion();
     });
-    el.sendBtn.addEventListener('click', sendQuestion);
+    el.sendBtn.addEventListener('click', () => {
+        if (activeAbortController) {
+            abortActiveStream();
+        } else {
+            sendQuestion();
+        }
+    });
 
     loadMetadataSuggestions();
 })();

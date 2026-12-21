@@ -135,8 +135,8 @@ class MemoryProfileServiceAndJobsTest {
         turn.setQuestion("按天对比总产量和已完工产量");
         turn.setCreatedAt(OffsetDateTime.now());
 
-        when(summaryMapper.selectOne(any())).thenReturn(null);
-        when(archiveMapper.selectList(any())).thenReturn(List.of(turn));
+        when(summaryMapper.selectBySessionId("s-mfg")).thenReturn(null);
+        when(archiveMapper.selectBySessionIdAfter("s-mfg", null)).thenReturn(List.of(turn));
         when(embeddingClient.embed("关注各车间总产量与已完工产量趋势对比")).thenReturn(new float[]{0.5f, 0.5f});
 
         job.summarizeOne(Map.of("sessionId", "s-mfg", "userId", "u1", "domainCode", "manufacturing"), 1);

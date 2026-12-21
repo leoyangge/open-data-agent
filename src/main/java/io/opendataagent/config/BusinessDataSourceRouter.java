@@ -35,6 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BusinessDataSourceRouter {
 
     public static final String DEFAULT_DATASOURCE = "default";
+    public static final String POSTGRESQL_DRIVER = "org.postgresql.Driver";
+    private static final DslTranslator SHARED_PG_TRANSLATOR = new PostgreSqlTranslator();
 
     private final JdbcTemplate defaultBusinessJdbcTemplate;
     private final DslTranslator defaultTranslator;
@@ -102,7 +104,7 @@ public class BusinessDataSourceRouter {
                 item.put("datasourceCode", ds.getDatasourceCode());
                 item.put("datasourceName", ds.getDatasourceName());
                 item.put("dialect", resolveDialect(ds).getValue());
-                item.put("readOnly", !Boolean.FALSE.equals(ds.getReadOnly()));
+                item.put("readOnly", true);
                 item.put("maxRows", ds.getMaxRows() != null ? ds.getMaxRows() : 500);
                 item.put("statementTimeoutMs", ds.getStatementTimeoutMs() != null ? ds.getStatementTimeoutMs() : 10000);
                 item.put("description", ds.getDescription());
@@ -153,11 +155,22 @@ public class BusinessDataSourceRouter {
         String password = resolvePlaceholder(cfg.getPassword());
         SqlDialect dialect = resolveDialect(cfg);
 
-        boolean readOnly = !Boolean.FALSE.equals(cfg.getReadOnly());
+        if (Boolean.FALSE.equals(cfg.getReadOnly())) {
+            log.warn("[DataSourceRouter] Security policy forces readOnly=true for business datasource '{}' (ignoring read_only=false)",
+                    code);
+        }
+        final boolean readOnly = true;
         int maxPool = cfg.getMaxPoolSize() != null && cfg.getMaxPoolSize() > 0 ? cfg.getMaxPoolSize() : 10;
         int timeoutMs = cfg.getStatementTimeoutMs() != null && cfg.getStatementTimeoutMs() >= 1000
                 ? cfg.getStatementTimeoutMs() : 10_000;
         int maxRows = cfg.getMaxRows() != null && cfg.getMaxRows() > 0 ? cfg.getMaxRows() : 500;
+
+        if (StringUtils.hasText(cfg.getDriverClassName())
+                && !POSTGRESQL_DRIVER.equals(cfg.getDriverClassName().trim())) {
+            throw new IllegalArgumentException(
+                    "Only PostgreSQL driver (" + POSTGRESQL_DRIVER + ") is permitted for business datasources, got: "
+                            + cfg.getDriverClassName().trim());
+        }
 
         HikariDataSource ds = new HikariDataSource();
         ds.setPoolName("biz-pool-" + code);
@@ -168,25 +181,23 @@ public class BusinessDataSourceRouter {
         if (password != null) {
             ds.setPassword(password);
         }
-        if (StringUtils.hasText(cfg.getDriverClassName())) {
-            ds.setDriverClassName(cfg.getDriverClassName().trim());
-        }
-        ds.setReadOnly(readOnly);
+        ds.setDriverClassName(POSTGRESQL_DRIVER);
+        ds.setReadOnly(true);
         ds.setMaximumPoolSize(maxPool);
-        ds.setConnectionInitSql(dialect.buildConnectionInitSql(readOnly, timeoutMs));
+        ds.setConnectionInitSql(dialect.buildConnectionInitSql(true, timeoutMs));
 
         JdbcTemplate jdbcTemplate = new JdbcTemplate(ds);
         jdbcTemplate.setMaxRows(maxRows);
         jdbcTemplate.setQueryTimeout(Math.max(1, (timeoutMs + 999) / 1000));
 
-        DslTranslator translator = createTranslator(dialect);
-        log.info("[DataSourceRouter] Initialized dynamic business pool: code={}, dialect={}, readOnly={}, maxRows={}",
-                code, dialect.getDisplayName(), readOnly, maxRows);
+        DslTranslator translator = defaultTranslator != null ? defaultTranslator : createTranslator(dialect);
+        log.info("[DataSourceRouter] Initialized dynamic business pool: code={}, dialect={}, readOnly=true, maxRows={}",
+                code, dialect.getDisplayName(), maxRows);
         return new RoutedDataSource(ds, jdbcTemplate, dialect, translator);
     }
 
     static DslTranslator createTranslator(SqlDialect dialect) {
-        return new PostgreSqlTranslator();
+        return SHARED_PG_TRANSLATOR;
     }
 
     private SqlDialect resolveDialect(DslDataSource cfg) {

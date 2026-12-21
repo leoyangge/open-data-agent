@@ -66,7 +66,7 @@ public class SqlConfirmRegistry {
             DataAgentConfirmProperties properties,
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             @Autowired(required = false) RedisConnectionFactory redisConnectionFactory,
-            @Value("${data-agent.distributed.redis-sync-enabled:true}") boolean redisSyncEnabled) {
+            @Value("${data-agent.distributed.redis-sync-enabled:false}") boolean redisSyncEnabled) {
         this.properties = properties;
         this.redisTemplate = redisTemplate;
         this.redisSyncEnabled = redisSyncEnabled && redisTemplate != null;
@@ -318,7 +318,15 @@ public class SqlConfirmRegistry {
                 redisTemplate.delete(HITL_PENDING_KEY_PREFIX + confirmId);
             }
             if (sessionId != null && !sessionId.isBlank()) {
-                redisTemplate.delete(HITL_SESSION_KEY_PREFIX + sessionId);
+                String sessionKey = HITL_SESSION_KEY_PREFIX + sessionId;
+                if (confirmId == null || confirmId.isBlank()) {
+                    redisTemplate.delete(sessionKey);
+                } else {
+                    String current = redisTemplate.opsForValue().get(sessionKey);
+                    if (current == null || confirmId.equals(current.trim())) {
+                        redisTemplate.delete(sessionKey);
+                    }
+                }
             }
         } catch (Exception e) {
             log.debug("[HITL-Sync] Failed to delete pending metadata in Redis: {}", e.getMessage());

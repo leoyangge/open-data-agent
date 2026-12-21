@@ -118,6 +118,7 @@ public class SqlHitlRunner {
      */
     public RunResult runDetailed(String query, DataAgentChatContext chatCtx, long timeoutMs) {
         String sid = chatCtx.getSessionId();
+        String traceKey = chatCtx.resolveTraceKey();
         String uid = (chatCtx.getUserId() != null && !chatCtx.getUserId().isBlank())
                 ? chatCtx.getUserId()
                 : "user_" + (sid.length() > 8 ? sid.substring(0, 8) : sid);
@@ -126,7 +127,7 @@ public class SqlHitlRunner {
                 ? queryPreprocessor.preprocess(sid, uid, query)
                 : query.trim();
         if (!effectiveQuery.equals(query.trim())) {
-            traceRecorder.step(sid, "query-rewrite", "from: " + query.trim() + " -> to: " + effectiveQuery);
+            traceRecorder.step(traceKey, "query-rewrite", "from: " + query.trim() + " -> to: " + effectiveQuery);
         }
 
         AgentSessionContext sqlSession = new AgentSessionContext();
@@ -136,8 +137,9 @@ public class SqlHitlRunner {
         sqlSession.setQuestion(effectiveQuery);
 
         // Stage 1: Intent + semantic metadata retrieval + ambiguity check
+        chatCtx.emitStep("prepare", "running", "检索语义模型与指标口径", effectiveQuery);
         SemanticQueryPipeline.PrepareOutcome prepared;
-        try (var timer = startTimer(sid, "prepare-metadata", effectiveQuery)) {
+        try (var timer = startTimer(traceKey, "prepare-metadata", effectiveQuery)) {
             prepared = pipeline.prepare(effectiveQuery, chatCtx.getDomainCode(), sqlSession);
             if (timer != null) {
                 timer.detail("status=" + prepared.status()
@@ -145,27 +147,40 @@ public class SqlHitlRunner {
             }
         } catch (Exception e) {
             log.warn("[Pipeline] 元数据检索准备失败 sessionId={}: {}", sid, e.getMessage());
+            chatCtx.emitStep("prepare", "failed", "语义模型检索失败", e.getMessage());
             String msg = "语义元数据准备失败: " + e.getMessage();
             return new RunResult(RunStatus.FAILED, msg, msg, null, null);
         }
 
         if (prepared.status() == SemanticQueryPipeline.PrepareStatus.NON_BUSINESS) {
+            chatCtx.emitStep("prepare", "done", "识别为非业务查数问题", "转交通用对话模型处理");
             String msg = "该问题属于非业务数据查询，无需查库，请直接用自然语言回复用户。";
             return new RunResult(RunStatus.NON_BUSINESS, msg, msg, null, null);
         }
         if (prepared.status() == SemanticQueryPipeline.PrepareStatus.NEEDS_CLARIFICATION) {
+            chatCtx.emitStep("prepare", "done", "需要补充查询条件", "检测到语义歧义，等待确认");
             String clarifyMsg = prepared.formatClarificationMessage();
-            traceRecorder.step(sid, "clarification-requested", clarifyMsg);
+            traceRecorder.step(traceKey, "clarification-requested", clarifyMsg);
             return new RunResult(RunStatus.CLARIFICATION, clarifyMsg, clarifyMsg, null, null);
         }
+
+        int metricCount = prepared.candidate() != null && prepared.candidate().getMetrics() != null
+                ? prepared.candidate().getMetrics().size() : 0;
+        int dimCount = prepared.candidate() != null && prepared.candidate().getDimensions() != null
+                ? prepared.candidate().getDimensions().size() : 0;
+        String intentLabel = prepared.intentResult() != null && prepared.intentResult().getIntent() != null
+                ? prepared.intentResult().getIntent() : IntentResult.IntentType.METRIC_QUERY.name();
+        chatCtx.emitStep("prepare", "done", "已检索语义模型",
+                "意图=" + intentLabel + " · 候选指标 " + metricCount + " 个 / 维度 " + dimCount + " 个");
 
         // Stage 2: DSL generation + deterministic compile/validate/enrich/translate/AST/EXPLAIN with retry
         IntentResult.IntentType intentType = prepared.intentResult() != null
                 ? IntentResult.parseIntentType(prepared.intentResult().getIntent())
                 : IntentResult.IntentType.METRIC_QUERY;
 
+        chatCtx.emitStep("compile", "running", "生成语义 DSL 并编译校验 PostgreSQL SQL", "AST 安全白名单 + EXPLAIN 预检");
         SemanticQueryPipeline.CompileOutcome compiled;
-        try (var timer = startTimer(sid, "compile-semantic-sql", intentType.name())) {
+        try (var timer = startTimer(traceKey, "compile-semantic-sql", intentType.name())) {
             compiled = pipeline.compileWithRetry(
                     effectiveQuery,
                     intentType,
@@ -185,17 +200,26 @@ public class SqlHitlRunner {
             }
         } catch (Exception e) {
             log.warn("[Pipeline] 编译异常 sessionId={}: {}", sid, e.getMessage());
+            chatCtx.emitStep("compile", "failed", "语义 SQL 编译异常", e.getMessage());
             String msg = "语义查询编译异常: " + e.getMessage();
             return new RunResult(RunStatus.FAILED, msg, msg, null, null);
         }
 
         if (!compiled.success()) {
+            chatCtx.emitStep("compile", "failed", "语义 SQL 编译未通过（" + compiled.failureStage() + "）",
+                    compiled.failureReason());
             String msg = "查询编译未通过（" + compiled.failureStage() + "）: " + compiled.failureReason();
             return new RunResult(RunStatus.FAILED, msg, msg, null, null);
         }
 
         CompiledQueryPlan plan = compiled.plan();
-        traceRecorder.sql(sid, plan.getSql());
+        traceRecorder.sql(traceKey, plan.getSql());
+        String compileDetail = (plan.getCompileAttempts() == 0 ? "0-LLM 缓存命中" : "编译轮次=" + plan.getCompileAttempts())
+                + " · ds=" + plan.getDatasourceCode()
+                + (plan.getExplainTotalCost() >= 0
+                ? String.format(" · EXPLAIN cost=%.1f, rows=%d", plan.getExplainTotalCost(), plan.getExplainPlanRows())
+                : "");
+        chatCtx.emitStep("compile", "done", "已生成并通过 PostgreSQL 安全校验", compileDetail);
 
         // Stage 3: Smart / manual HITL gate bound strictly to immutable CompiledQueryPlan
         long effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : confirmRegistry.getTimeoutMs();
@@ -211,14 +235,16 @@ public class SqlHitlRunner {
                         "HITL_DENIED",
                         "用户拒绝或确认超时取消执行SQL");
             }
+            chatCtx.emitStep("confirm", "failed", "SQL 执行已取消", "用户拒绝或确认超时");
             String cancel = SqlConfirmTexts.cancelledByUser();
             chatCtx.emit(cancel);
             return new RunResult(RunStatus.DENIED, cancel, cancel, null, plan);
         }
 
         // Stage 4: Execute immutable server-compiled plan on isolated read-only pool
+        chatCtx.emitStep("execute", "running", "正在只读业务库执行查询", "datasource=" + plan.getDatasourceCode());
         SemanticQueryPipeline.ExecutionOutcome exec;
-        try (var timer = startTimer(sid, "execute-sql", plan.getDatasourceCode())) {
+        try (var timer = startTimer(traceKey, "execute-sql", plan.getDatasourceCode())) {
             exec = pipeline.executePlan(plan, sqlSession);
             if (timer != null) {
                 timer.detail(exec.success() ? "rows=" + exec.rows().size() : "error=" + exec.error());
@@ -226,8 +252,10 @@ public class SqlHitlRunner {
         }
 
         if (!exec.success()) {
+            chatCtx.emitStep("execute", "failed", "只读查询执行失败", exec.error());
             return new RunResult(RunStatus.FAILED, exec.error(), exec.error(), null, plan);
         }
+        chatCtx.emitStep("execute", "done", "只读查询执行完成", "返回 " + exec.rows().size() + " 行数据");
 
         // Stage 5: Emit structured UI card and persist semantic snapshot for multi-turn follow-ups
         chatCtx.recordSqlTurn(effectiveQuery, plan.getSemanticDsl());
@@ -360,6 +388,7 @@ public class SqlHitlRunner {
 
     private boolean evaluateAndAwaitConfirm(CompiledQueryPlan plan, DataAgentChatContext chatCtx, long timeoutMs) {
         String sid = chatCtx.getSessionId();
+        String traceKey = chatCtx.resolveTraceKey();
         DataAgentConfirmProperties.SmartHitlDecision decision = confirmProperties != null
                 ? confirmProperties.evaluate(
                         plan.getEnrichedDsl(),
@@ -370,19 +399,25 @@ public class SqlHitlRunner {
         if (!decision.requireConfirm()) {
             log.info("[HITL-Smart] 自动放行 sessionId={}, planId={}, reason={}",
                     sid, plan.getPlanId(), decision.reason());
-            traceRecorder.step(sid, "hitl-smart-pass", decision.reason());
+            traceRecorder.step(traceKey, "hitl-smart-pass", decision.reason());
+            chatCtx.emitStep("confirm", "done", "安全放行校验通过", decision.reason());
             chatCtx.emit("\n========== [SQL智能放行] " + decision.reason() + " ==========\n");
             return true;
         }
 
         String confirmId = plan.getPlanId();
+        chatCtx.emitStep("confirm", "running", "等待人工审批 SQL 执行", "请在下方确认卡片点击批准或拒绝");
         chatCtx.emit(SqlConfirmTexts.formatPending(sid, confirmId, plan.getSql()));
 
         PendingSqlConfirm pending = new PendingSqlConfirm(sid, confirmId, plan);
         confirmRegistry.put(pending);
         try {
             long effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : confirmRegistry.getTimeoutMs();
-            return waitDecision(pending, chatCtx, effectiveTimeoutMs);
+            boolean approved = waitDecision(pending, chatCtx, effectiveTimeoutMs);
+            if (approved) {
+                chatCtx.emitStep("confirm", "done", "人工审批已通过", "开始执行已批准的不可变 SQL 计划");
+            }
+            return approved;
         } finally {
             confirmRegistry.remove(confirmId);
         }
@@ -392,13 +427,14 @@ public class SqlHitlRunner {
      * Blocks awaiting user approval; timeout or interruption is treated as denial.
      */
     boolean waitDecision(PendingSqlConfirm pending, DataAgentChatContext chatCtx, long timeoutMs) {
-        HostTraceRecorder.TimedStep timer = startTimer(chatCtx.getSessionId(), "hitl-wait", null);
+        String traceKey = chatCtx.resolveTraceKey();
+        HostTraceRecorder.TimedStep timer = startTimer(traceKey, "hitl-wait", null);
         try {
             boolean approved = pending.getDecision().get(timeoutMs, TimeUnit.MILLISECONDS);
             if (timer != null) {
                 timer.detail(approved ? "approved" : "user denied");
             }
-            traceRecorder.hitl(chatCtx.getSessionId(), approved, approved ? null : "user denied");
+            traceRecorder.hitl(traceKey, approved, approved ? null : "user denied");
             chatCtx.emit(SqlConfirmTexts.formatResult(approved, approved ? null : "user denied"));
             return approved;
         } catch (TimeoutException e) {
@@ -406,7 +442,7 @@ public class SqlHitlRunner {
                 timer.detail("timeout");
             }
             pending.getDecision().complete(false);
-            traceRecorder.hitl(chatCtx.getSessionId(), false, "timeout");
+            traceRecorder.hitl(traceKey, false, "timeout");
             chatCtx.emit(SqlConfirmTexts.formatResult(false, "timeout"));
             return false;
         } catch (Exception e) {
@@ -414,7 +450,7 @@ public class SqlHitlRunner {
                 timer.detail("error: " + e.getMessage());
             }
             pending.getDecision().complete(false);
-            traceRecorder.hitl(chatCtx.getSessionId(), false, e.getMessage());
+            traceRecorder.hitl(traceKey, false, e.getMessage());
             chatCtx.emit(SqlConfirmTexts.formatResult(false, e.getMessage()));
             return false;
         } finally {

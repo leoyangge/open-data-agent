@@ -199,7 +199,7 @@ public class SemanticDslValidator {
         String resolvedEntity = entityResolution.primaryEntity();
         String gran = td.resolvedGranularity();
         if (gran == null || !SemanticTimeDimension.VALID_GRANULARITIES.contains(gran)) {
-            errors.add("timeDimension.granularity 仅支持 DAY/WEEK/MONTH/QUARTER/YEAR: " + td.getGranularity());
+            errors.add("timeDimension.granularity 仅支持 HOUR/DAY/WEEK/MONTH/QUARTER/YEAR: " + td.getGranularity());
         }
         String alias = td.resolvedAlias();
         if (!alias.matches(SAFE_ALIAS_REGEX)) {

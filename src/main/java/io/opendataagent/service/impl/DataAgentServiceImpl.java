@@ -26,10 +26,10 @@ import io.opendataagent.agent.SqlHitlRunner;
 import io.opendataagent.agent.trace.AgentEventToolTracer;
 import io.opendataagent.agent.trace.HostTraceRecord;
 import io.opendataagent.agent.trace.HostTraceRecorder;
+import io.opendataagent.memory.ManagedAgentStateStore;
 import io.opendataagent.memory.MemoryProfileService;
 import io.opendataagent.memory.QueryContextRewriter;
 import io.opendataagent.memory.QueryPreprocessor;
-import io.opendataagent.memory.impl.SpringRedisAgentStateStore;
 import io.opendataagent.model.dto.dsl.IntentResult;
 import io.opendataagent.model.vo.ConfirmRequest;
 import io.opendataagent.model.vo.ConfirmResponse;
@@ -87,7 +87,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
     private final SqlHitlRunner sqlHitlRunner;
     private final RuleIntentClassifier ruleIntentClassifier;
     private final QueryContextRewriter queryContextRewriter;
-    private final SpringRedisAgentStateStore stateStore;
+    private final ManagedAgentStateStore stateStore;
 
     @Value("${data-agent.fast-path.enabled:true}")
     private boolean fastPathEnabled = true;
@@ -115,7 +115,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
             @Autowired(required = false) SqlHitlRunner sqlHitlRunner,
             @Autowired(required = false) RuleIntentClassifier ruleIntentClassifier,
             @Autowired(required = false) QueryContextRewriter queryContextRewriter,
-            @Autowired(required = false) SpringRedisAgentStateStore stateStore) {
+            @Autowired(required = false) ManagedAgentStateStore stateStore) {
         this.hostAgentFactory = hostAgentFactory;
         this.modelRouter = modelRouter;
         this.confirmRegistry = confirmRegistry;
@@ -167,6 +167,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
         DataAgentChatContext hostCtx = new DataAgentChatContext(sid, uid, domainCode, userContext);
         String traceId = traceRecorder.start(sid, trimmed);
         String traceKey = traceId != null ? traceId : sid;
+        hostCtx.setTraceId(traceKey);
 
         DataAgentModelRouter.ModelRoute route = modelRouter.route(trimmed);
         OpenAIChatModel model = route.model();
@@ -226,7 +227,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
             }
         };
 
-        return Flux.concat(head, Flux.merge(workFlux, bridgeFlux))
+        // Subscribe bridgeFlux before workFlux so early live progress events are never missed
+        return Flux.concat(head, Flux.merge(bridgeFlux, workFlux))
                 .doOnComplete(() -> finalizeOnce.accept(SignalType.ON_COMPLETE))
                 .doOnError(e -> {
                     log.error("Open Data Agent 异常", e);
@@ -304,8 +306,8 @@ public class DataAgentServiceImpl implements IDataAgentService {
                             && fastPathLlmSummary
                             && model != null
                             && res.payload() != null
-                            && res.payload().getRowCount() > 1) {
-                        return streamFastSummary(model, trimmed, res.llmText(), hostCtx);
+                            && res.payload().getRowCount() > 0) {
+                        return streamFastSummary(model, trimmed, res.llmText(), res.userSummary(), hostCtx);
                     }
                     String answer = res.userSummary();
                     if (answer == null || answer.isBlank()) {
@@ -323,31 +325,61 @@ public class DataAgentServiceImpl implements IDataAgentService {
     }
 
     private Flux<String> streamFastSummary(
-            OpenAIChatModel model, String question, String llmResultText, DataAgentChatContext hostCtx) {
+            OpenAIChatModel model,
+            String question,
+            String llmResultText,
+            String fallbackSummary,
+            DataAgentChatContext hostCtx) {
         var messages = List.of(
                 Msg.builder().role(MsgRole.SYSTEM).textContent(
-                        "你是数据分析助手。前端已渲染图表与完整表格，请基于查询结果用 2-3 句精炼中文总结核心结论与关键数值，禁止编造。").build(),
+                        "你是智能制造数据分析助手。前端已渲染图表与完整表格，请基于查询结果用 2-4 句精炼中文总结核心结论、极值对比与关键数值，严禁编造数据。").build(),
                 Msg.builder().role(MsgRole.USER).textContent(
                         "问题: " + question + "\n" + llmResultText).build()
         );
-        return model.stream(messages, List.of(), GenerateOptions.builder().temperature(0.2).build())
-                .mapNotNull(resp -> {
-                    if (resp.getContent() == null) {
-                        return null;
-                    }
-                    StringBuilder sb = new StringBuilder();
-                    for (var block : resp.getContent()) {
-                        if (block instanceof TextBlock tb && tb.getText() != null) {
-                            sb.append(tb.getText());
+        AtomicBoolean emittedAny = new AtomicBoolean(false);
+        return Flux.defer(() -> {
+            hostCtx.emitStep("summary", "running", "正在流式生成业务结论解读",
+                    model.getModelName() != null ? "model=" + model.getModelName() : null);
+            Flux<String> tokenStream = model.stream(
+                            messages,
+                            List.of(),
+                            GenerateOptions.builder().temperature(0.2).stream(true).build())
+                    .mapNotNull(resp -> {
+                        if (resp.getContent() == null) {
+                            return null;
                         }
-                    }
-                    if (sb.isEmpty()) {
-                        return null;
-                    }
-                    String chunk = sb.toString();
-                    hostCtx.appendHostAnswer(chunk);
-                    return chunk;
-                });
+                        StringBuilder sb = new StringBuilder();
+                        for (var block : resp.getContent()) {
+                            if (block instanceof TextBlock tb && tb.getText() != null) {
+                                sb.append(tb.getText());
+                            }
+                        }
+                        if (sb.isEmpty()) {
+                            return null;
+                        }
+                        String chunk = sb.toString();
+                        emittedAny.set(true);
+                        hostCtx.appendHostAnswer(chunk);
+                        return chunk;
+                    });
+            Flux<String> fallbackFlux = Flux.defer(() -> {
+                if (fallbackSummary == null || fallbackSummary.isBlank()) {
+                    return Flux.empty();
+                }
+                hostCtx.appendHostAnswer(fallbackSummary);
+                return Flux.just(fallbackSummary);
+            });
+            return tokenStream
+                    .switchIfEmpty(fallbackFlux)
+                    .onErrorResume(e -> {
+                        log.warn("[FastPath] 流式结论解读失败，回退确定性总结: {}", e.getMessage());
+                        if (emittedAny.get()) {
+                            return Flux.empty();
+                        }
+                        return fallbackFlux;
+                    })
+                    .doOnComplete(() -> hostCtx.emitStep("summary", "done", "业务结论解读完成", null));
+        });
     }
 
     private Flux<String> buildHostAgentFlux(
@@ -404,11 +436,11 @@ public class DataAgentServiceImpl implements IDataAgentService {
             try {
                 AgentStateStore hostStore = stateStore.forAgent(DataAgentFactory.AGENT_NAME);
                 AgentState state = hostStore
-                        .get(uid, sid, SpringRedisAgentStateStore.DEFAULT_AGENT_STATE_KEY, AgentState.class)
+                        .get(uid, sid, ManagedAgentStateStore.DEFAULT_AGENT_STATE_KEY, AgentState.class)
                         .orElseGet(() -> AgentState.builder().sessionId(sid).userId(uid).build());
                 state.contextMutable().add(new UserMessage(question));
                 state.contextMutable().add(new AssistantMessage(answer));
-                hostStore.save(uid, sid, SpringRedisAgentStateStore.DEFAULT_AGENT_STATE_KEY, state);
+                hostStore.save(uid, sid, ManagedAgentStateStore.DEFAULT_AGENT_STATE_KEY, state);
             } catch (Exception e) {
                 log.debug("[FastPath] 异步同步 Host Redis 会话状态失败: sessionId={}, error={}", sid, e.getMessage());
             }

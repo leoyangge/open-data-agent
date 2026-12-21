@@ -111,7 +111,8 @@ public class DataAgentModelRouter {
             OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
                     .modelName(spec.getModelName())
                     .apiKey(resolveApiKey(spec))
-                    .baseUrl(resolveBaseUrl(spec));
+                    .baseUrl(resolveBaseUrl(spec))
+                    .stream(true);
             OpenAIChatModel model = builder.build();
             log.info("[ModelRouter] 构建档位模型 tier={}, modelName={}",
                     tier, spec.getModelName());

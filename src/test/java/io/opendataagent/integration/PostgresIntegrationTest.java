@@ -65,8 +65,10 @@ class PostgresIntegrationTest {
                 PROJECT_ROOT.resolve("docker/initdb/03_demo_manufacturing.sql"),
                 PROJECT_ROOT.resolve("docker/migrations/v0.4.0_upgrade.sql"),
                 PROJECT_ROOT.resolve("docker/migrations/v0.5.0_upgrade.sql"),
-                // Execute v0.5.0 upgrade a second time to assert strict idempotency
-                PROJECT_ROOT.resolve("docker/migrations/v0.5.0_upgrade.sql")
+                PROJECT_ROOT.resolve("docker/migrations/v0.6.0_upgrade.sql"),
+                // Execute v0.5.0 & v0.6.0 upgrades a second time to assert strict idempotency
+                PROJECT_ROOT.resolve("docker/migrations/v0.5.0_upgrade.sql"),
+                PROJECT_ROOT.resolve("docker/migrations/v0.6.0_upgrade.sql")
         );
 
         try (Connection conn = openAdminConnection();
@@ -153,6 +155,22 @@ class PostgresIntegrationTest {
             }
             assertTrue(statuses.containsAll(Set.of("COMPLETED", "DELAYED", "IN_PROGRESS")),
                     "Expected COMPLETED, DELAYED, and IN_PROGRESS statuses, found: " + statuses);
+
+            // Verify MES/QMS/EAM v0.6.0 tables (downtime_events, defect_records) and OEE calculation
+            try (ResultSet rs = stmt.executeQuery("""
+                    SELECT
+                        (SELECT COUNT(*) FROM demo_factory.downtime_events) AS dt_rows,
+                        (SELECT COUNT(*) FROM demo_factory.defect_records) AS df_rows,
+                        ROUND(SUM(good_qty * ideal_cycle_seconds) * 100.0
+                              / NULLIF(SUM(planned_runtime_minutes) * 60.0, 0), 2) AS factory_oee
+                    FROM demo_factory.work_orders
+                    """)) {
+                assertTrue(rs.next());
+                assertTrue(rs.getInt("dt_rows") >= 50, "Expected >= 50 downtime_events rows");
+                assertTrue(rs.getInt("df_rows") >= 50, "Expected >= 50 defect_records rows");
+                double oee = rs.getDouble("factory_oee");
+                assertTrue(oee > 40.0 && oee < 100.0, "Expected realistic factory OEE (40-100%), got: " + oee);
+            }
         }
     }
 

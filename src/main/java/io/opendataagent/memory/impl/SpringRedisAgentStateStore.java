@@ -9,9 +9,11 @@ import io.agentscope.core.state.State;
 import io.agentscope.core.util.JsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import io.opendataagent.config.MemoryProperties;
+import io.opendataagent.memory.ManagedAgentStateStore;
 import io.opendataagent.memory.MemorySummaryJob;
 import io.opendataagent.memory.UserKeyResolver;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -36,7 +38,8 @@ import java.util.Set;
  */
 @Slf4j
 @Component
-public class SpringRedisAgentStateStore implements AgentStateStore {
+@ConditionalOnProperty(name = "data-agent.memory.store", havingValue = "redis")
+public class SpringRedisAgentStateStore implements ManagedAgentStateStore {
 
     /** 单值状态键前缀：open-data-agent:memory:state:{sessionId}:{agentName}:{stateKey}（经 {@link #forAgent} 视图写入） */
     public static final String KEY_STATE_PREFIX = "open-data-agent:memory:state:";
@@ -45,7 +48,12 @@ public class SpringRedisAgentStateStore implements AgentStateStore {
     public static final String KEY_STATE_LIST_PREFIX = "open-data-agent:memory:state-list:";
 
     /** ReActAgent 默认的 AgentState 存储键名 */
-    public static final String DEFAULT_AGENT_STATE_KEY = "agent_state";
+    public static final String DEFAULT_AGENT_STATE_KEY = ManagedAgentStateStore.DEFAULT_AGENT_STATE_KEY;
+
+    @Override
+    public String storeMode() {
+        return "redis";
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final MemoryProperties memoryProperties;

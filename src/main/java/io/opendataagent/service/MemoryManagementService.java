@@ -4,9 +4,9 @@ import io.opendataagent.agent.DataAgentFactory;
 import io.opendataagent.mapper.memory.MemorySessionArchiveMapper;
 import io.opendataagent.mapper.memory.MemorySessionSummaryMapper;
 import io.opendataagent.mapper.memory.MemoryUserProfileMapper;
+import io.opendataagent.memory.ManagedAgentStateStore;
 import io.opendataagent.memory.MemoryProfileService;
 import io.opendataagent.memory.SessionSnapshotStore;
-import io.opendataagent.memory.impl.SpringRedisAgentStateStore;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
 import io.opendataagent.model.entity.memory.MemorySessionArchive;
 import io.opendataagent.model.entity.memory.MemorySessionSummary;
@@ -32,7 +32,7 @@ public class MemoryManagementService {
     private final MemorySessionArchiveMapper archiveMapper;
     private final MemorySessionSummaryMapper summaryMapper;
     private final MemoryUserProfileMapper profileMapper;
-    private final SpringRedisAgentStateStore stateStore;
+    private final ManagedAgentStateStore stateStore;
     private final MemoryProfileService memoryProfileService;
 
     @Autowired
@@ -41,7 +41,7 @@ public class MemoryManagementService {
             MemorySessionArchiveMapper archiveMapper,
             MemorySessionSummaryMapper summaryMapper,
             MemoryUserProfileMapper profileMapper,
-            SpringRedisAgentStateStore stateStore,
+            ManagedAgentStateStore stateStore,
             @Autowired(required = false) MemoryProfileService memoryProfileService) {
         this.snapshotStore = snapshotStore;
         this.archiveMapper = archiveMapper;
@@ -66,6 +66,7 @@ public class MemoryManagementService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sessionId", sessionId);
+        result.put("storeMode", resolveStoreMode());
         result.put("stateMessageCount", stateCounts);
         result.put("snapshot", latestSnapshot);
         result.put("snapshots", snapshots);
@@ -77,11 +78,20 @@ public class MemoryManagementService {
     public Map<String, Object> resetSessionMemory(String sessionId) {
         stateStore.forAgent(DataAgentFactory.AGENT_NAME).delete(null, sessionId);
         snapshotStore.delete(sessionId);
+        String mode = resolveStoreMode();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ok", true);
         result.put("sessionId", sessionId);
-        result.put("cleared", List.of("redis_agent_state", "redis_snapshot_stack"));
+        result.put("storeMode", mode);
+        result.put("cleared", "memory".equals(mode)
+                ? List.of("memory_agent_state", "memory_snapshot_stack")
+                : List.of("redis_agent_state", "redis_snapshot_stack"));
         return result;
+    }
+
+    private String resolveStoreMode() {
+        String mode = stateStore != null ? stateStore.storeMode() : null;
+        return (mode == null || mode.isBlank()) ? "redis" : mode;
     }
 
     public Map<String, Object> getUserMemory(String userId) {

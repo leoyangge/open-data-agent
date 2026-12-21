@@ -26,8 +26,8 @@ public class QueryClarificationService {
                     + "\\b(?:list|details?|records?|rows?|items?|show\\s+all|which\\s+ones?)\\b)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SPECIFIC_FILTER_HINT = Pattern.compile(
-            "(按天|按日|按周|按月|按季|按年|分组|对比|比较|分布|趋势|最高|最低|最大|最小|排名|前\\d+|同比|环比|占比|大于|小于|超过|低于|筛选|过滤|今天|昨天|本周|上周|本月|上月|今年|去年|近\\d+天|"
-                    + "\\b(?:top\\s*\\d*|rank|ranking|trend|compare|comparison|breakdown|group\\s+by|daily|weekly|monthly|quarterly|yearly|yoy|mom|share|ratio|rate|percentage|highest|lowest|max|min|avg|average|total|sum|count|today|yesterday|last\\s+\\d+\\s+days?|this\\s+month|last\\s+month|this\\s+year|last\\s+year)\\b)",
+            "(按小时|每小时|按天|按日|按周|按月|按季|按年|分组|对比|比较|分布|趋势|柏拉图|最高|最低|最大|最小|排名|前\\d+|同比|环比|占比|大于|小于|超过|低于|筛选|过滤|今天|昨天|本周|上周|本月|上月|今年|去年|近\\d+天|近\\d+小时|"
+                    + "\\b(?:top\\s*\\d*|rank|ranking|trend|compare|comparison|breakdown|group\\s+by|pareto|hourly|daily|weekly|monthly|quarterly|yearly|yoy|mom|share|ratio|rate|percentage|highest|lowest|max|min|avg|average|total|sum|count|today|yesterday|last\\s+\\d+\\s+(?:days?|hours?)|this\\s+month|last\\s+month|this\\s+year|last\\s+year)\\b)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern EN_WORD_PATTERN = Pattern.compile("[a-zA-Z]{3,}");
     private static final java.util.Set<String> EN_STOP_STEMS = java.util.Set.of(

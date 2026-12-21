@@ -8,9 +8,10 @@ Open Data Agent ships with a **deterministic, zero-LLM-cost offline benchmark & 
 
 | Suite | Class | Dataset | Scope |
 |---|---|---|---|
-| **Canonical Base-Case Regression** | `BaseCaseRegressionSuiteTest` | `src/test/resources/eval/base_cases_manufacturing.json` | 23 canonical smart-manufacturing PostgreSQL regression cases (single metric, multi-hop BFS JOIN, enum mapping, `FILTER (WHERE)`, `MOM`/`YOY`/`SHARE`, RLS, 1:N fan-out guard, validation rejections) |
-| **Multi-Domain PostgreSQL Benchmark** | `Nl2Dsl2SqlBenchmarkRunnerTest` | `src/test/resources/eval/benchmark_multi_domain.json` | 24 multi-domain (**Smart Manufacturing + E-Commerce Orders**) cases covering 11 analytical pattern categories compiled by `PostgreSqlTranslator` and validated by `SqlSafetyValidator` |
-| **Real PostgreSQL Integration** | `PostgresIntegrationTest` | `docker/initdb/01..03*.sql` + `v0.5.0_upgrade.sql` | Testcontainers (`pgvector/pgvector:pg16`) verifying all 9 HNSW indexes, 14-month dynamic demo data, `data_agent_reader` read-only & schema isolation, and real `EXPLAIN (FORMAT JSON)` |
+| **Canonical Smart Manufacturing Compiler Regression** | `BaseCaseRegressionSuiteTest` | `src/test/resources/eval/base_cases_manufacturing.json` | 30 canonical smart-manufacturing PostgreSQL compiler regression cases (OEE / Availability / Plan Achievement, Equipment Downtime & MTTR, Defect Pareto SHARE, `HOUR` + `LAST_24_HOURS` + `GENERATE_SERIES` zero-fill, cross-fact `drillAcross`, 3-hop RLS, 1:N fan-out guard, validation rejections) |
+| **Multi-Domain Compiler Benchmark** | `Nl2Dsl2SqlBenchmarkRunnerTest` | `src/test/resources/eval/benchmark_multi_domain.json` | 24 multi-domain (**Smart Manufacturing + E-Commerce Orders**) deterministic compiler cases across 11 analytical categories validated by `SqlSafetyValidator` |
+| **Live End-to-End NL2DSL2SQL Eval (Opt-in)** | `ManufacturingLiveE2eEvalTest` | `examples/semantic-model-manufacturing.yaml` + `base_cases_manufacturing.json` | Real LLM end-to-end evaluation (`NL -> Intent -> Retrieval -> Live LLM DSL + Retry -> Validator -> Enricher -> PostgreSqlTranslator -> AST Safety`) measuring intent accuracy, E2E compile pass rate, and live latency |
+| **Real PostgreSQL Integration** | `PostgresIntegrationTest` | `docker/initdb/01..03*.sql` + `v0.5.0` & `v0.6.0` upgrades | Testcontainers (`pgvector/pgvector:pg16`) verifying all 9 HNSW indexes, 14-month MES/QMS/EAM dataset (`work_orders`, `downtime_events`, `defect_records`, live OEE), `data_agent_reader` isolation, and real `EXPLAIN (FORMAT JSON)` |
 
 ---
 
@@ -38,13 +39,17 @@ The multi-domain benchmark spans two distinct business domains — **Smart Manuf
 # Run the multi-domain PostgreSQL benchmark and print the summary report
 mvn -B test -Dtest=Nl2Dsl2SqlBenchmarkRunnerTest
 
-# Run the canonical smart-manufacturing regression suite
+# Run the 30-case smart manufacturing compiler regression suite (0 LLM cost)
 mvn -B test -Dtest=BaseCaseRegressionSuiteTest
+
+# Run live LLM end-to-end NL2DSL2SQL evaluation (measures Intent + Retrieval + LLM DSL + PG Compile + AST)
+RUN_LIVE_E2E_EVAL=true LLM_API_KEY=your-key LLM_BASE_URL=https://api.deepseek.com LLM_MODEL_NAME=deepseek-chat \
+  mvn -B test -Dtest=ManufacturingLiveE2eEvalTest
 
 # Run real PostgreSQL + pgvector Testcontainers integration tests (requires Docker)
 mvn -B test -Dtest=PostgresIntegrationTest
 
-# Run everything including ArchitectureGuardsTest
+# Run everything including ArchitectureGuardsTest & StandaloneZeroDepTest
 mvn -B clean test
 ```
 

@@ -51,8 +51,11 @@ import java.util.TreeSet;
 public class SqlSafetyValidator {
 
     private static final Set<String> DEFAULT_ALLOWED_FUNCTIONS = Set.of(
-            // Aggregates
+            // Aggregates & PostgreSQL native / statistical aggregates
             "SUM", "COUNT", "AVG", "MIN", "MAX",
+            "STRING_AGG", "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "JSON_AGG", "JSONB_AGG",
+            "STDDEV", "STDDEV_SAMP", "STDDEV_POP", "VARIANCE", "VAR_SAMP", "VAR_POP",
+            "PERCENTILE_CONT", "PERCENTILE_DISC",
             // Window / Analytic
             "LAG", "LEAD", "ROW_NUMBER", "RANK", "DENSE_RANK", "FIRST_VALUE", "LAST_VALUE",
             // Null & Conditional

@@ -27,13 +27,13 @@ public final class SemanticPromptTemplates {
               "entity": "实体code",
               "dimensions": ["维度code1"],
               "timeDimension": {
-                "field": "日期/时间属性或维度code（按日/周/月/季/年趋势分析时使用，支持 entity.attribute）",
-                "granularity": "DAY|WEEK|MONTH|QUARTER|YEAR",
+                "field": "日期/时间属性或维度code（按小时/日/周/月/季/年趋势分析时使用，支持 entity.attribute）",
+                "granularity": "HOUR|DAY|WEEK|MONTH|QUARTER|YEAR",
                 "alias": "可选输出别名，默认 time_bucket"
               },
               "timeRange": {
-                "field": "可选日期字段（省略时自动使用主实体 defaultTime）",
-                "preset": "TODAY|YESTERDAY|LAST_7_DAYS|LAST_30_DAYS|THIS_WEEK|LAST_WEEK|THIS_MONTH|LAST_MONTH|THIS_QUARTER|LAST_QUARTER|THIS_YEAR|LAST_YEAR|YTD|CUSTOM",
+                "field": "可选日期/时间字段（省略时自动使用主实体 defaultTime）",
+                "preset": "LAST_24_HOURS|LAST_48_HOURS|TODAY|YESTERDAY|LAST_7_DAYS|LAST_30_DAYS|THIS_WEEK|LAST_WEEK|THIS_MONTH|LAST_MONTH|THIS_QUARTER|LAST_QUARTER|THIS_YEAR|LAST_YEAR|YTD|CUSTOM",
                 "startDate": "YYYY-MM-DD（仅 CUSTOM 时必填）",
                 "endDate": "YYYY-MM-DD（仅 CUSTOM 时必填）"
               },
@@ -78,7 +78,7 @@ public final class SemanticPromptTemplates {
             3. 意图为 METRIC_QUERY / DIMENSION_ANALYSIS 时，metric 或 metrics 必填，禁止全空
             4. 意图为 DIMENSION_ANALYSIS（对比/趋势/按维度分析）时：
                - metric 或 metrics 必填
-               - dimensions 或 timeDimension 至少填一个（按天/周/月/季/年趋势用 timeDimension；需要补齐缺失日期桶并补零时设 fillMissingBuckets: true）
+               - dimensions 或 timeDimension 至少填一个（按小时/天/周/月/季/年趋势用 timeDimension；需要补齐缺失时间桶并补零时设 fillMissingBuckets: true）
                - 若只对比部分维度值（如A和B），filters 里写多个同维度 EQ 条件或使用 IN；涉及跨字段「或者/OR」条件时使用 {"logic":"OR","children":[...]}
             5. 意图为 DETAIL_QUERY（列出明细）时：entity 必填，metric/metrics 留空，在 attributes/dimensions 中指定返回列，可用 filters 过滤，必要时配 orderBy、limit 与 offset（分页）
             6. 聚合查询中，orderBy.field 必须是已选的 metric、分组 dimension/attribute 或 timeDimension.alias（默认 time_bucket）

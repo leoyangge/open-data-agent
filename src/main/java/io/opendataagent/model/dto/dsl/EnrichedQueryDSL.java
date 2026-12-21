@@ -73,10 +73,10 @@ public class EnrichedQueryDSL {
         private String physicalColumn;
         private String granularity;
         private String alias;
-        /** Optional inclusive start bound from timeRange (for fillMissingBuckets calendar series) */
-        private java.sql.Date rangeStart;
-        /** Optional exclusive end bound from timeRange (for fillMissingBuckets calendar series) */
-        private java.sql.Date rangeEnd;
+        /** Optional inclusive start bound (java.sql.Date or java.sql.Timestamp) from timeRange for fillMissingBuckets */
+        private Object rangeStart;
+        /** Optional exclusive end bound (java.sql.Date or java.sql.Timestamp) from timeRange for fillMissingBuckets */
+        private Object rangeEnd;
     }
 
     @Data

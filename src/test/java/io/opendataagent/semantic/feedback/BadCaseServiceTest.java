@@ -76,8 +76,36 @@ class BadCaseServiceTest {
 
         assertEquals("PROMOTED_BAD_CASE", promoted.getSource());
         assertEquals("总产量是多少？", promoted.getQuestion());
+        assertEquals("人工修正标准口径", promoted.getDescription());
+        assertEquals("leo", promoted.getCreator());
+        assertEquals("leo", promoted.getLastEditor());
+        assertEquals(promoted.getCreatedDt(), promoted.getLastEditedDt());
         assertEquals(DslBadCase.STATUS_PROMOTED, bad.getStatus());
         verify(goldenCaseMapper).insertCase(any(DslGoldenCase.class));
         verify(badCaseMapper).updateReviewStatus(bad);
+    }
+
+    @Test
+    void createGoldenCaseDefaultsBlankDescriptionToQuestionAndInitializesAuditFields() {
+        when(validator.validate(any(), eq(IntentResult.IntentType.DIMENSION_ANALYSIS)))
+                .thenReturn(new SemanticDslValidator.ValidationResult(true, List.of()));
+
+        BadCaseService service = new BadCaseService(badCaseMapper, goldenCaseMapper, validator, embeddingClient);
+
+        DslGoldenCase created = service.createGoldenCase(
+                null,
+                "最近30天各车间OEE是多少？",
+                null,
+                "{\"metrics\":[\"oee\"],\"entity\":\"work_order\",\"dimensions\":[\"workshop_name\"]}",
+                "   ",
+                "web-ui");
+
+        assertEquals("MANUAL", created.getSource());
+        assertEquals("最近30天各车间OEE是多少？", created.getDescription());
+        assertEquals("web-ui", created.getCreator());
+        assertEquals("web-ui", created.getLastEditor());
+        assertTrue(created.getCreatedDt() != null && created.getCreatedDt() > 0);
+        assertEquals(created.getCreatedDt(), created.getLastEditedDt());
+        verify(goldenCaseMapper).insertCase(created);
     }
 }

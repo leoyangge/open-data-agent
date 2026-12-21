@@ -1,7 +1,6 @@
 package io.opendataagent.memory;
 
 import com.alibaba.fastjson2.JSON;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
@@ -97,23 +96,13 @@ public class MemoryProfileJob {
      * 增量刷新单个用户画像（兼容同一 sessionId 增量重压缩导致的 summarized_at 更新）。
      */
     private void refreshOne(String userId) {
-        MemoryUserProfile profile = profileMapper.selectById(userId);
+        MemoryUserProfile profile = profileMapper.selectByUserId(userId);
         long seen = (profile == null || profile.getSummarySeen() == null)
                 ? 0L : profile.getSummarySeen();
         OffsetDateTime profileUpdatedAt = (profile == null) ? null : profile.getUpdatedAt();
 
-        LambdaQueryWrapper<MemorySessionSummary> query = new LambdaQueryWrapper<MemorySessionSummary>()
-                .eq(MemorySessionSummary::getUserId, userId);
-        if (profileUpdatedAt != null) {
-            query.and(w -> w.gt(MemorySessionSummary::getId, seen)
-                    .or()
-                    .gt(MemorySessionSummary::getSummarizedAt, profileUpdatedAt));
-        } else {
-            query.gt(MemorySessionSummary::getId, seen);
-        }
-        query.orderByAsc(MemorySessionSummary::getId);
-
-        List<MemorySessionSummary> fresh = summaryMapper.selectList(query);
+        List<MemorySessionSummary> fresh = summaryMapper.selectFreshByUserId(
+                userId, seen, profileUpdatedAt);
         if (fresh == null || fresh.isEmpty()) {
             return;
         }

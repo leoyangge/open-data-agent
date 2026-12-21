@@ -1,10 +1,12 @@
 package io.opendataagent.agent;
 
+import com.alibaba.fastjson2.JSON;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import lombok.Getter;
 import reactor.core.publisher.Sinks;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -14,6 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Getter
 public class DataAgentChatContext {
 
+    public static final String STEP_PROGRESS_START = "[STEP_PROGRESS]";
+    public static final String STEP_PROGRESS_END = "[/STEP_PROGRESS]";
+
     private final String sessionId;
     private final String userId;
     private final String domainCode;
@@ -22,6 +27,7 @@ public class DataAgentChatContext {
 
     private final AtomicBoolean sqlCalled = new AtomicBoolean(false);
     private final AtomicBoolean snapshotPersisted = new AtomicBoolean(false);
+    private volatile String traceId;
     private volatile String lastEffectiveQuery;
     private volatile SemanticQueryDSL lastDsl;
     private final StringBuffer hostAnswerBuffer = new StringBuffer();
@@ -45,11 +51,42 @@ public class DataAgentChatContext {
         this.sseSink = Sinks.many().multicast().onBackpressureBuffer();
     }
 
+    public void setTraceId(String traceId) {
+        if (traceId != null && !traceId.isBlank()) {
+            this.traceId = traceId.trim();
+        }
+    }
+
+    /**
+     * Returns the exact per-turn {@code traceId} when bound, falling back to {@code sessionId}.
+     */
+    public String resolveTraceKey() {
+        return (traceId != null && !traceId.isBlank()) ? traceId : sessionId;
+    }
+
     public void emit(String chunk) {
         if (chunk == null || chunk.isEmpty()) {
             return;
         }
         sseSink.tryEmitNext(chunk);
+    }
+
+    /**
+     * Emits a structured live execution-progress event over SSE without polluting the persisted answer text.
+     */
+    public void emitStep(String step, String status, String label, String detail) {
+        if (step == null || step.isBlank()) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("step", step);
+        payload.put("status", status != null ? status : "running");
+        payload.put("label", label != null ? label : step);
+        if (detail != null && !detail.isBlank()) {
+            payload.put("detail", detail);
+        }
+        payload.put("ts", System.currentTimeMillis());
+        emit("\n" + STEP_PROGRESS_START + JSON.toJSONString(payload) + STEP_PROGRESS_END + "\n");
     }
 
     public void complete() {

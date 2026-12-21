@@ -102,40 +102,44 @@ public class DslRetriever {
         List<DslFilter> vectorNamedFilters = new ArrayList<>();
 
         boolean vectorSucceeded = false;
-        try {
-            float[] questionVector = embeddingClient.embed(question);
-            String vectorStr = EmbeddingClient.toVectorStr(questionVector);
+        if (embeddingClient != null && !embeddingClient.isDisabled()) {
+            try {
+                float[] questionVector = embeddingClient.embed(question);
+                String vectorStr = EmbeddingClient.toVectorStr(questionVector);
 
-            CompletableFuture<List<String>> fMetrics = CompletableFuture.supplyAsync(
-                    () -> safeList(metaDataService.searchMetricsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
-            CompletableFuture<List<String>> fDims = CompletableFuture.supplyAsync(
-                    () -> safeList(metaDataService.searchDimensionsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
-            CompletableFuture<List<String>> fEntities = CompletableFuture.supplyAsync(
-                    () -> safeList(metaDataService.searchEntitiesByVector(vectorStr, recallTopN)), IO_EXECUTOR);
-            CompletableFuture<List<DslSynonym>> fSyns = CompletableFuture.supplyAsync(
-                    () -> safeList(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
-            CompletableFuture<List<DslGoldenCase>> fGoldens = goldenCaseTopK > 0
-                    ? CompletableFuture.supplyAsync(
-                            () -> safeList(metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK)), IO_EXECUTOR)
-                    : CompletableFuture.completedFuture(List.of());
-            CompletableFuture<List<DslFilter>> fFilters = namedFilterTopK > 0
-                    ? CompletableFuture.supplyAsync(
-                            () -> safeList(metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK)), IO_EXECUTOR)
-                    : CompletableFuture.completedFuture(List.of());
+                CompletableFuture<List<String>> fMetrics = CompletableFuture.supplyAsync(
+                        () -> safeList(metaDataService.searchMetricsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+                CompletableFuture<List<String>> fDims = CompletableFuture.supplyAsync(
+                        () -> safeList(metaDataService.searchDimensionsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+                CompletableFuture<List<String>> fEntities = CompletableFuture.supplyAsync(
+                        () -> safeList(metaDataService.searchEntitiesByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+                CompletableFuture<List<DslSynonym>> fSyns = CompletableFuture.supplyAsync(
+                        () -> safeList(metaDataService.searchSynonymRowsByVector(vectorStr, recallTopN)), IO_EXECUTOR);
+                CompletableFuture<List<DslGoldenCase>> fGoldens = goldenCaseTopK > 0
+                        ? CompletableFuture.supplyAsync(
+                                () -> safeList(metaDataService.searchGoldenCasesByVector(vectorStr, goldenCaseTopK)), IO_EXECUTOR)
+                        : CompletableFuture.completedFuture(List.of());
+                CompletableFuture<List<DslFilter>> fFilters = namedFilterTopK > 0
+                        ? CompletableFuture.supplyAsync(
+                                () -> safeList(metaDataService.searchNamedFiltersByVector(vectorStr, namedFilterTopK)), IO_EXECUTOR)
+                        : CompletableFuture.completedFuture(List.of());
 
-            vectorMetricCodes.addAll(fMetrics.join());
-            vectorDimensionCodes.addAll(fDims.join());
-            vectorEntityCodes.addAll(fEntities.join());
-            vectorSynonyms.addAll(fSyns.join());
-            vectorGoldenCases.addAll(fGoldens.join());
-            vectorNamedFilters.addAll(fFilters.join());
-            vectorSucceeded = !vectorMetricCodes.isEmpty() || !vectorDimensionCodes.isEmpty()
-                    || !vectorEntityCodes.isEmpty() || !vectorSynonyms.isEmpty();
-            log.info("向量召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
-                    vectorMetricCodes.size(), vectorDimensionCodes.size(), vectorEntityCodes.size(),
-                    vectorSynonyms.size(), vectorNamedFilters.size(), vectorGoldenCases.size());
-        } catch (Exception e) {
-            log.warn("Embedding/向量召回不可用，降级为关键词+全量元数据召回: {}", e.getMessage());
+                vectorMetricCodes.addAll(fMetrics.join());
+                vectorDimensionCodes.addAll(fDims.join());
+                vectorEntityCodes.addAll(fEntities.join());
+                vectorSynonyms.addAll(fSyns.join());
+                vectorGoldenCases.addAll(fGoldens.join());
+                vectorNamedFilters.addAll(fFilters.join());
+                vectorSucceeded = !vectorMetricCodes.isEmpty() || !vectorDimensionCodes.isEmpty()
+                        || !vectorEntityCodes.isEmpty() || !vectorSynonyms.isEmpty();
+                log.info("向量召回: metrics={}, dimensions={}, entities={}, synonyms={}, namedFilters={}, goldenCases={}",
+                        vectorMetricCodes.size(), vectorDimensionCodes.size(), vectorEntityCodes.size(),
+                        vectorSynonyms.size(), vectorNamedFilters.size(), vectorGoldenCases.size());
+            } catch (Exception e) {
+                log.warn("Embedding/向量召回不可用，降级为关键词+全量元数据召回: {}", e.getMessage());
+            }
+        } else {
+            log.debug("Embedding 未启用，直接使用本地词法+枚举+同义词元数据召回");
         }
 
         // Always run lexical + enum-value recall and fuse with vector results via RRF

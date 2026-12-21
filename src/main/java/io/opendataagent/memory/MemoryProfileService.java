@@ -157,7 +157,7 @@ public class MemoryProfileService {
         }
         String resolvedDomain = resolveDomain(domainCode);
         List<MemorySessionSummary> recent = getRecentSummaries(userId, resolvedDomain, totalBudget);
-        if (recent.size() <= 1 || embeddingClient == null
+        if (recent.size() <= 1 || embeddingClient == null || embeddingClient.isDisabled()
                 || currentQuestion == null || currentQuestion.isBlank()) {
             return recent;
         }

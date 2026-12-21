@@ -445,5 +445,159 @@
       "AS \"total_output_mom_pct\""
     ],
     "expectedParams": ["2026-02-26", "2026-03-06", "2026-02-27", "2026-03-06"]
+  },
+  {
+    "id": "BC-24",
+    "name": "v0.6.0-智能制造OEE+时间开动率+计划达成率按车间对比",
+    "question": "按车间对比OEE、时间开动率和计划达成率",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["oee", "availability_rate", "plan_achievement_rate"],
+      "entity": "work_order",
+      "dimensions": ["workshop_name"],
+      "orderBy": [{"field": "oee", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "AS \"oee\"",
+      "AS \"availability_rate\"",
+      "AS \"plan_achievement_rate\"",
+      "LEFT JOIN \"production_lines\"",
+      "LEFT JOIN \"workshops\"",
+      "ORDER BY \"oee\" DESC"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-25",
+    "name": "v0.6.0-设备维度非计划停机时长Top-N(无1:N扇出)",
+    "question": "哪台设备的非计划停机时长最长？",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "equipment_downtime",
+      "entity": "downtime_event",
+      "dimensions": ["equipment_name"],
+      "presetFilters": ["unplanned_downtime"],
+      "orderBy": [{"field": "equipment_downtime", "direction": "DESC"}],
+      "limit": 5
+    },
+    "expectedPgContains": [
+      "FROM \"downtime_events\"",
+      "LEFT JOIN \"equipments\" ON downtime_events.equipment_id = equipments.id",
+      "downtime_events.is_planned = false",
+      "SUM(downtime_events.duration_minutes) AS \"equipment_downtime\"",
+      "LIMIT 5"
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-26",
+    "name": "v0.6.0-按故障分类统计停机次数与MTTR",
+    "question": "按故障分类统计停机次数和平均修复时间MTTR",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["downtime_count", "mttr_minutes"],
+      "entity": "downtime_event",
+      "dimensions": ["fault_category"],
+      "orderBy": [{"field": "mttr_minutes", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "COUNT(downtime_events.id) AS \"downtime_count\"",
+      "AS \"mttr_minutes\"",
+      "GROUP BY \"downtime_events\".\"fault_category\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-27",
+    "name": "v0.6.0-质量不良原因柏拉图占比(SHARE)",
+    "question": "按不良分类统计质检不良数及占比",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "defect_record_qty",
+      "entity": "defect_record",
+      "dimensions": ["defect_category"],
+      "comparison": {"type": "SHARE", "targetMetric": "defect_record_qty"},
+      "orderBy": [{"field": "defect_record_qty", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "FROM \"defect_records\"",
+      "SUM(defect_records.defect_qty) AS \"defect_record_qty\"",
+      "SUM(base.\"defect_record_qty\") OVER ()",
+      "AS \"defect_record_qty_share_pct\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-28",
+    "name": "v0.6.0-按小时查看近24小时设备停机趋势+GENERATE_SERIES补零",
+    "question": "按小时查看最近24小时设备停机时长趋势",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metric": "equipment_downtime",
+      "entity": "downtime_event",
+      "timeDimension": {"field": "downtime_event.start_time", "granularity": "HOUR", "alias": "time_bucket"},
+      "timeRange": {"field": "downtime_event.start_time", "preset": "LAST_24_HOURS", "anchorDate": "2026-03-05"},
+      "fillMissingBuckets": true,
+      "orderBy": [{"field": "time_bucket", "direction": "ASC"}]
+    },
+    "expectedPgContains": [
+      "DATE_TRUNC('hour', \"downtime_events\".\"start_time\") AS \"time_bucket\"",
+      "GENERATE_SERIES(DATE_TRUNC('hour', CAST(? AS TIMESTAMP)), DATE_TRUNC('hour', CAST(? AS TIMESTAMP) - INTERVAL '1 hour'), INTERVAL '1 hour') AS gs",
+      "COALESCE(raw_buckets.\"equipment_downtime\", 0) AS \"equipment_downtime\""
+    ],
+    "expectedParams": ["2026-03-05T00:00", "2026-03-06T00:00", "2026-03-05T00:00", "2026-03-06T00:00"]
+  },
+  {
+    "id": "BC-29",
+    "name": "v0.6.0-跨事实表Drill-Across(工单产量+设备停机按车间合并)",
+    "question": "按车间同时查看总产量和设备停机时长",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "expectValid": true,
+    "dsl": {
+      "metrics": ["total_output", "equipment_downtime"],
+      "dimensions": ["workshop_name"],
+      "orderBy": [{"field": "total_output", "direction": "DESC"}]
+    },
+    "expectedPgContains": [
+      "WITH branch_0 AS (",
+      "branch_1 AS (",
+      "FULL OUTER JOIN branch_1 ON branch_0.\"workshop_name\" IS NOT DISTINCT FROM branch_1.\"workshop_name\"",
+      "branch_0.\"total_output\" AS \"total_output\"",
+      "branch_1.\"equipment_downtime\" AS \"equipment_downtime\""
+    ],
+    "expectedParams": []
+  },
+  {
+    "id": "BC-30",
+    "name": "v0.6.0-设备停机事件跨3跳自动继承厂区RLS行级权限",
+    "question": "东厂区查询各设备停机时长",
+    "intent": "DIMENSION_ANALYSIS",
+    "strictMetricDimension": false,
+    "enablePlantRls": true,
+    "userContext": {"plantArea": "EAST_PLANT"},
+    "expectValid": true,
+    "dsl": {
+      "metric": "equipment_downtime",
+      "entity": "downtime_event",
+      "dimensions": ["equipment_name", "workshop_name"]
+    },
+    "expectedPgContains": [
+      "FROM \"downtime_events\"",
+      "LEFT JOIN \"equipments\" ON downtime_events.equipment_id = equipments.id",
+      "LEFT JOIN \"workshops\" ON production_lines.workshop_id = workshops.id",
+      "WHERE (workshops.plant_area = ?)"
+    ],
+    "expectedParams": ["EAST_PLANT"]
   }
 ]

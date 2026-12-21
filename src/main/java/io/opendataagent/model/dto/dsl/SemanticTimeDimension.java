@@ -6,19 +6,19 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Semantic time bucketing dimension for trend queries (DAY / WEEK / MONTH / QUARTER / YEAR).
+ * Semantic time bucketing dimension for trend queries (HOUR / DAY / WEEK / MONTH / QUARTER / YEAR).
  */
 @Data
 public class SemanticTimeDimension {
 
     public static final Set<String> VALID_GRANULARITIES = Set.of(
-            "DAY", "WEEK", "MONTH", "QUARTER", "YEAR"
+            "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR"
     );
 
     /** Date/timestamp attribute or dimension code (supports optional entity.attribute format) */
     private String field;
 
-    /** Time bucket granularity: DAY | WEEK | MONTH | QUARTER | YEAR */
+    /** Time bucket granularity: HOUR | DAY | WEEK | MONTH | QUARTER | YEAR */
     private String granularity;
 
     /** Optional output column alias (defaults to time_bucket) */

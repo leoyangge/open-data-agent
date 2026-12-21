@@ -17,13 +17,15 @@ import io.opendataagent.model.entity.dsl.DslFilter;
 import io.opendataagent.model.entity.dsl.DslGoldenCase;
 import io.opendataagent.model.entity.dsl.DslMetric;
 import io.opendataagent.model.entity.dsl.DslSynonym;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,18 +63,30 @@ public class DslEmbeddingSeedService {
     private final DslSynonymMapper dslSynonymMapper;
     private final DslGoldenCaseMapper dslGoldenCaseMapper;
 
+    private static final int BATCH_SIZE = 32;
+
     @Value("${embedding.seed-on-startup:true}")
     private boolean seedOnStartup = true;
 
-    @PostConstruct
-    public void initDslEmbeddings() {
+    @EventListener(ApplicationReadyEvent.class)
+    public void onApplicationReady() {
         if (!seedOnStartup) {
             log.info("[EmbeddingSeed] seed-on-startup=false, skipped");
             return;
         }
-        log.info("━━━ DSL Embedding seed started ━━━");
-        reindex(false);
-        log.info("━━━ DSL Embedding seed completed ━━━");
+        if (embeddingClient == null || embeddingClient.isDisabled()) {
+            log.info("[EmbeddingSeed] Embedding disabled (zero-embedding lexical/RRF mode); skipping startup vector seed");
+            return;
+        }
+        Thread.ofVirtual().name("dsl-embedding-seed").start(() -> {
+            try {
+                log.info("━━━ Async DSL Embedding seed started ━━━");
+                reindex(false);
+                log.info("━━━ Async DSL Embedding seed completed ━━━");
+            } catch (Exception e) {
+                log.warn("[EmbeddingSeed] Async startup vector seed aborted: {}", e.getMessage());
+            }
+        });
     }
 
     /**
@@ -82,6 +96,10 @@ public class DslEmbeddingSeedService {
      * @return map of table name to number of newly seeded rows
      */
     public Map<String, Integer> reindex(boolean force) {
+        if (embeddingClient == null || embeddingClient.isDisabled()) {
+            log.info("[EmbeddingSeed] Embedding is disabled; reindex skipped");
+            return Map.of();
+        }
         embeddingClient.resetCircuit();
         if (force) {
             for (String table : EMBEDDED_TABLES) {
@@ -210,6 +228,8 @@ public class DslEmbeddingSeedService {
             log.debug("[{}] No missing embeddings", tableName);
             return 0;
         }
+        List<Integer> batchIds = new ArrayList<>(BATCH_SIZE);
+        List<String> batchTexts = new ArrayList<>(BATCH_SIZE);
         int success = 0;
         for (T row : rows) {
             Integer id = idGetter.apply(row);
@@ -217,17 +237,44 @@ public class DslEmbeddingSeedService {
             if (text == null || text.isBlank()) {
                 continue;
             }
-            try {
-                float[] vector = embeddingClient.embed(text);
-                updater.accept(id, EmbeddingClient.toVectorStr(vector));
-                success++;
-            } catch (Exception e) {
-                log.warn("[{}] id={} embedding failed (aborting table seed): {}", tableName, id, e.getMessage());
-                break;
+            batchIds.add(id);
+            batchTexts.add(text);
+            if (batchIds.size() >= BATCH_SIZE) {
+                int seeded = flushBatch(tableName, batchIds, batchTexts, updater);
+                if (seeded < 0) {
+                    break;
+                }
+                success += seeded;
+                batchIds.clear();
+                batchTexts.clear();
+            }
+        }
+        if (!batchIds.isEmpty()) {
+            int seeded = flushBatch(tableName, batchIds, batchTexts, updater);
+            if (seeded > 0) {
+                success += seeded;
             }
         }
         log.info("[{}] Seeded embeddings: {}/{}", tableName, success, rows.size());
         return success;
+    }
+
+    private int flushBatch(String tableName,
+                           List<Integer> ids,
+                           List<String> texts,
+                           BiConsumer<Integer, String> updater) {
+        try {
+            List<float[]> vectors = embeddingClient.embedBatch(texts);
+            int count = Math.min(ids.size(), vectors.size());
+            for (int i = 0; i < count; i++) {
+                updater.accept(ids.get(i), EmbeddingClient.toVectorStr(vectors.get(i)));
+            }
+            return count;
+        } catch (Exception e) {
+            log.warn("[{}] batch embedding failed (size={}, aborting table seed): {}",
+                    tableName, ids.size(), e.getMessage());
+            return -1;
+        }
     }
 
     private String joinText(String... parts) {

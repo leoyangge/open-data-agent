@@ -8,6 +8,21 @@
         WHERE session_id = #{sessionId}
         LIMIT 1
     </select>
+    <select id="selectFreshByUserId" resultType="io.opendataagent.model.entity.memory.MemorySessionSummary">
+        SELECT id, session_id, user_id, domain_code, summary, turn_count,
+               first_turn_at, last_turn_at, summarized_at
+        FROM memory_session_summary
+        WHERE user_id = #{userId}
+        <choose>
+            <when test="updatedAfter != null">
+              AND (id &gt; #{seenId} OR summarized_at &gt; #{updatedAfter})
+            </when>
+            <otherwise>
+              AND id &gt; #{seenId}
+            </otherwise>
+        </choose>
+        ORDER BY id ASC
+    </select>
     <delete id="deleteByUserId">
         DELETE FROM memory_session_summary
         WHERE user_id = #{userId}

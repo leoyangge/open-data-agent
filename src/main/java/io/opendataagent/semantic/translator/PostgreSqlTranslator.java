@@ -41,6 +41,9 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
     @Override
     protected String formatTimeBucket(String quotedColumn, String granularity) {
         String unit = normalizeTruncUnit(granularity);
+        if ("hour".equals(unit)) {
+            return "DATE_TRUNC('hour', " + quotedColumn + ")";
+        }
         return "CAST(DATE_TRUNC('" + unit + "', " + quotedColumn + ") AS DATE)";
     }
 
@@ -54,6 +57,9 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
         } else {
             interval = formatStepInterval(g);
         }
+        if ("HOUR".equals(g)) {
+            return quotedBucketExpr + " - INTERVAL '" + interval + "'";
+        }
         return "CAST(" + quotedBucketExpr + " - INTERVAL '" + interval + "' AS DATE)";
     }
 
@@ -62,14 +68,29 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
         String qBucket = quoteIdentifier(tb.getAlias());
         String unit = normalizeTruncUnit(tb.getGranularity());
         String step = formatStepInterval(tb.getGranularity());
+        boolean hourly = "hour".equals(unit);
         if (tb.getRangeStart() != null && tb.getRangeEnd() != null) {
             parameters.add(tb.getRangeStart());
             parameters.add(tb.getRangeEnd());
+            if (hourly) {
+                return "SELECT gs AS " + qBucket
+                        + " FROM GENERATE_SERIES("
+                        + "DATE_TRUNC('hour', CAST(? AS TIMESTAMP)), "
+                        + "DATE_TRUNC('hour', CAST(? AS TIMESTAMP) - INTERVAL '1 hour'), "
+                        + "INTERVAL '1 hour') AS gs";
+            }
             return "SELECT CAST(gs AS DATE) AS " + qBucket
                     + " FROM GENERATE_SERIES("
                     + "CAST(DATE_TRUNC('" + unit + "', CAST(? AS DATE)) AS DATE), "
                     + "CAST(DATE_TRUNC('" + unit + "', CAST(? AS DATE) - INTERVAL '1 day') AS DATE), "
                     + "INTERVAL '" + step + "') AS gs";
+        }
+        if (hourly) {
+            return "SELECT gs AS " + qBucket
+                    + " FROM GENERATE_SERIES("
+                    + "(SELECT MIN(" + rawCteName + "." + qBucket + ") FROM " + rawCteName + "), "
+                    + "(SELECT MAX(" + rawCteName + "." + qBucket + ") FROM " + rawCteName + "), "
+                    + "INTERVAL '1 hour') AS gs";
         }
         return "SELECT CAST(gs AS DATE) AS " + qBucket
                 + " FROM GENERATE_SERIES("
@@ -83,6 +104,7 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
             throw new IllegalArgumentException("Time granularity must not be blank");
         }
         return switch (granularity.trim().toUpperCase(Locale.ROOT)) {
+            case "HOUR" -> "hour";
             case "DAY" -> "day";
             case "WEEK" -> "week";
             case "MONTH" -> "month";
@@ -97,6 +119,7 @@ public class PostgreSqlTranslator extends AbstractDslTranslator {
             return "1 month";
         }
         return switch (granularity.trim().toUpperCase(Locale.ROOT)) {
+            case "HOUR" -> "1 hour";
             case "DAY" -> "1 day";
             case "WEEK" -> "1 week";
             case "MONTH" -> "1 month";
