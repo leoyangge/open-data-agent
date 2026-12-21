@@ -900,6 +900,140 @@
             user-select: none;
             margin: 4px 0;
         }
+        .meta-hero {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 14px 12px;
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            background:
+                linear-gradient(180deg, var(--accent-soft), transparent 72%),
+                var(--surface-3);
+            margin-bottom: 12px;
+        }
+        .meta-hero h2 {
+            margin: 0;
+            font-size: 15px;
+            letter-spacing: -0.02em;
+        }
+        .meta-hero p {
+            margin: 4px 0 0;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.5;
+        }
+        .meta-search {
+            width: 100%;
+            height: 34px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--surface);
+            color: var(--text);
+            padding: 0 11px;
+            font-size: 12.5px;
+            outline: none;
+            margin-bottom: 10px;
+        }
+        .meta-search:focus { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+        .meta-nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 10px;
+        }
+        .meta-nav button {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--muted);
+            border-radius: 999px;
+            padding: 4px 10px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .meta-nav button.active {
+            color: var(--accent);
+            background: var(--accent-soft);
+            border-color: var(--accent-border);
+            font-weight: 650;
+        }
+        .meta-list { display: flex; flex-direction: column; gap: 8px; }
+        .meta-card {
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface-3);
+            padding: 11px 12px;
+        }
+        .meta-card-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .meta-card strong { font-size: 13px; }
+        .meta-code {
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+        }
+        .meta-sub {
+            margin-top: 6px;
+            color: var(--muted);
+            font-size: 11.5px;
+            line-height: 1.55;
+        }
+        .meta-group {
+            font-size: 11.5px;
+            font-weight: 650;
+            color: var(--text-secondary);
+            margin: 10px 0 6px;
+        }
+        .meta-group:first-child { margin-top: 0; }
+        .meta-empty {
+            padding: 18px 8px;
+            text-align: center;
+            color: var(--muted);
+        }
+        .meta-q {
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+            border-radius: 10px;
+            padding: 9px 11px;
+            font-size: 12.5px;
+            cursor: pointer;
+        }
+        .meta-q:hover { border-color: var(--accent-border); background: var(--accent-soft); }
+        .cache-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+        .cache-card {
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface-3);
+            padding: 10px 11px;
+        }
+        .cache-card .name { font-size: 12px; font-weight: 650; }
+        .cache-card .meta { margin-top: 4px; color: var(--muted); font-size: 11px; }
+        .cache-track {
+            margin-top: 8px;
+            height: 6px;
+            border-radius: 999px;
+            background: var(--chart-track);
+            overflow: hidden;
+        }
+        .cache-track i {
+            display: block;
+            height: 100%;
+            background: var(--accent);
+            border-radius: inherit;
+        }
     </style>
 </head>
 <body>
@@ -925,6 +1059,14 @@
                 <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
             </svg>
             <span>执行轨迹</span>
+        </button>
+        <button id="btnMetadata" class="btn btn-ghost" type="button" title="查看语义元数据概览">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <ellipse cx="12" cy="6" rx="7" ry="3"/>
+                <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>
+                <path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>
+            </svg>
+            <span>元数据</span>
         </button>
         <button id="btnWorkbench" class="btn btn-ghost" type="button" title="数据建模、案例治理与连接设置">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1053,6 +1195,7 @@
         questionInput: document.getElementById('questionInput'),
         sendBtn: document.getElementById('sendBtn'),
         btnDrawerTrace: document.getElementById('btnDrawerTrace'),
+        btnMetadata: document.getElementById('btnMetadata'),
         btnWorkbench: document.getElementById('btnWorkbench'),
         themeToggleBtn: document.getElementById('themeToggleBtn'),
         sideDrawer: document.getElementById('sideDrawer'),
@@ -2076,7 +2219,8 @@
     function syncHeaderDrawerButtons() {
         const isOpen = el.sideDrawer.classList.contains('open');
         el.btnDrawerTrace.classList.toggle('btn-active', isOpen && currentDrawer === 'trace');
-        el.btnWorkbench.classList.toggle('btn-active', isOpen && currentDrawer !== null && currentDrawer !== 'trace');
+        el.btnMetadata.classList.toggle('btn-active', isOpen && currentDrawer === 'metadata');
+        el.btnWorkbench.classList.toggle('btn-active', isOpen && currentDrawer !== null && currentDrawer !== 'trace' && currentDrawer !== 'metadata');
     }
 
     function openDrawerTab(tab, allowToggle = false) {
@@ -2175,6 +2319,255 @@
         el.drawerBody.appendChild(rlsCard);
     }
 
+    function metaText(value) {
+        return value == null ? '' : String(value);
+    }
+
+    function entityLabel(entities, code) {
+        const hit = (entities || []).find(item => item && item.code === code);
+        return hit && hit.name ? hit.name : (code || '未归属');
+    }
+
+    function matchesMeta(query, parts) {
+        if (!query) return true;
+        return parts.some(part => metaText(part).toLowerCase().includes(query));
+    }
+
+    function renderMetadataOverview(overview) {
+        const wrap = document.createElement('div');
+        const entities = Array.isArray(overview.entities) ? overview.entities : [];
+        const metrics = Array.isArray(overview.metrics) ? overview.metrics : [];
+        const dimensions = Array.isArray(overview.dimensions) ? overview.dimensions : [];
+        const filters = Array.isArray(overview.namedFilters) ? overview.namedFilters : [];
+        const questions = Array.isArray(overview.suggestedQuestions) ? overview.suggestedQuestions : [];
+        const counts = overview.counts || {};
+
+        const hero = document.createElement('div');
+        hero.className = 'meta-hero';
+        const heroText = document.createElement('div');
+        const title = document.createElement('h2');
+        title.textContent = '语义元数据概览';
+        const sub = document.createElement('p');
+        sub.textContent = '来自 /api/v1/metadata/overview，按实体、指标、维度和缓存查看当前语义目录。';
+        heroText.append(title, sub);
+        const refresh = document.createElement('button');
+        refresh.type = 'button';
+        refresh.className = 'btn btn-sm';
+        refresh.textContent = '刷新';
+        refresh.addEventListener('click', () => loadMetadataTab());
+        hero.append(heroText, refresh);
+        wrap.appendChild(hero);
+
+        const grid = document.createElement('div');
+        grid.className = 'stat-grid';
+        [
+            ['实体', counts.entities],
+            ['指标', counts.metrics],
+            ['维度', counts.dimensions],
+            ['过滤器', counts.namedFilters],
+            ['同义词', counts.synonyms],
+            ['关系', counts.relations],
+            ['黄金案例', counts.goldenCases],
+            ['待处理坏例', counts.pendingBadCases],
+            ['数据源', counts.datasources]
+        ].forEach(([label, value]) => {
+            const card = document.createElement('div');
+            card.className = 'stat-card';
+            const k = document.createElement('div');
+            k.className = 'k';
+            k.textContent = label;
+            const v = document.createElement('div');
+            v.className = 'v';
+            v.textContent = String(value ?? 0);
+            card.append(k, v);
+            grid.appendChild(card);
+        });
+        wrap.appendChild(grid);
+
+        const search = document.createElement('input');
+        search.className = 'meta-search';
+        search.type = 'search';
+        search.placeholder = '搜索名称、编码、表名或所属实体';
+        wrap.appendChild(search);
+
+        const nav = document.createElement('div');
+        nav.className = 'meta-nav';
+        const sections = [
+            ['entities', '实体'],
+            ['metrics', '指标'],
+            ['dimensions', '维度'],
+            ['filters', '过滤器'],
+            ['questions', '推荐问题'],
+            ['cache', '缓存']
+        ];
+        let active = 'entities';
+        const buttons = {};
+        sections.forEach(([key, label]) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = label;
+            btn.addEventListener('click', () => {
+                active = key;
+                paint();
+            });
+            buttons[key] = btn;
+            nav.appendChild(btn);
+        });
+        wrap.appendChild(nav);
+
+        const list = document.createElement('div');
+        wrap.appendChild(list);
+
+        function empty(text) {
+            const node = document.createElement('div');
+            node.className = 'meta-empty';
+            node.textContent = text;
+            return node;
+        }
+
+        function paint() {
+            Object.keys(buttons).forEach(key => buttons[key].classList.toggle('active', key === active));
+            list.textContent = '';
+            const query = search.value.trim().toLowerCase();
+            if (active === 'entities') {
+                const rows = entities.filter(item => matchesMeta(query, [item.name, item.code, item.table, item.domain, item.datasource]));
+                if (!rows.length) {
+                    list.appendChild(empty('没有匹配的实体'));
+                    return;
+                }
+                const box = document.createElement('div');
+                box.className = 'meta-list';
+                rows.forEach(item => {
+                    const card = document.createElement('div');
+                    card.className = 'meta-card';
+                    const top = document.createElement('div');
+                    top.className = 'meta-card-top';
+                    const name = document.createElement('strong');
+                    name.textContent = item.name || item.code || '未命名实体';
+                    const pill = document.createElement('span');
+                    pill.className = 'pill pill-sky';
+                    pill.textContent = item.domain || '未分域';
+                    top.append(name, pill);
+                    const sub = document.createElement('div');
+                    sub.className = 'meta-sub';
+                    sub.textContent = [
+                        item.code,
+                        item.table ? '表 ' + item.table : '',
+                        item.datasource ? '数据源 ' + item.datasource : '',
+                        item.defaultTimeColumn ? '默认时间列 ' + item.defaultTimeColumn : '无默认时间列'
+                    ].filter(Boolean).join(' · ');
+                    card.append(top, sub);
+                    box.appendChild(card);
+                });
+                list.appendChild(box);
+                return;
+            }
+            if (active === 'metrics' || active === 'dimensions' || active === 'filters') {
+                const source = active === 'metrics' ? metrics : (active === 'dimensions' ? dimensions : filters);
+                const rows = source.filter(item => matchesMeta(query, [item.name, item.code, item.entity, entityLabel(entities, item.entity)]));
+                if (!rows.length) {
+                    list.appendChild(empty('没有匹配的条目'));
+                    return;
+                }
+                const grouped = {};
+                rows.forEach(item => {
+                    const key = item.entity || '';
+                    if (!grouped[key]) grouped[key] = [];
+                    grouped[key].push(item);
+                });
+                Object.keys(grouped).forEach(key => {
+                    const heading = document.createElement('div');
+                    heading.className = 'meta-group';
+                    heading.textContent = entityLabel(entities, key) + (key ? ' · ' + key : '');
+                    list.appendChild(heading);
+                    const box = document.createElement('div');
+                    box.className = 'meta-list';
+                    grouped[key].forEach(item => {
+                        const card = document.createElement('div');
+                        card.className = 'meta-card';
+                        const top = document.createElement('div');
+                        top.className = 'meta-card-top';
+                        const name = document.createElement('strong');
+                        name.textContent = item.name || item.code || '未命名';
+                        const code = document.createElement('span');
+                        code.className = 'meta-code';
+                        code.textContent = item.code || '';
+                        top.append(name, code);
+                        card.appendChild(top);
+                        box.appendChild(card);
+                    });
+                    list.appendChild(box);
+                });
+                return;
+            }
+            if (active === 'questions') {
+                const rows = questions.filter(item => matchesMeta(query, [item]));
+                if (!rows.length) {
+                    list.appendChild(empty('没有推荐问题'));
+                    return;
+                }
+                const box = document.createElement('div');
+                box.className = 'meta-list';
+                rows.forEach(item => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'meta-q';
+                    btn.textContent = item;
+                    btn.addEventListener('click', () => {
+                        closeDrawer();
+                        askPreset(item);
+                    });
+                    box.appendChild(btn);
+                });
+                list.appendChild(box);
+                return;
+            }
+            const cache = overview.cacheStats || {};
+            const summary = document.createElement('div');
+            summary.className = 'meta-sub';
+            summary.style.marginBottom = '8px';
+            summary.textContent = '缓存版本 ' + metaText(cache.cacheVersion ?? '-') + ' · TTL ' + metaText(cache.ttlMs ?? '-') + ' ms';
+            list.appendChild(summary);
+            const cacheGrid = document.createElement('div');
+            cacheGrid.className = 'cache-grid';
+            const cacheNames = {
+                catalog: '目录',
+                attributes: '属性',
+                dimensionValues: '维度值',
+                metricDimensions: '指标维度',
+                entityFilters: '实体过滤'
+            };
+            Object.keys(cacheNames).forEach(key => {
+                const item = cache[key] || {};
+                const card = document.createElement('div');
+                card.className = 'cache-card';
+                const name = document.createElement('div');
+                name.className = 'name';
+                name.textContent = cacheNames[key];
+                const meta = document.createElement('div');
+                meta.className = 'meta';
+                const rate = Number(item.hitRate || 0);
+                meta.textContent = '命中 ' + metaText(item.hitCount ?? 0) + ' · 未命中 ' + metaText(item.missCount ?? 0)
+                    + ' · 规模 ' + metaText(item.estimatedSize ?? 0);
+                const track = document.createElement('div');
+                track.className = 'cache-track';
+                const bar = document.createElement('i');
+                bar.style.width = Math.max(0, Math.min(100, rate * 100)).toFixed(1) + '%';
+                track.appendChild(bar);
+                const rateText = document.createElement('div');
+                rateText.className = 'meta';
+                rateText.textContent = '命中率 ' + (rate * 100).toFixed(1) + '%';
+                card.append(name, meta, track, rateText);
+                cacheGrid.appendChild(card);
+            });
+            list.appendChild(cacheGrid);
+        }
+
+        search.addEventListener('input', paint);
+        paint();
+        return wrap;
+    }
+
     // Tab 1: Metadata (Overview + Embeddings Reindex + DataSources & Reload Pools)
     async function loadMetadataTab() {
         el.drawerBody.textContent = 'Loading metadata...';
@@ -2197,39 +2590,7 @@
                 el.drawerBody.appendChild(createNotice('info', `Scoped to domain: ${domain}`));
             }
 
-            // Counts grid
-            const counts = overview.counts || {};
-            const countTitle = document.createElement('div');
-            countTitle.className = 'section-title';
-            countTitle.textContent = 'Semantic Catalog Overview';
-            el.drawerBody.appendChild(countTitle);
-
-            const grid = document.createElement('div');
-            grid.className = 'stat-grid';
-            const metricItems = [
-                ['Entities', counts.entities],
-                ['Metrics', counts.metrics],
-                ['Dimensions', counts.dimensions],
-                ['Relations', counts.relations],
-                ['Named Filters', counts.namedFilters],
-                ['Synonyms', counts.synonyms],
-                ['Golden Cases', counts.goldenCases],
-                ['Pending Bad', counts.pendingBadCases],
-                ['DataSources', counts.datasources ?? dsList.length]
-            ];
-            metricItems.forEach(([k, v]) => {
-                const c = document.createElement('div');
-                c.className = 'stat-card';
-                const ke = document.createElement('div');
-                ke.className = 'k';
-                ke.textContent = k;
-                const ve = document.createElement('div');
-                ve.className = 'v';
-                ve.textContent = String(v ?? 0);
-                c.append(ke, ve);
-                grid.appendChild(c);
-            });
-            el.drawerBody.appendChild(grid);
+            el.drawerBody.appendChild(renderMetadataOverview(overview));
 
             // Embedding reindex actions
             const embTitle = document.createElement('div');
@@ -3271,6 +3632,7 @@
     });
 
     el.btnDrawerTrace.addEventListener('click', () => openDrawerTab('trace', true));
+    el.btnMetadata.addEventListener('click', () => openDrawerTab('metadata', true));
     el.btnWorkbench.addEventListener('click', () => {
         if (el.sideDrawer.classList.contains('open') && currentDrawer !== 'trace') {
             closeDrawer();
