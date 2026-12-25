@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README_zh.md)
 
-**Open Data Agent** is an open-source, **PostgreSQL-native Smart Manufacturing Semantic NL2DSL2SQL Data Agent** built with **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL 16 (pgvector)** — running out-of-the-box with **just PostgreSQL + 1 LLM API key (zero-Redis & zero-Embedding quickstart)**, with opt-in Redis cluster sync and pgvector HNSW hybrid retrieval.
+**Open Data Agent** is an open-source, **PostgreSQL-native Smart Manufacturing Semantic NL2DSL2SQL Data Agent & Dual-Mode MCP Server** built with **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL 16 (pgvector)** — running out-of-the-box with **just PostgreSQL + 1 LLM API key (or PostgreSQL ONLY in Zero-LLM Semantic MCP mode; zero-Redis & zero-Embedding quickstart)**, with opt-in Redis cluster sync and pgvector HNSW hybrid retrieval.
 
 Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column names and concatenate SQL strings, Open Data Agent enforces a **deterministic semantic layer**:
 
@@ -10,7 +10,20 @@ Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column 
 
 ---
 
+## Live Studio Demo
+
+![Open Data Agent Web Studio Walkthrough](docs/assets/demo-studio-walkthrough.gif)
+*Minimalist Light/Dark Studio UI: real-time `[STEP_PROGRESS]` stages, zero-CDN SVG charts, metric transparency cards, streaming summary, and persistent PG Trace drawer across Chat & MCP channels.*
+
+---
+
 ## Architecture
+
+![Deterministic NL2DSL2SQL Security Pipeline](docs/assets/architecture-nl2dsl2sql.gif)
+*Step-by-step deterministic pipeline enforcing the LLM-to-SQL hard boundary, BFS JOIN enrichment, JSqlParser AST whitelist, PG EXPLAIN check, and persistent `trace_execution_log`.*
+
+<details>
+<summary>View System Topology Diagram (Mermaid)</summary>
 
 ```mermaid
 flowchart TB
@@ -28,9 +41,11 @@ flowchart TB
     Safety --> Executor["Isolated Read-Only PostgreSQL DataSource Router (EXPLAIN + SELECT)"]
 
     Host <--> Store["Short-Term Store (Default Zero-Redis In-Memory | Optional Redis + Pub/Sub Sync)"]
-    Host --> PG["PostgreSQL 16 + pgvector HNSW (data_agent: 12 dsl_* & 3 memory_*)"]
+    Host --> PG["PostgreSQL 16 + pgvector HNSW (data_agent: 12 dsl_* + 3 memory_* + trace_execution_log)"]
     Executor --> BizDB["Read-Only PostgreSQL Business DBs (demo_factory 6-Table MES/QMS/EAM / Multi-PG)"]
 ```
+
+</details>
 
 ---
 
@@ -65,11 +80,11 @@ docker compose up -d
 ```
 
 This automatically initializes:
-- `data_agent` schema (**required**): **12 semantic metadata tables** (`dsl_*`, with pgvector HNSW cosine indexes on all 8 vector tables) + **3 long-term memory tables** (`memory_*`)
+- `data_agent` schema (**required**): **12 semantic metadata tables** (`dsl_*`, with pgvector HNSW cosine indexes on all 8 vector tables) + **3 long-term memory tables** (`memory_*`) + **1 persistent execution trace table** (`trace_execution_log`, capturing both Chat and MCP queries)
 - `demo_factory` schema (**optional sample dataset**): **6-table Smart Manufacturing (MES + QMS + EAM) dataset** (`workshops`, `production_lines`, `equipments`, `work_orders` spanning 14 months + `downtime_events` + `defect_records`) with 17 built-in manufacturing KPIs (**OEE**, **Availability**, **Performance**, **Plan Achievement**, **Yield Rate**, **Defect Rate**, **Equipment Downtime**, **MTTR**, **Defect Pareto**)
 - `data_agent_reader` role: strict read-only PostgreSQL user granted `SELECT` only on `demo_factory` (zero access to `data_agent.*`)
 
-> **Using an existing native PostgreSQL 16 (+ `pgvector`) instead of Docker?** Create database `open_data_agent`, then run `docker/initdb/01_schema_metadata.sql` and `02_schema_memory.sql` (also run `03_demo_manufacturing.sql` if you want the 6-table sample factory; skip `03` if connecting directly to your own PostgreSQL business database).
+> **Using an existing native PostgreSQL 16 (+ `pgvector`) instead of Docker?** Create database `open_data_agent`, then run `docker/initdb/01_schema_metadata.sql`, `02_schema_memory.sql`, and `04_schema_trace.sql` (also run `03_demo_manufacturing.sql` if you want the 6-table sample factory; skip `03` if connecting directly to your own PostgreSQL business database — see [10-Minute Own DB Quickstart](docs/quickstart-your-db.md)).
 
 2. **Configure Your LLM Key** (Embedding is optional and auto-disabled when blank):
 
@@ -142,13 +157,19 @@ Verify readiness at `http://localhost:8080/actuator/health`, then open **`http:/
 
 ---
 
-## MCP Server Integration (`POST /mcp`)
+## Dual-Mode MCP Server (`POST /mcp` & Legacy SSE `GET /mcp/sse`)
 
-Open Data Agent exposes a standard JSON-RPC 2.0 **Model Context Protocol (MCP)** endpoint at `POST /mcp` (`initialize`, `ping`, `tools/list`, `tools/call`) with 4 read-only semantic tools:
-- `query_business_data`: compiles and runs natural-language questions through `SemanticQueryPipeline` (enforcing RLS & AST safety)
-- `analyze_root_cause`: deterministic multi-dimension anomaly attribution
-- `list_metrics`: lists available governed metrics and definitions
-- `list_metadata`: inspects semantic entities, dimensions, and named filters
+![Dual-Mode MCP Server Explainer](docs/assets/mcp-dual-mode.gif)
+*`data-agent.mcp.mode=auto` exposes 4 orthogonal read-only tools per mode: `managed` for enterprise Dify/IM bots, or `semantic` (Zero-LLM Key!) for Cursor / Claude Code / Cherry Studio.*
+
+Open Data Agent ships a spec-compliant JSON-RPC 2.0 **Model Context Protocol (MCP)** server supporting **Streamable HTTP (`2025-03-26` / `2025-06-18` / `2024-11-05`)**, legacy HTTP+SSE (`GET /mcp/sse` + `POST /mcp/messages`), MCP read-only **Resources** (`oda://dsl-schema`, `oda://metrics`), `dryRun` EXPLAIN previews, structured evidence chains (`compiledSql`, `metricDefinitions`, `explainCost`, `traceId`), and **persistent PG Trace logging** (`data_agent.trace_execution_log`).
+
+To avoid LLM tool-selection ambiguity, `data-agent.mcp.mode` (default `auto`) exposes **4 orthogonal read-only tools** per mode (raw SQL is strictly forbidden):
+- **`managed` mode** (auto-selected when `LLM_API_KEY` is configured — ideal for Dify, IM bots & enterprise agents): `query_business_data`, `analyze_root_cause`, `list_metrics`, `list_metadata`
+- **`semantic` mode (0-LLM!)** (auto-selected when `LLM_API_KEY` is blank — ideal for Cursor, Claude Code, Claude Desktop & Cherry Studio): `search_semantic_context`, `execute_semantic_dsl`, `list_metrics`, `analyze_root_cause` — boots cleanly with **PostgreSQL only (zero LLM API key)**!
+- **`full` mode** (explicit opt-in): exposes all 6 read-only tools.
+
+See [docs/mcp-guide.md](docs/mcp-guide.md) for copy-paste client configs (Cursor / Claude Code / Claude Desktop / Cherry Studio / Dify) and [docs/quickstart-your-db.md](docs/quickstart-your-db.md) for connecting your own PostgreSQL database.
 
 ---
 
@@ -158,9 +179,10 @@ Open Data Agent exposes a standard JSON-RPC 2.0 **Model Context Protocol (MCP)**
 |---|---|---|
 | `/api/v1/chat` | `POST` / `GET` (SSE) | Streaming query with live `[STEP_PROGRESS]` stages, `[QUERY_RESULT_JSON]` cards, HITL confirmation & streaming summary |
 | `/api/v1/chat/confirm` | `POST` (JSON) | Approve or reject a pending HITL SQL execution (supports multi-node Redis Pub/Sub sync) |
-| `/mcp` | `POST` (JSON-RPC 2.0) | Standard MCP Server (`initialize`, `ping`, `tools/list`, `tools/call`) |
-| `/api/v1/traces` | `GET` (JSON) | List recent per-turn execution traces (indexed by `traceId`) |
-| `/api/v1/traces/{id}` | `GET` (JSON) | Detailed trace by `traceId` or latest by `sessionId` |
+| `/mcp` | `POST` (Streamable HTTP) | Standard Dual-Mode MCP Server (`2025-03-26`: `initialize` / `ping` / `tools/*` / `resources/*` / `202` notifications) |
+| `/mcp/sse` & `/mcp/messages` | `GET` (SSE) / `POST` | Legacy MCP HTTP+SSE transport compatibility (for older Dify / LangChain / Cherry Studio clients) |
+| `/api/v1/traces` | `GET` (JSON) | List recent unified Chat & MCP traces from in-memory + PG `trace_execution_log` (`?channel=&status=&domain=&limit=`) |
+| `/api/v1/traces/{id}` | `GET` (JSON) | Detailed trace by `traceId` or latest by `sessionId` (automatic PG fallback after restart/eviction) |
 | `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | Inspect or reset short-term state (in-memory or Redis), 3-turn snapshot stack, PG turns & summary |
 | `/api/v1/memory/user/{userId}` | `GET` / `DELETE` | Inspect or reset long-term user profile & domain summaries |
 | `/api/v1/metadata/overview` | `GET` (JSON) | Inspect loaded DSL metadata & dynamic suggested questions (`?domain=`) |
@@ -204,7 +226,7 @@ mvn -B test -Dtest=PostgresIntegrationTest
 - **v0.3.0**: Deterministic `timeRange` presets + CTE/Window `comparison` (`MOM` / `YOY` / `SHARE`), `information_schema` auto-modeling bootstrap, PG `EXPLAIN` smart HITL + clarification, structured SSE `[QUERY_RESULT_JSON]` with zero-CDN SVG charts, and `analyze_root_cause`.
 - **v0.4.0**: Deterministic server-side `SemanticQueryPipeline` + immutable `CompiledQueryPlan`, JSqlParser AST read-only whitelist (`SqlSafetyValidator`) + `ArchitectureGuardsTest`, gap-safe calendar-interval YoY/MoM self-joins, statistically exact `RootCauseAnalysisService` (`polarity` + Rate/Mix decomposition), and hybrid pgvector + lexical/enum RRF retrieval.
 - **v0.5.0**: 100% **PostgreSQL-native** semantic engine upgrade with Declarative **YAML Semantic Model as Code**, standard **MCP Server** (`POST /mcp`), advanced DSL (**OR groups / grouped Top-N `windowRank` / `offset` / `GENERATE_SERIES` `fillMissingBuckets` / cross-fact `drillAcross`**), pluggable identity verification (`header` / `signed` / `jwt`) & distributed Redis Pub/Sub sync, pgvector HNSW indexes & 14-month dynamic demo data, multi-stage Docker full-stack deployment, 6-tab flywheel Web UI, Testcontainers PG integration tests, and reproducible multi-domain benchmark.
-- **v0.6.0 (Current)**: **Smart Manufacturing Phase 1 & Zero-Friction Open-Source Release** — minimal quickstart with **PostgreSQL + 1 LLM Key only** (clean zero-Redis `InMemory` stores, zero-Embedding auto-disable + async batch vector seeding, and `spring.profiles.default=local` zero-flag IDE launch), 6-table **MES/QMS/EAM** reference model (`downtime_events`, `defect_records`, 17 KPIs including OEE / Availability / Performance / Plan Achievement / MTTR / Defect Pareto), native PG **`HOUR`** granularity & `LAST_24_HOURS`/`LAST_48_HOURS` presets, minimalist **Light/Dark Web UI** with live `[STEP_PROGRESS]` pipeline streaming + Fast-Path streaming summary (with deterministic fallback) + tucked 7-tab Workbench, PG-only security hard-locks & legacy A2A removal, aligned PG aggregate/percentile AST whitelist, thin `McpServerService`, zero `LambdaQueryWrapper`, and opt-in Live LLM E2E Manufacturing Eval.
+- **v0.6.0 (Current)**: **Smart Manufacturing Phase 1, Persistent PG Trace & Dual-Mode Open-Source MCP Release** — minimal quickstart with **PostgreSQL + 1 LLM Key (or PostgreSQL ONLY in Zero-LLM Semantic MCP mode)** (clean zero-Redis `InMemory` stores, zero-Embedding auto-disable + async batch vector seeding, Caffeine L1 caches, and `spring.profiles.default=local` zero-flag IDE launch), **persistent PostgreSQL Trace table** (`data_agent.trace_execution_log` unifying Chat & MCP traces with retention cleanup & UI channel filtering), **Dual-Mode MCP Server** (`auto` / `managed` / `semantic` 0-LLM / `full` with Streamable HTTP `2025-03-26`, Legacy SSE `/mcp/sse`, `search_semantic_context`, `execute_semantic_dsl`, `dryRun`, structured evidence chains & read-only MCP Resources), 6-table **MES/QMS/EAM** reference model (`downtime_events`, `defect_records`, 17 KPIs including OEE / Availability / Performance / Plan Achievement / MTTR / Defect Pareto), native PG **`HOUR`** granularity & `LAST_24_HOURS`/`LAST_48_HOURS` presets, minimalist **Light/Dark Web UI** with live `[STEP_PROGRESS]` pipeline streaming + Fast-Path streaming summary + tucked 7-tab Workbench, PG-only security hard-locks & legacy A2A removal, aligned PG aggregate/percentile AST whitelist, zero `LambdaQueryWrapper`, and opt-in Live LLM E2E Manufacturing Eval.
 
 ## Contributing & Security
 

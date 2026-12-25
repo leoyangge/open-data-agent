@@ -72,6 +72,10 @@ public class IntentTool {
      * @return 意图识别结果
      */
     private IntentResult classifyByLlm(String question) {
+        if (modelRouter != null && !modelRouter.isLlmConfigured()) {
+            throw new IllegalStateException(
+                    "LLM_API_KEY 未配置，当前处于零 LLM 语义模式；请配置 LLM_API_KEY 或通过 MCP 使用 search_semantic_context + execute_semantic_dsl 工具");
+        }
         GenerateOptions options = GenerateOptions.builder()
                 .responseFormat(ResponseFormat.jsonObject())
                 .temperature(0.2)

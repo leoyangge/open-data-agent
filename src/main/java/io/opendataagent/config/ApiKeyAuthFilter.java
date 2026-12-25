@@ -23,8 +23,8 @@ import java.util.Locale;
  * When {@code data-agent.security.api-key} is configured, every protected request must provide
  * a matching {@code X-API-KEY} header verified using constant-time {@link MessageDigest#isEqual}.
  * Public UI assets ({@code GET /}, {@code GET /index.html}, static resources), health checks
- * ({@code /actuator/health}), {@code /.well-known/agent-card.json}, and CORS {@code OPTIONS}
- * preflight requests are allowed without an API key.
+ * ({@code /actuator/health}), and CORS {@code OPTIONS} preflight requests are allowed without an
+ * API key.
  */
 @Slf4j
 @Component
@@ -87,7 +87,6 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 || "/favicon.ico".equals(path)
                 || "/actuator/health".equals(path)
                 || path.startsWith("/actuator/health/")
-                || "/.well-known/agent-card.json".equals(path)
                 || path.startsWith("/static/")
                 || path.startsWith("/assets/")) {
             return true;

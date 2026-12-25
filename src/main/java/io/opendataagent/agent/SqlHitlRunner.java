@@ -206,6 +206,9 @@ public class SqlHitlRunner {
         }
 
         if (!compiled.success()) {
+            if (traceRecorder != null) {
+                traceRecorder.failureStage(traceKey, compiled.failureStage());
+            }
             chatCtx.emitStep("compile", "failed", "语义 SQL 编译未通过（" + compiled.failureStage() + "）",
                     compiled.failureReason());
             String msg = "查询编译未通过（" + compiled.failureStage() + "）: " + compiled.failureReason();
@@ -213,7 +216,15 @@ public class SqlHitlRunner {
         }
 
         CompiledQueryPlan plan = compiled.plan();
-        traceRecorder.sql(traceKey, plan.getSql());
+        if (traceRecorder != null) {
+            traceRecorder.queryMeta(
+                    traceKey,
+                    plan.getIntent() != null ? plan.getIntent().name() : null,
+                    plan.getDslJson(),
+                    plan.getSql(),
+                    plan.getExplainTotalCost() >= 0 ? plan.getExplainTotalCost() : null,
+                    plan.getExplainPlanRows() >= 0 ? plan.getExplainPlanRows() : null);
+        }
         String compileDetail = (plan.getCompileAttempts() == 0 ? "0-LLM 缓存命中" : "编译轮次=" + plan.getCompileAttempts())
                 + " · ds=" + plan.getDatasourceCode()
                 + (plan.getExplainTotalCost() >= 0
@@ -252,8 +263,14 @@ public class SqlHitlRunner {
         }
 
         if (!exec.success()) {
+            if (traceRecorder != null) {
+                traceRecorder.failureStage(traceKey, "SQL_EXEC_FAILED");
+            }
             chatCtx.emitStep("execute", "failed", "只读查询执行失败", exec.error());
             return new RunResult(RunStatus.FAILED, exec.error(), exec.error(), null, plan);
+        }
+        if (traceRecorder != null) {
+            traceRecorder.rowCount(traceKey, exec.rows().size());
         }
         chatCtx.emitStep("execute", "done", "只读查询执行完成", "返回 " + exec.rows().size() + " 行数据");
 

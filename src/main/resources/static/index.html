@@ -3187,13 +3187,14 @@
         });
     }
 
-    // Tab 5: Traces (fixes durationMs bug, displays traceId & multi-turn independent entries, zero inline onclick)
+    // Tab 5: Traces (persistent PG + in-memory unified view across Chat & MCP channels)
+    let activeTraceChannelFilter = '';
     async function loadTracesTab() {
         el.drawerBody.textContent = '';
 
         const bar = document.createElement('div');
         bar.className = 'row-actions';
-        bar.style.cssText = 'justify-content:space-between;margin-bottom:10px;';
+        bar.style.cssText = 'justify-content:space-between;margin-bottom:8px;';
         const countSpan = document.createElement('span');
         countSpan.style.color = 'var(--muted)';
         countSpan.textContent = 'Loading traces...';
@@ -3205,11 +3206,35 @@
         bar.append(countSpan, refreshBtn);
         el.drawerBody.appendChild(bar);
 
+        const filterRow = document.createElement('div');
+        filterRow.className = 'row-actions';
+        filterRow.style.cssText = 'gap:6px;margin-bottom:10px;flex-wrap:wrap;';
+        [
+            { label: '全部', value: '' },
+            { label: 'Fast-Path', value: 'CHAT_FAST_PATH' },
+            { label: 'ReAct', value: 'CHAT_REACT' },
+            { label: 'MCP', value: 'MCP' }
+        ].forEach(opt => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-sm' + (activeTraceChannelFilter === opt.value ? ' btn-primary' : '');
+            btn.textContent = opt.label;
+            btn.addEventListener('click', () => {
+                activeTraceChannelFilter = opt.value;
+                loadTracesTab();
+            });
+            filterRow.appendChild(btn);
+        });
+        el.drawerBody.appendChild(filterRow);
+
         const listWrap = document.createElement('div');
         el.drawerBody.appendChild(listWrap);
 
         try {
-            const list = await apiJson('/api/v1/traces');
+            const url = activeTraceChannelFilter
+                ? `/api/v1/traces?channel=${encodeURIComponent(activeTraceChannelFilter)}`
+                : '/api/v1/traces';
+            const list = await apiJson(url);
             if (!Array.isArray(list) || list.length === 0) {
                 countSpan.textContent = '0 traces';
                 listWrap.appendChild(createNotice('info', 'No traces yet.'));
@@ -3232,11 +3257,22 @@
                 const st = t.status || 'UNKNOWN';
                 stPill.className = 'pill ' + (st === 'COMPLETED' ? 'pill-green' : st === 'FAILED' ? 'pill-red' : st === 'CANCELLED' ? 'pill-amber' : 'pill-sky');
                 stPill.textContent = st;
-                const modelSpan = document.createElement('span');
-                modelSpan.style.fontWeight = '600';
-                modelSpan.textContent = t.modelName || 'default';
-                left.append(stPill, modelSpan);
-                if (t.tier) {
+                left.appendChild(stPill);
+
+                if (t.channel) {
+                    const chPill = document.createElement('span');
+                    chPill.className = 'pill ' + (t.channel === 'MCP' ? 'pill-sky' : '');
+                    chPill.textContent = t.channel === 'CHAT_FAST_PATH' ? 'Fast-Path'
+                        : t.channel === 'CHAT_REACT' ? 'ReAct'
+                        : t.channel;
+                    left.appendChild(chPill);
+                }
+
+                const titleSpan = document.createElement('span');
+                titleSpan.style.fontWeight = '600';
+                titleSpan.textContent = t.toolName || t.modelName || 'default';
+                left.appendChild(titleSpan);
+                if (t.tier && !t.toolName) {
                     const tierPill = document.createElement('span');
                     tierPill.className = 'pill';
                     tierPill.textContent = t.tier;
@@ -3253,7 +3289,8 @@
                 idsLine.style.cssText = 'font-size:10.5px;color:var(--muted);margin-top:5px;font-family:var(--mono);';
                 const idParts = [];
                 if (t.traceId) idParts.push('trace: ' + String(t.traceId).slice(0, 12));
-                if (t.sessionId) idParts.push('session: ' + String(t.sessionId).slice(0, 12));
+                if (t.domainCode) idParts.push('domain: ' + t.domainCode);
+                if (t.rowCount !== null && t.rowCount !== undefined) idParts.push('rows: ' + t.rowCount);
                 if (t.startTimeMs) idParts.push(new Date(t.startTimeMs).toLocaleTimeString());
                 idsLine.textContent = idParts.join(' · ');
                 if (t.traceId) idsLine.title = `traceId=${t.traceId} | sessionId=${t.sessionId || ''}`;
@@ -3294,10 +3331,15 @@
             const summary = document.createElement('div');
             summary.className = 'panel-card';
             const lines = [
-                `Status: ${data.status || '-'} · Duration: ${durMs} ms · Tier: ${data.tier || '-'} · Model: ${data.modelName || '-'}`,
+                `Status: ${data.status || '-'} · Channel: ${data.channel || 'CHAT'}${data.toolName ? ' (' + data.toolName + ')' : ''} · Duration: ${durMs} ms`,
+                `Tier: ${data.tier || '-'} · Model: ${data.modelName || '-'}${data.domainCode ? ' · Domain: ' + data.domainCode : ''}`,
                 data.traceId ? `Trace ID: ${data.traceId}` : null,
-                `Session ID: ${data.sessionId || '-'}`,
+                `Session ID: ${data.sessionId || '-'}${data.userId ? ' · User: ' + data.userId : ''}`,
                 `Question: ${data.question || '-'}`,
+                (data.rowCount !== null && data.rowCount !== undefined) || data.explainCost !== null && data.explainCost !== undefined
+                    ? `Rows: ${data.rowCount ?? '-'} · EXPLAIN Cost: ${data.explainCost ?? '-'} · Plan Rows: ${data.explainPlanRows ?? '-'}`
+                    : null,
+                data.failureStage ? `Failure Stage: ${data.failureStage}` : null,
                 data.hitlApproved !== null && data.hitlApproved !== undefined ? `HITL Approved: ${data.hitlApproved}` : null
             ].filter(Boolean);
             lines.forEach(line => {
@@ -3310,6 +3352,20 @@
 
             if (data.error) {
                 el.drawerBody.appendChild(createNotice('err', 'Error: ' + data.error));
+            }
+            if (data.dslJson) {
+                const dslDetails = document.createElement('details');
+                const dslSum = document.createElement('summary');
+                dslSum.textContent = 'Semantic Query DSL';
+                const dslPre = document.createElement('pre');
+                dslPre.className = 'json-box';
+                try {
+                    dslPre.textContent = JSON.stringify(JSON.parse(data.dslJson), null, 2);
+                } catch (_) {
+                    dslPre.textContent = data.dslJson;
+                }
+                dslDetails.append(dslSum, dslPre);
+                el.drawerBody.appendChild(dslDetails);
             }
             if (data.sql) {
                 const st = document.createElement('div');

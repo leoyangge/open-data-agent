@@ -4,9 +4,17 @@ All notable changes to **Open Data Agent** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
-## [0.6.0] - 2026-12-21
+## [0.6.0] - 2026-12-25
 
 ### Added
+- **PostgreSQL Persistent Execution Trace (`data_agent.trace_execution_log`)**:
+  - Added `docker/initdb/04_schema_trace.sql` and idempotent Section 4 in `docker/migrations/v0.6.0_upgrade.sql` with single-column indexes for durable Chat (`CHAT_FAST_PATH` / `CHAT_REACT`) and `MCP` trace logging.
+  - Added `TraceExecutionLog`, `TraceExecutionLogMapper` (+ explicit PG XML SQL), `TracePersistenceService` (async non-blocking upsert + scheduled retention cleanup), and DB fallback/merge/filtering in `HostTraceRecorder` + `GET /api/v1/traces?channel=&status=&domain=&limit=`, plus channel filter pills and DSL preview in the Web UI Trace drawer.
+- **Spec-Compliant Dual-Mode MCP Server & Zero-LLM Mode**:
+  - Upgraded `McpServerController` and `McpServerService` (`data-agent.mcp.*`) to Streamable HTTP (`2025-03-26` / `2025-06-18` / `2024-11-05`, `Accept: application/json, text/event-stream`, HTTP `202 Accepted` notifications) plus legacy HTTP+SSE compatibility (`GET /mcp/sse` + `POST /mcp/messages`).
+  - Added Dual-Mode tool exposure (`auto` | `managed` | `semantic` | `full`): cleanly exposes 4 orthogonal read-only tools in `managed` mode (`query_business_data`, `analyze_root_cause`, `list_metrics`, `list_metadata`) and 4 orthogonal 0-LLM tools in `semantic` mode (`search_semantic_context`, `execute_semantic_dsl`, `list_metrics`, `analyze_root_cause`), plus MCP read-only Resources (`oda://dsl-schema`, `oda://metrics`), `dryRun` previews, MCP cost guardrails, structured evidence chains (`compiledSql`, `metricDefinitions`, `explainCost`, `traceId`), and unified MCP trace persistence.
+  - Enabled Zero-LLM graceful startup in `ModelConfig` & `DataAgentModelRouter.isLlmConfigured()` so Open Data Agent boots cleanly without `LLM_API_KEY` in `semantic` MCP mode.
+  - Added open-source guides: `docs/mcp-guide.md` and `docs/quickstart-your-db.md`, plus Caffeine L1 caching across metadata, retriever, and in-memory stores.
 - **Zero-Redis & Zero-Embedding Minimal Open-Source Stack**:
   - Added `ManagedAgentStateStore`, `InMemoryAgentStateStore`, and `InMemorySessionSnapshotStore` (`data-agent.memory.store=memory` by default), enabling full multi-turn conversations, 3-turn semantic snapshot stacks, and healthy `/actuator/health` with **PostgreSQL + 1 LLM API key only** (Redis remains opt-in via `--profile redis` and `DATA_AGENT_MEMORY_STORE=redis` for multi-node deployments).
   - Added `embedding.enabled=auto|true|false` auto-detection and OpenAI-compatible `embedBatch` in `EmbeddingClient`, plus non-blocking virtual-thread startup seeding in `DslEmbeddingSeedService` (zero startup stall and zero error spam when no embedding key is configured).

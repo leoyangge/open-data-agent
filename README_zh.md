@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-**Open Data Agent** 是一个开源、**100% PostgreSQL 原生**的**智能制造语义化 NL2DSL2SQL 数据查询与分析 Agent**，基于 **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL 16 (pgvector)** 构建。支持**最小依赖极简启动（仅需 1 个 PostgreSQL + 1 个 LLM API Key，无 Redis、无 Embedding 即可 100% 全功能运行）**，并可按需开启 Redis 集群同步与 pgvector HNSW 混合语义检索。
+**Open Data Agent** 是一个开源、**100% PostgreSQL 原生**的**智能制造语义化 NL2DSL2SQL 数据查询与分析 Agent & 双模式 MCP Server**，基于 **Spring Boot 3.5 + Java 21 + AgentScope 2.0 + PostgreSQL 16 (pgvector)** 构建。支持**最小依赖极简启动（仅需 1 个 PostgreSQL + 1 个 LLM API Key；在零 LLM 语义 MCP 模式下甚至只需 1 个 PostgreSQL，无 Redis、无 Embedding 开箱即用）**，并可按需开启 Redis 集群同步与 pgvector HNSW 混合语义检索。
 
 不同于直接让大语言模型拼接 SQL 字符串、容易产生表名/字段名幻觉的脆弱“原始 Text-to-SQL”提示词方案，Open Data Agent 强制通过**确定性语义层**执行查询：
 
@@ -10,7 +10,20 @@
 
 ---
 
-## 系统架构
+## 实机交互演示（Web Studio）
+
+![Open Data Agent 实机演示](docs/assets/demo-studio-walkthrough.gif)
+*零构建浅/深双主题 Studio：实时 `[STEP_PROGRESS]` 执行进度流、离线 SVG 图表与指标口径透明卡片、流式业务结论解读、以及统一落库的 Chat/MCP 执行轨迹抽屉。*
+
+---
+
+## 系统架构与安全闭环
+
+![确定性 NL2DSL2SQL 安全闭环讲解](docs/assets/architecture-nl2dsl2sql.gif)
+*分步展示 LLM-to-SQL 硬边界、BFS 最短路径 JOIN 与 1:N 防扇出、JSqlParser AST 白名单、PG EXPLAIN 预检与 `trace_execution_log` 持久化落表。*
+
+<details>
+<summary>展开完整系统拓扑图（Mermaid）</summary>
 
 ```mermaid
 flowchart TB
@@ -28,9 +41,11 @@ flowchart TB
     Safety --> Executor["隔离只读业务 PostgreSQL 数据源路由器（EXPLAIN + SELECT）"]
 
     Host <--> Store["短期会话存储（默认零 Redis 进程内内存 | 可选 Redis + 跨节点 Pub/Sub）"]
-    Host --> PG["PostgreSQL 16 + pgvector HNSW（data_agent: 12 张 dsl_* + 3 张 memory_*）"]
+    Host --> PG["PostgreSQL 16 + pgvector HNSW（data_agent: 12 张 dsl_* + 3 张 memory_* + trace_execution_log）"]
     Executor --> BizDB["只读业务 PostgreSQL 库（demo_factory 智能制造 6 表 MES/QMS/EAM / 多 PG 路由）"]
 ```
+
+</details>
 
 ---
 
@@ -65,11 +80,11 @@ docker compose up -d
 ```
 
 该步骤会自动初始化：
-- `data_agent` schema（**核心必需**）：**12 张语义元数据表**（8 张向量表均已内置 pgvector HNSW 余弦索引）+ **3 张长期记忆表**（`memory_*`）
+- `data_agent` schema（**核心必需**）：**12 张语义元数据表**（8 张向量表均已内置 pgvector HNSW 余弦索引）+ **3 张长期记忆表**（`memory_*`）+ **1 张执行追踪审计表**（`trace_execution_log`，统一记录 Chat 与 MCP 链路、DSL、SQL、成本与行数）
 - `demo_factory` schema（**可选样板间数据集**）：**智能制造 MES/QMS/EAM 6 表参考数据集**（`workshops`、`production_lines`、`equipments`、14 个月动态 `work_orders` + 设备停机故障事件 `downtime_events` + 质量不良原因 `defect_records`），内置 17 个制造核心 KPI（**OEE、时间开动率、性能开动率、计划达成率、良品率、不良率、设备停机时长、MTTR、不良原因柏拉图**）
 - `data_agent_reader` 角色：严格的只读 PostgreSQL 用户，仅对 `demo_factory` 拥有 `SELECT` 权限（对 `data_agent.*` 零权限）
 
-> **不用 Docker、直接连本地或远端原生 PostgreSQL 16（含 `pgvector`）？** 新建数据库 `open_data_agent` 后依次执行 `docker/initdb/01_schema_metadata.sql` 与 `02_schema_memory.sql`；想先体验 6 表智能制造样板间再执行 `03_demo_manufacturing.sql`（若直接对接你自己的 PG 业务库，跳过 `03` 即可）。
+> **不用 Docker、直接连本地或远端原生 PostgreSQL 16（含 `pgvector`）？** 新建数据库 `open_data_agent` 后依次执行 `docker/initdb/01_schema_metadata.sql`、`02_schema_memory.sql` 与 `04_schema_trace.sql`；想先体验 6 表智能制造样板间再执行 `03_demo_manufacturing.sql`（若直接对接你自己的 PG 业务库，跳过 `03` 即可，详见 [《10 分钟接入你自己的 PostgreSQL 业务库》](docs/quickstart-your-db.md)）。
 
 2. **配置 LLM API Key**（Embedding 默认 `auto` 静默关闭，零报错零阻塞）：
 
@@ -142,13 +157,19 @@ docker compose --profile full up -d --build
 
 ---
 
-## 标准 MCP Server（`POST /mcp`）
+## 标准双模式 MCP Server（`POST /mcp` & 兼容 SSE `GET /mcp/sse`）
 
-Open Data Agent 内置 JSON-RPC 2.0 **Model Context Protocol (MCP)** 服务端点 `POST /mcp`（支持 `initialize`、`ping`、`tools/list`、`tools/call`），对外暴露 4 个只读安全工具，便于 Claude Desktop / Cursor / 企业 Agent 平台直接接入：
-- `query_business_data`：走完整 `SemanticQueryPipeline` 确定性编译与只读执行（严格施加 RLS 与 AST 安全校验）
-- `analyze_root_cause`：多维确定性异常归因分析
-- `list_metrics`：查询已治理指标口径清单
-- `list_metadata`：查询业务实体、维度与命名过滤规则
+![双模式 MCP Server 工作原理讲解](docs/assets/mcp-dual-mode.gif)
+*`data-agent.mcp.mode=auto` 按需精准暴露 4 个正交只读工具：有 `LLM_API_KEY` 走 `managed` 托管模式（适合企业 Dify / IM 机器人）；无 `LLM_API_KEY` 自动切 `semantic` 零 LLM 语义层模式（适合 Cursor / Claude Code / Cherry Studio）。*
+
+Open Data Agent 内置遵循规范的 JSON-RPC 2.0 **Model Context Protocol (MCP)** 服务端，同时支持 **Streamable HTTP (`2025-03-26` / `2025-06-18` / `2024-11-05`)** 与 **Legacy HTTP+SSE（`GET /mcp/sse` + `POST /mcp/messages`）**、只读 **MCP Resources**（`oda://dsl-schema`、`oda://metrics`）、`dryRun` 仅编译预演、结构化证据链输出（`compiledSql`、`metricDefinitions`、`explainCost`、`traceId`）以及 **PG 持久化 Trace 落表**（`data_agent.trace_execution_log`）。
+
+为避免大模型面对过多重叠工具产生选错问题，`data-agent.mcp.mode`（默认 `auto`）在任意单模式下仅精准暴露 **4 个正交只读工具**（严禁原始 SQL）：
+- **`managed` 托管模式**（配置 `LLM_API_KEY` 时自动启用，适合公司内部 Dify / IM 机器人 / 业务 Agent）：`query_business_data`、`analyze_root_cause`、`list_metrics`、`list_metadata`
+- **`semantic` 零 LLM 语义层模式**（未配 `LLM_API_KEY` 时自动启用，适合 Cursor / Claude Code / Claude Desktop / Cherry Studio 强宿主）：`search_semantic_context`、`execute_semantic_dsl`、`list_metrics`、`analyze_root_cause` — **不填任何 LLM API Key 即可启动接入！**
+- **`full` 全量模式**（按需显式开启）：暴露全部 6 个只读工具。
+
+完整接入配置（Cursor / Claude Code / Claude Desktop / Cherry Studio / Dify / `curl` 冒烟）与 Trace 审计查询见 [docs/mcp-guide.md](docs/mcp-guide.md)；接入自有业务库步骤见 [docs/quickstart-your-db.md](docs/quickstart-your-db.md)。
 
 ---
 
@@ -158,9 +179,10 @@ Open Data Agent 内置 JSON-RPC 2.0 **Model Context Protocol (MCP)** 服务端�
 |---|---|---|
 | `/api/v1/chat` | `POST` / `GET` (SSE) | 流式查询，实时推送 `[STEP_PROGRESS]` 步骤进度、`[QUERY_RESULT_JSON]` 卡片、HITL 审批与流式业务解读 |
 | `/api/v1/chat/confirm` | `POST` (JSON) | 批准或拒绝待确认的 HITL SQL 执行（支持多节点 Redis Pub/Sub 协同） |
-| `/mcp` | `POST` (JSON-RPC 2.0) | 标准 MCP Server（`initialize` / `ping` / `tools/list` / `tools/call`） |
-| `/api/v1/traces` | `GET` (JSON) | 获取最近的执行链路列表（按 `traceId` 独立保留每轮记录） |
-| `/api/v1/traces/{id}` | `GET` (JSON) | 按 `traceId` 精确查询或按 `sessionId` 查询最新执行链路 |
+| `/mcp` | `POST` (Streamable HTTP) | 标准双模式 MCP Server（`2025-03-26`：`initialize` / `ping` / `tools/*` / `resources/*` / `202` 通知） |
+| `/mcp/sse` & `/mcp/messages` | `GET` (SSE) / `POST` | 兼容 Legacy HTTP+SSE 传输协议（适配旧版 Dify / LangChain / Cherry Studio 客户端） |
+| `/api/v1/traces` | `GET` (JSON) | 获取统一执行链路列表（内存 + PG `trace_execution_log` 合并，支持 `?channel=&status=&domain=&limit=`） |
+| `/api/v1/traces/{id}` | `GET` (JSON) | 按 `traceId` 精确查询或按 `sessionId` 查询最新链路（支持重启/淘汰后从 PG 自动回查） |
 | `/api/v1/memory/session/{sessionId}` | `GET` / `DELETE` | 查看或重置短期会话状态（默认进程内内存 / 可选 Redis）、3 轮快照栈、PG 对话轮次及摘要 |
 | `/api/v1/memory/user/{userId}` | `GET` / `DELETE` | 查看或重置用户长期画像与历史会话摘要 |
 | `/api/v1/metadata/overview` | `GET` (JSON) | 查看已加载语义元数据概览及动态推荐问句（支持 `?domain=`） |
@@ -204,11 +226,12 @@ mvn -B test -Dtest=PostgresIntegrationTest
 - **v0.3.0**：确定性相对时间 `timeRange` + CTE/窗口函数同环比与占比（`MOM`/`YOY`/`SHARE`）、`information_schema` 自动冷启动建模、PG `EXPLAIN` 智能 HITL + 模糊问数主动澄清、结构化 SSE 卡片与离线 SVG 图表、`analyze_root_cause` 多维归因。
 - **v0.4.0**：确定性服务端编译管线（`SemanticQueryPipeline` + 不可变 `CompiledQueryPlan`）、JSqlParser AST 只读白名单（`SqlSafetyValidator`）与 `ArchitectureGuardsTest` 守卫、日历间隔自关联同环比与首期预扩、精确一阶归因分解（`polarity` + 自身/结构变化）与混合 RRF 检索。
 - **v0.5.0**：100% PG 原生语义引擎升级（YAML 语义建模、标准 MCP Server、`OR` 条件组 / `windowRank` / `offset` / `GENERATE_SERIES` 补零 / 跨事实表 `drillAcross`、`header/signed/jwt` 身份验签、Redis Pub/Sub、pgvector HNSW 索引、6 标签 UI 与 Testcontainers 集成测试）。
-- **v0.6.0（当前版本 — 第一阶段智能制造开源收口版）**：
-  - **极简零门槛开箱（仅需 PG + 1 个 LLM Key）**：新增零 Redis 进程内短期状态/3 轮快照存储（`InMemoryAgentStateStore` / `InMemorySessionSnapshotStore`）、零 Embedding 自动静默关闭 + 异步批量向量初始化、`/actuator/health` 无 Redis 恒绿，并默认 `spring.profiles.default=local` 支持 IDE 零参直启；
-  - **智能制造 MES/QMS/EAM 标杆套件**：升级为 6 表参考模型（新增 `downtime_events` 设备停机事件与 `defect_records` 质量不良原因），内置 17 个制造核心 KPI（OEE、时间开动率、性能开动率、计划达成率、不良率、设备停机、MTTR、不良柏拉图）及小时级 `HOUR` / `LAST_24_HOURS` 分析能力；
-  - **极简双主题 UI 与实时流式体验**：重构零构建单文件 Web UI（珍珠白/曜石深色双主题、居中 Welcome Hero、极简顶栏 + 7 标签工作台抽屉），新增 `[STEP_PROGRESS]` 实时步骤进度流、Fast-Path 默认流式业务解读（含异常回退确定性总结）以及 Golden Case 自动默认描述与审计字段初始化；
-  - **PG-Only 安全锁死与工程清理**：移除遗留 `agentscope-a2a-spring-boot-starter` 与冗余方言死代码、代码级强制业务库 `readOnly=true` 与 PG 驱动、对齐 `SqlSafetyValidator` 与 PG 聚合/百分位函数白名单、修复并发 Trace/HITL 边界问题、下沉 `McpServerService`、清零全部遗留 `LambdaQueryWrapper`，并新增真实 LLM 端到端智能制造评测套件。
+- **v0.6.0（当前版本 — 第一阶段智能制造开源收口、Trace 落表与双模式 MCP 版）**：
+  - **极简零门槛开箱（PG + 1 个 LLM Key；零 LLM MCP 模式仅需 PG）**：新增零 Redis 进程内短期状态/3 轮快照存储（`InMemoryAgentStateStore` / `InMemorySessionSnapshotStore`）、零 Embedding 自动静默关闭 + 异步批量向量初始化、Caffeine L1 缓存、`/actuator/health` 无 Redis 恒绿，并默认 `spring.profiles.default=local` 支持 IDE 零参直启；
+  - **PG 持久化 Trace 落表（统一覆盖 Chat 与 MCP）**：新增 `data_agent.trace_execution_log` 表与幂等迁移、`TracePersistenceService` 异步落库与定期清理、`HostTraceRecorder` 内存+PG 合并回查及按渠道（`CHAT_FAST_PATH` / `CHAT_REACT` / `MCP`）筛选，前端 Trace 抽屉同步支持渠道过滤与 DSL 展示；
+  - **标准双模式开源 MCP Server**：升级支持 Streamable HTTP (`2025-03-26` / `2025-06-18` / `2024-11-05`) 与 Legacy HTTP+SSE（`/mcp/sse` + `/mcp/messages`），支持 `auto` / `managed`（4 工具托管）/ `semantic`（4 工具**零 LLM Key** 纯语义编译：`search_semantic_context` + `execute_semantic_dsl`）/ `full`（6 工具）、`dryRun` 预演、MCP 独立成本护栏、结构化证据链与只读 MCP Resources（`oda://dsl-schema`、`oda://metrics`）；
+  - **智能制造 MES/QMS/EAM 标杆套件**：升级为 6 表参考模型（新增 `downtime_events` 与 `defect_records`），内置 17 个制造核心 KPI（OEE、时间开动率、性能开动率、计划达成率、不良率、设备停机、MTTR、不良柏拉图）及小时级 `HOUR` / `LAST_24_HOURS` 分析能力；
+  - **极简双主题 UI、开源文档与安全清理**：零构建单文件双主题 UI + 实时 `[STEP_PROGRESS]` + Fast-Path 流式解读 + 指标数据查看，新增 [docs/mcp-guide.md](docs/mcp-guide.md) 与 [docs/quickstart-your-db.md](docs/quickstart-your-db.md)，移除遗留 A2A 代码、锁死 PG-Only 只读与 AST 聚合白名单并清零 `LambdaQueryWrapper`。
 
 ## 参与贡献与安全反馈
 

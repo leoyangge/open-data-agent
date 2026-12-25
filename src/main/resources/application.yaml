@@ -59,6 +59,18 @@ data-agent:
     max-records: 200
     ttl-ms: 3600000
     flush-every-line: ${DATA_AGENT_TRACE_FLUSH_EVERY_LINE:true}
+    db-enabled: ${DATA_AGENT_TRACE_DB_ENABLED:true}
+    db-retention-days: ${DATA_AGENT_TRACE_DB_RETENTION_DAYS:30}
+    db-list-limit: ${DATA_AGENT_TRACE_DB_LIST_LIMIT:100}
+    cleanup-fixed-delay-ms: ${DATA_AGENT_TRACE_CLEANUP_MS:86400000}
+  mcp:
+    enabled: ${DATA_AGENT_MCP_ENABLED:true}
+    # Dual-Mode MCP exposure: auto (managed with LLM key, semantic 0-LLM without) | managed | semantic | full
+    mode: ${DATA_AGENT_MCP_MODE:auto}
+    sse-enabled: ${DATA_AGENT_MCP_SSE_ENABLED:true}
+    max-auto-cost: ${DATA_AGENT_MCP_MAX_AUTO_COST:50000.0}
+    max-auto-plan-rows: ${DATA_AGENT_MCP_MAX_AUTO_PLAN_ROWS:500000}
+    default-max-rows: ${DATA_AGENT_MCP_DEFAULT_MAX_ROWS:100}
   confirm:
     enabled: ${DATA_AGENT_CONFIRM_ENABLED:true}
     mode: ${DATA_AGENT_CONFIRM_MODE:smart}

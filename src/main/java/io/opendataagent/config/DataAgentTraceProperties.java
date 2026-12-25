@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 /**
- * Open Data Agent observability trace configuration (JSONL file + in-memory ring store).
+ * Open Data Agent observability trace configuration (JSONL file + in-memory ring store + PostgreSQL persistence).
  */
 @Data
 @Component
@@ -20,4 +20,8 @@ public class DataAgentTraceProperties {
     private int maxRecords = 200;
     private long ttlMs = 3_600_000L;
     private boolean flushEveryLine = true;
+    private boolean dbEnabled = true;
+    private int dbRetentionDays = 30;
+    private int dbListLimit = 100;
+    private long cleanupFixedDelayMs = 86_400_000L;
 }

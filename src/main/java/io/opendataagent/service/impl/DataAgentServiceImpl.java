@@ -157,6 +157,12 @@ public class DataAgentServiceImpl implements IDataAgentService {
         }
 
         String trimmed = question.trim();
+        DataAgentModelRouter.ModelRoute route = modelRouter.route(trimmed);
+        OpenAIChatModel model = route != null ? route.model() : null;
+        if (model == null && !modelRouter.isLlmConfigured()) {
+            return Flux.just("错误: LLM_API_KEY 未配置，当前处于零 LLM 语义模式（MCP semantic 模式与元数据接口可直接使用；配置 LLM_API_KEY 后即可开启自然语言对话）。");
+        }
+
         String sid = (sessionId == null || sessionId.isBlank())
                 ? UUID.randomUUID().toString()
                 : sessionId.trim();
@@ -164,22 +170,25 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 ? userId.trim()
                 : "user_" + (sid.length() > 8 ? sid.substring(0, 8) : sid);
 
+        boolean directFastPath = isEligibleForDirectSqlFastPath(trimmed);
+        String initialChannel = directFastPath
+                ? HostTraceRecord.CHANNEL_CHAT_FAST_PATH
+                : HostTraceRecord.CHANNEL_CHAT_REACT;
+
         DataAgentChatContext hostCtx = new DataAgentChatContext(sid, uid, domainCode, userContext);
-        String traceId = traceRecorder.start(sid, trimmed);
+        String traceId = traceRecorder.start(sid, uid, initialChannel, null, domainCode, trimmed);
         String traceKey = traceId != null ? traceId : sid;
         hostCtx.setTraceId(traceKey);
 
-        DataAgentModelRouter.ModelRoute route = modelRouter.route(trimmed);
-        OpenAIChatModel model = route.model();
+        String routeTier = route != null ? route.tier() : "default";
         String modelName = model != null ? model.getModelName() : "default";
-        traceRecorder.recordModel(traceKey, route.tier(), modelName);
+        traceRecorder.recordModel(traceKey, routeTier, modelName);
 
         Flux<String> head = Flux.just(
                 "sessionId: " + sid + "\n",
-                "tier: " + route.tier() + "\n",
+                "tier: " + routeTier + "\n",
                 "model: " + modelName + "\n");
 
-        boolean directFastPath = isEligibleForDirectSqlFastPath(trimmed);
         AtomicBoolean fellBackToHost = new AtomicBoolean(false);
         Flux<String> workFlux = directFastPath
                 ? buildDirectSqlFastPathFlux(sid, traceKey, uid, trimmed, domainCode, route, model, hostCtx, fellBackToHost)
@@ -300,6 +309,7 @@ public class DataAgentServiceImpl implements IDataAgentService {
                 .flatMapMany(res -> {
                     if (res.status() == SqlHitlRunner.RunStatus.NON_BUSINESS) {
                         fellBackToHost.set(true);
+                        traceRecorder.channel(traceKey, HostTraceRecord.CHANNEL_CHAT_REACT);
                         return buildHostAgentFlux(sid, traceKey, uid, trimmed, domainCode, route, model, hostCtx);
                     }
                     if (res.status() == SqlHitlRunner.RunStatus.SUCCESS
@@ -473,6 +483,11 @@ public class DataAgentServiceImpl implements IDataAgentService {
     @Override
     public List<HostTraceRecord> listTraces() {
         return traceRecorder.listRecent();
+    }
+
+    @Override
+    public List<HostTraceRecord> listTraces(String channel, String status, String domainCode, int limit) {
+        return traceRecorder.listRecent(channel, status, domainCode, limit);
     }
 
     @Override

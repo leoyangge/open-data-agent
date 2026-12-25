@@ -3,6 +3,7 @@ package io.opendataagent.agent;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.spring.boot.openai.OpenAIProperties;
 import io.opendataagent.config.DataAgentModelProperties;
+import io.opendataagent.config.ModelConfig;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
@@ -40,6 +41,33 @@ public class DataAgentModelRouter {
         this.classifier = classifier;
         this.defaultOpenAIProperties = defaultOpenAIProperties;
         this.defaultModel = defaultModel;
+    }
+
+    /**
+     * Checks whether at least one usable LLM connection (default or tiered) is configured.
+     * Returns {@code true} when {@code defaultOpenAIProperties} is {@code null} (e.g. unit tests with mock models).
+     */
+    public boolean isLlmConfigured() {
+        if (defaultOpenAIProperties == null) {
+            return true;
+        }
+        if (ModelConfig.isLlmKeyConfigured(
+                defaultOpenAIProperties.getApiKey(), defaultOpenAIProperties.getBaseUrl())) {
+            return true;
+        }
+        if (properties != null && properties.getTiers() != null) {
+            for (DataAgentModelProperties.ModelSpec spec : properties.getTiers().values()) {
+                if (spec == null) {
+                    continue;
+                }
+                String key = resolveApiKey(spec);
+                String url = resolveBaseUrl(spec);
+                if (ModelConfig.isLlmKeyConfigured(key, url)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -83,6 +111,9 @@ public class DataAgentModelRouter {
      * @return 模型
      */
     public OpenAIChatModel resolveTier(String tier) {
+        if (!isLlmConfigured()) {
+            return null;
+        }
         if (tier == null || tier.isBlank()) {
             return defaultModel;
         }
@@ -128,14 +159,14 @@ public class DataAgentModelRouter {
         if (spec.getApiKey() != null && !spec.getApiKey().isBlank()) {
             return spec.getApiKey();
         }
-        return defaultOpenAIProperties.getApiKey();
+        return defaultOpenAIProperties != null ? defaultOpenAIProperties.getApiKey() : null;
     }
 
     private String resolveBaseUrl(DataAgentModelProperties.ModelSpec spec) {
         if (spec.getBaseUrl() != null && !spec.getBaseUrl().isBlank()) {
             return spec.getBaseUrl();
         }
-        return defaultOpenAIProperties.getBaseUrl();
+        return defaultOpenAIProperties != null ? defaultOpenAIProperties.getBaseUrl() : null;
     }
 
     private String abbreviate(String text) {

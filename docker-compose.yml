@@ -53,7 +53,7 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       # Isolated Read-Only Business DB (PostgreSQL-only; defaults to demo_factory MES/QMS/EAM dataset)
       DSL_DIALECT: postgresql
-      BIZ_DB_URL: ${DOCKER_BIZ_DB_URL:-jdbc:postgresql://postgres:5432/open_data_agent?options=-c%20search_path%3Ddemo_factory%2Cpublic}
+      BIZ_DB_URL: ${DOCKER_BIZ_DB_URL:-jdbc:postgresql://postgres:5432/${POSTGRES_DB:-open_data_agent}?options=-c%20search_path%3Ddemo_factory%2Cpublic}
       BIZ_DB_USERNAME: ${BIZ_DB_USERNAME:-data_agent_reader}
       BIZ_DB_PASSWORD: ${BIZ_DB_PASSWORD:-data_agent_reader}
       # Short-Term Memory & Cluster Sync (standalone in-memory by default; switch to redis for multi-node)
@@ -81,6 +81,14 @@ services:
       DATA_AGENT_USER_CONTEXT_SECRET: ${DATA_AGENT_USER_CONTEXT_SECRET:-}
       DATA_AGENT_CONFIRM_ENABLED: ${DATA_AGENT_CONFIRM_ENABLED:-true}
       DATA_AGENT_CONFIRM_MODE: ${DATA_AGENT_CONFIRM_MODE:-smart}
+      # Persistent Execution Trace (PostgreSQL)
+      DATA_AGENT_TRACE_DB_ENABLED: ${DATA_AGENT_TRACE_DB_ENABLED:-true}
+      DATA_AGENT_TRACE_DB_RETENTION_DAYS: ${DATA_AGENT_TRACE_DB_RETENTION_DAYS:-30}
+      # Dual-Mode MCP Server (auto | managed | semantic | full)
+      DATA_AGENT_MCP_MODE: ${DATA_AGENT_MCP_MODE:-auto}
+      DATA_AGENT_MCP_SSE_ENABLED: ${DATA_AGENT_MCP_SSE_ENABLED:-true}
+      DATA_AGENT_MCP_MAX_AUTO_COST: ${DATA_AGENT_MCP_MAX_AUTO_COST:-50000}
+      DATA_AGENT_MCP_MAX_AUTO_PLAN_ROWS: ${DATA_AGENT_MCP_MAX_AUTO_PLAN_ROWS:-500000}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
       interval: 15s

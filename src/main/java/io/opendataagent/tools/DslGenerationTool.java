@@ -96,6 +96,10 @@ public class DslGenerationTool {
                                                  IntentResult.IntentType intent,
                                                  String candidateText,
                                                  List<AttemptFeedback> previousAttempts) {
+        if (modelRouter != null && !modelRouter.isLlmConfigured()) {
+            throw new IllegalArgumentException(
+                    "LLM_API_KEY 未配置，当前处于零 LLM 模式；请配置 LLM_API_KEY 或通过 MCP 使用 search_semantic_context + execute_semantic_dsl 工具");
+        }
         int attemptNum = (previousAttempts == null ? 0 : previousAttempts.size()) + 1;
         log.info("━━━ [Pipeline] DslGenerationTool 启动 (attempt={}) ━━━", attemptNum);
         String userPrompt = buildUserPrompt(question, intent, candidateText, previousAttempts);

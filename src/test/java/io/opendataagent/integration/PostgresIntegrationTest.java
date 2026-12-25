@@ -63,6 +63,7 @@ class PostgresIntegrationTest {
                 PROJECT_ROOT.resolve("docker/initdb/01_schema_metadata.sql"),
                 PROJECT_ROOT.resolve("docker/initdb/02_schema_memory.sql"),
                 PROJECT_ROOT.resolve("docker/initdb/03_demo_manufacturing.sql"),
+                PROJECT_ROOT.resolve("docker/initdb/04_schema_trace.sql"),
                 PROJECT_ROOT.resolve("docker/migrations/v0.4.0_upgrade.sql"),
                 PROJECT_ROOT.resolve("docker/migrations/v0.5.0_upgrade.sql"),
                 PROJECT_ROOT.resolve("docker/migrations/v0.6.0_upgrade.sql"),
@@ -281,6 +282,70 @@ class PostgresIntegrationTest {
                 }
                 assertTrue(matchedYoYRows >= 1,
                         "Expected at least 1 recent month to have non-null prior-year YoY comparison data");
+            }
+        }
+    }
+
+    @Test
+    void persistentTraceExecutionLogTableAndIndexesWorkEndToEnd() throws Exception {
+        try (Connection conn = openAdminConnection();
+             Statement stmt = conn.createStatement()) {
+            Set<String> traceIndexes = new HashSet<>();
+            try (ResultSet rs = stmt.executeQuery("""
+                    SELECT indexname
+                    FROM pg_indexes
+                    WHERE schemaname = 'data_agent'
+                      AND tablename = 'trace_execution_log'
+                    """)) {
+                while (rs.next()) {
+                    traceIndexes.add(rs.getString("indexname"));
+                }
+            }
+            for (String expectedIdx : List.of(
+                    "ix_trace_execution_log_session_id",
+                    "ix_trace_execution_log_channel",
+                    "ix_trace_execution_log_status",
+                    "ix_trace_execution_log_start_time_ms",
+                    "ix_trace_execution_log_created_at",
+                    "ix_trace_execution_log_domain_code")) {
+                assertTrue(traceIndexes.contains(expectedIdx),
+                        "Missing trace index: " + expectedIdx + ", found: " + traceIndexes);
+            }
+
+            // Upsert an MCP trace and verify read-back + idempotent update
+            String upsertSql = """
+                    INSERT INTO data_agent.trace_execution_log (
+                        trace_id, session_id, user_id, channel, tool_name, domain_code,
+                        question, status, compiled_sql, row_count, start_time_ms, end_time_ms, duration_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (trace_id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        row_count = EXCLUDED.row_count,
+                        duration_ms = EXCLUDED.duration_ms
+                    """;
+            try (PreparedStatement ps = conn.prepareStatement(upsertSql)) {
+                ps.setString(1, "it-trace-001");
+                ps.setString(2, "mcp-query_business_data");
+                ps.setString(3, "it-user");
+                ps.setString(4, "MCP");
+                ps.setString(5, "query_business_data");
+                ps.setString(6, "manufacturing");
+                ps.setString(7, "按车间对比OEE");
+                ps.setString(8, "COMPLETED");
+                ps.setString(9, "SELECT workshop_name, oee FROM work_orders");
+                ps.setInt(10, 3);
+                ps.setLong(11, 1700000000000L);
+                ps.setLong(12, 1700000000250L);
+                ps.setLong(13, 250L);
+                assertEquals(1, ps.executeUpdate());
+            }
+            try (ResultSet rs = stmt.executeQuery(
+                    "SELECT channel, tool_name, row_count, status FROM data_agent.trace_execution_log WHERE trace_id = 'it-trace-001'")) {
+                assertTrue(rs.next());
+                assertEquals("MCP", rs.getString("channel"));
+                assertEquals("query_business_data", rs.getString("tool_name"));
+                assertEquals(3, rs.getInt("row_count"));
+                assertEquals("COMPLETED", rs.getString("status"));
             }
         }
     }

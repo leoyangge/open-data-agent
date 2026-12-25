@@ -29,5 +29,9 @@ public interface IDataAgentService {
 
     List<HostTraceRecord> listTraces();
 
+    default List<HostTraceRecord> listTraces(String channel, String status, String domainCode, int limit) {
+        return listTraces();
+    }
+
     HostTraceRecord getTrace(String sessionId);
 }

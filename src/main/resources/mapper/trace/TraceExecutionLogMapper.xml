@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.opendataagent.mapper.trace.TraceExecutionLogMapper">
+
+    <sql id="Base_Column_List">
+        id, trace_id, session_id, user_id, channel, tool_name, domain_code,
+        question, intent, tier, model_name, status,
+        dsl_json, compiled_sql, explain_cost, explain_plan_rows, row_count,
+        hitl_approved, failure_stage, error_message,
+        steps_json, tool_calls_json, llm_calls_json,
+        start_time_ms, end_time_ms, duration_ms, created_at
+    </sql>
+
+    <insert id="upsertTrace" parameterType="io.opendataagent.model.entity.trace.TraceExecutionLog">
+        INSERT INTO trace_execution_log (
+            trace_id, session_id, user_id, channel, tool_name, domain_code,
+            question, intent, tier, model_name, status,
+            dsl_json, compiled_sql, explain_cost, explain_plan_rows, row_count,
+            hitl_approved, failure_stage, error_message,
+            steps_json, tool_calls_json, llm_calls_json,
+            start_time_ms, end_time_ms, duration_ms, created_at
+        ) VALUES (
+            #{traceId}, #{sessionId}, #{userId},
+            COALESCE(#{channel}, 'CHAT'), #{toolName}, COALESCE(#{domainCode}, 'default'),
+            #{question}, #{intent}, #{tier}, #{modelName}, COALESCE(#{status}, 'RUNNING'),
+            #{dslJson}, #{compiledSql}, #{explainCost}, #{explainPlanRows}, #{rowCount},
+            #{hitlApproved}, #{failureStage}, #{errorMessage},
+            #{stepsJson}, #{toolCallsJson}, #{llmCallsJson},
+            #{startTimeMs}, #{endTimeMs}, COALESCE(#{durationMs}, 0), now()
+        )
+        ON CONFLICT (trace_id) DO UPDATE SET
+            session_id = EXCLUDED.session_id,
+            user_id = COALESCE(EXCLUDED.user_id, trace_execution_log.user_id),
+            channel = COALESCE(EXCLUDED.channel, trace_execution_log.channel),
+            tool_name = COALESCE(EXCLUDED.tool_name, trace_execution_log.tool_name),
+            domain_code = COALESCE(EXCLUDED.domain_code, trace_execution_log.domain_code),
+            question = COALESCE(EXCLUDED.question, trace_execution_log.question),
+            intent = COALESCE(EXCLUDED.intent, trace_execution_log.intent),
+            tier = COALESCE(EXCLUDED.tier, trace_execution_log.tier),
+            model_name = COALESCE(EXCLUDED.model_name, trace_execution_log.model_name),
+            status = EXCLUDED.status,
+            dsl_json = COALESCE(EXCLUDED.dsl_json, trace_execution_log.dsl_json),
+            compiled_sql = COALESCE(EXCLUDED.compiled_sql, trace_execution_log.compiled_sql),
+            explain_cost = COALESCE(EXCLUDED.explain_cost, trace_execution_log.explain_cost),
+            explain_plan_rows = COALESCE(EXCLUDED.explain_plan_rows, trace_execution_log.explain_plan_rows),
+            row_count = COALESCE(EXCLUDED.row_count, trace_execution_log.row_count),
+            hitl_approved = COALESCE(EXCLUDED.hitl_approved, trace_execution_log.hitl_approved),
+            failure_stage = EXCLUDED.failure_stage,
+            error_message = EXCLUDED.error_message,
+            steps_json = EXCLUDED.steps_json,
+            tool_calls_json = EXCLUDED.tool_calls_json,
+            llm_calls_json = EXCLUDED.llm_calls_json,
+            start_time_ms = EXCLUDED.start_time_ms,
+            end_time_ms = EXCLUDED.end_time_ms,
+            duration_ms = EXCLUDED.duration_ms
+    </insert>
+
+    <select id="selectByTraceId" resultType="io.opendataagent.model.entity.trace.TraceExecutionLog">
+        SELECT <include refid="Base_Column_List"/>
+        FROM trace_execution_log
+        WHERE trace_id = #{traceId}
+        LIMIT 1
+    </select>
+
+    <select id="selectLatestBySessionId" resultType="io.opendataagent.model.entity.trace.TraceExecutionLog">
+        SELECT <include refid="Base_Column_List"/>
+        FROM trace_execution_log
+        WHERE session_id = #{sessionId}
+        ORDER BY start_time_ms DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectRecent" resultType="io.opendataagent.model.entity.trace.TraceExecutionLog">
+        SELECT <include refid="Base_Column_List"/>
+        FROM trace_execution_log
+        <where>
+            <if test="channel != null and channel != ''">
+                AND channel = #{channel}
+            </if>
+            <if test="status != null and status != ''">
+                AND status = #{status}
+            </if>
+            <if test="domainCode != null and domainCode != ''">
+                AND domain_code = #{domainCode}
+            </if>
+        </where>
+        ORDER BY start_time_ms DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <delete id="deleteExpiredBefore">
+        DELETE FROM trace_execution_log
+        WHERE created_at &lt; now() - (#{retentionDays} * interval '1 day')
+    </delete>
+
+</mapper>

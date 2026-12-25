@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
@@ -86,11 +87,19 @@ public class DataAgentController {
     }
 
     /**
-     * List recent execution traces (descending by start time).
+     * List recent execution traces (descending by start time), supporting optional channel/status/domain filters.
      */
     @GetMapping(value = "/traces", produces = MediaType.APPLICATION_JSON_VALUE)
-    public List<HostTraceRecord> traces() {
-        return dataAgentService.listTraces();
+    public List<HostTraceRecord> traces(
+            @RequestParam(name = "channel", required = false) String channel,
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "domain", required = false) String domain,
+            @RequestParam(name = "limit", required = false) Integer limit) {
+        if (channel == null && status == null && domain == null && limit == null) {
+            return dataAgentService.listTraces();
+        }
+        int effectiveLimit = (limit != null && limit > 0) ? Math.min(limit, 500) : 100;
+        return dataAgentService.listTraces(channel, status, domain, effectiveLimit);
     }
 
     /**
