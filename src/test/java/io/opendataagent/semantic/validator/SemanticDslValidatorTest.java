@@ -1,6 +1,7 @@
 package io.opendataagent.semantic.validator;
 
 import io.opendataagent.model.dto.dsl.IntentResult;
+import io.opendataagent.model.dto.dsl.SemanticComparison;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
@@ -504,5 +505,39 @@ class SemanticDslValidatorTest {
         var mismatchResult = validator.validate(singleMismatch, IntentResult.IntentType.METRIC_QUERY);
         assertFalse(mismatchResult.valid());
         assertTrue(mismatchResult.errors().stream().anyMatch(e -> e.contains("实体与指标不匹配")));
+    }
+
+    @Test
+    void rejectsDrillAcrossCombinedWithComparison() {
+        DslMetric orderRevenue = new DslMetric();
+        orderRevenue.setMetricCode("order_revenue");
+        orderRevenue.setEntityCode("sales_order");
+        DslMetric shipmentCost = new DslMetric();
+        shipmentCost.setMetricCode("shipment_cost");
+        shipmentCost.setEntityCode("shipment");
+        when(metaDataService.getMetricByCode("order_revenue")).thenReturn(orderRevenue);
+        when(metaDataService.getMetricByCode("shipment_cost")).thenReturn(shipmentCost);
+
+        DslDimension region = new DslDimension();
+        region.setDimensionCode("region");
+        region.setIsQueryable(true);
+        when(metaDataService.getAllDimensions()).thenReturn(List.of(region));
+
+        for (String type : List.of("MOM", "YOY", "SHARE")) {
+            SemanticComparison cmp = new SemanticComparison();
+            cmp.setType(type);
+            cmp.setTargetMetric("order_revenue");
+
+            SemanticQueryDSL dsl = new SemanticQueryDSL();
+            dsl.setMetrics(List.of("order_revenue", "shipment_cost"));
+            dsl.setDimensions(List.of("region"));
+            dsl.setComparison(cmp);
+
+            var result = validator.validate(dsl, IntentResult.IntentType.DIMENSION_ANALYSIS);
+            assertFalse(result.valid());
+            assertTrue(result.errors().stream().anyMatch(e ->
+                            e.contains("comparison=" + type) && e.contains("单事实表")),
+                    "Unexpected errors for " + type + ": " + result.errors());
+        }
     }
 }

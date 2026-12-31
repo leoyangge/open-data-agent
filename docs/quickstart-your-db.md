@@ -1,7 +1,7 @@
 # 10 分钟接入你自己的 PostgreSQL 业务库
 
 > **目标**：跳过内置 `demo_factory` 样板数据，在 10 分钟内把 Open Data Agent 安全接入你自己的 PostgreSQL 业务库，并完成“自动冷启动建模 → YAML 口径精修 → Golden Case 与飞轮迭代”的完整闭环。  
-> **相关文档**：[DSL 语义层核心表说明](./dsl-schema-reference.md) · [MCP Server 接入指南](./mcp-guide.md) · [参考语义模型 YAML](../examples/semantic-model-manufacturing.yaml)
+> **相关文档**：[AGENTS.md 一键部署协议](../AGENTS.md) · [DSL 语义层核心表说明](./dsl-schema-reference.md) · [MCP Server 接入指南](./mcp-guide.md) · [参考语义模型 YAML](../examples/semantic-model-manufacturing.yaml)
 
 ---
 
@@ -39,7 +39,7 @@ psql -h localhost -U postgres -d open_data_agent -f docker/initdb/02_schema_memo
 psql -h localhost -U postgres -d open_data_agent -f docker/initdb/04_schema_trace.sql
 ```
 
-> **提示**：如果是 Docker Compose 部署且不想加载样板间数据，可在启动前不要挂载 `03_demo_manufacturing.sql`，或将独立初始化目录挂载至 `/docker-entrypoint-initdb.d`。
+> **提示**：如果是 Docker Compose 部署且不想加载样板间数据，在 `docker-compose.yml` 中注释掉 `./docker/initdb:/docker-entrypoint-initdb.d:ro` 目录挂载，取消注释其下方仅包含 `01_schema_metadata.sql`、`02_schema_memory.sql`、`04_schema_trace.sql` 的 3 行单文件挂载即可。
 
 ### 2. 为业务库创建最小权限只读 PG 角色
 
@@ -54,7 +54,7 @@ CREATE ROLE oda_biz_reader WITH LOGIN PASSWORD 'REPLACE_WITH_STRONG_PASSWORD';
 -- 2. 允许连接目标业务库，并仅授予分析 Schema 的只读权限
 GRANT CONNECT ON DATABASE your_biz_db TO oda_biz_reader;
 GRANT USAGE ON SCHEMA analytics TO oda_biz_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO oda_biz_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO oda_biz_reader; -- 覆盖普通表、视图与物化视图
 ALTER DEFAULT PRIVILEGES IN SCHEMA analytics GRANT SELECT ON TABLES TO oda_biz_reader;
 
 -- 3. 若业务库与 data_agent 共用同一 PG 实例，显式吊销其对元数据 Schema 的全部权限
@@ -88,6 +88,8 @@ BIZ_DB_PASSWORD=REPLACE_WITH_STRONG_PASSWORD
 BIZ_DB_STATEMENT_TIMEOUT_MS=10000
 BIZ_DB_MAX_ROWS=500
 ```
+
+> 若使用 `docker compose --profile full up -d` 容器化运行，请在 `.env` 中设置 `DOCKER_BIZ_DB_URL`（访问宿主机本地 PG 时主机名使用 `host.docker.internal:5432`）以及 `BIZ_DB_USERNAME`、`BIZ_DB_PASSWORD`。
 
 ### 2. 多 PostgreSQL 业务库路由（可选：`dsl_datasource`）
 
@@ -154,7 +156,7 @@ WHERE o.is_deleted = FALSE
 
 ### 3.1 一键扫描 PostgreSQL 元数据生成草稿（Bootstrap）
 
-调用 `POST /api/v1/metadata/bootstrap`，系统会自动读取 `information_schema`、主键/外键（`pg_constraint`）以及低基数字段的枚举值分布，生成一份可审阅的 `BootstrapDraft`：
+调用 `POST /api/v1/metadata/bootstrap`，系统会自动读取 PostgreSQL 的**基表（`BASE TABLE` / 分区表）、普通视图（`VIEW`）以及物化视图（`MATERIALIZED VIEW`）**结构、主键/外键（`pg_constraint`）以及低基数字段的枚举值分布，生成一份可审阅的 `BootstrapDraft`：
 
 ```bash
 curl -sS -X POST http://localhost:8080/api/v1/metadata/bootstrap \
@@ -164,13 +166,16 @@ curl -sS -X POST http://localhost:8080/api/v1/metadata/bootstrap \
     "schemaName": "analytics",
     "domainCode": "sales",
     "includeTables": ["v_sales_orders", "dim_customers", "dim_regions"],
+    "includeViews": true,
     "sampleEnumValues": true,
     "maxEnumCardinality": 20,
     "enrichWithLlm": false
   }' > bootstrap-draft.json
 ```
 
-> 若希望由大模型自动补全中文业务名称与描述，可将 `"enrichWithLlm": true`。
+> 可选参数 `"includeViews"` 默认为 `true`（同时扫描基表、普通视图与物化视图）；若只需扫描基表，可显式设为 `false`。  
+> 若希望由大模型自动补全中文业务名称与描述，可将 `"enrichWithLlm": true`。  
+> **视图 / 物化视图提示**：PostgreSQL 视图与物化视图不会声明主键与外键约束（`pg_constraint`），因此自动建模后请在下一步导出 YAML 时重点核对 `primaryKey`、`defaultTimeColumn` 以及跨视图/维表的 `relations` 关联条件。
 
 检查 `bootstrap-draft.json` 中的 `entities`、`attributes`、`relations`、`dimensions`、`metrics` 与 `warnings` 确认无误后，一键幂等入库并触发向量重建（如有 Embedding）：
 

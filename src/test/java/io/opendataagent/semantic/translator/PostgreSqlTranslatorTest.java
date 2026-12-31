@@ -493,4 +493,301 @@ class PostgreSqlTranslatorTest {
         assertEquals(4, res.parameters().size());
         assertDoesNotThrow(() -> safetyValidator.validate(res.sql(), dsl));
     }
+
+    @Test
+    void translatesBucketedMomAndYoyWithFillMissingBucketsAndDimensions() {
+        // 1. MoM + fillMissingBuckets=true + non-time dimension "shift"
+        EnrichedQueryDSL momDsl = new EnrichedQueryDSL();
+        momDsl.setMainPhysicalTable("work_orders");
+        momDsl.setFillMissingBuckets(true);
+
+        EnrichedQueryDSL.TimeBucket momTb = new EnrichedQueryDSL.TimeBucket();
+        momTb.setPhysicalColumn("work_orders.order_date");
+        momTb.setGranularity("MONTH");
+        momTb.setAlias("time_bucket");
+        momTb.setRangeStart(Date.valueOf("2026-01-01"));
+        momTb.setRangeEnd(Date.valueOf("2026-04-01"));
+        momDsl.setTimeBucket(momTb);
+
+        EnrichedQueryDSL.SelectColumn dim = new EnrichedQueryDSL.SelectColumn();
+        dim.setExpression("work_orders.shift");
+        dim.setAlias("shift");
+        dim.setMetric(false);
+
+        EnrichedQueryDSL.SelectColumn metric = new EnrichedQueryDSL.SelectColumn();
+        metric.setExpression("SUM(work_orders.actual_qty)");
+        metric.setAlias("total_output");
+        metric.setMetric(true);
+        momDsl.setSelectColumns(List.of(dim, metric));
+        momDsl.setGroupBy(List.of("work_orders.shift"));
+
+        EnrichedQueryDSL.WhereColumn timeWhere = new EnrichedQueryDSL.WhereColumn();
+        timeWhere.setExpression("work_orders.order_date >= ? AND work_orders.order_date < ?");
+        timeWhere.setParameters(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")));
+        momDsl.setWhereConditions(List.of(timeWhere));
+
+        EnrichedQueryDSL.EnrichedComparison momCmp = new EnrichedQueryDSL.EnrichedComparison();
+        momCmp.setType("MOM");
+        momCmp.setTargetMetricAlias("total_output");
+        momCmp.setDimensionAliases(List.of("shift"));
+        momCmp.setTimeRangeWhereIndex(0);
+        momCmp.setExpandedTimeRangeParams(List.of(Date.valueOf("2025-12-01"), Date.valueOf("2026-04-01")));
+        momCmp.setDisplayBucketBounds(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")));
+        momDsl.setComparison(momCmp);
+
+        EnrichedQueryDSL.OrderByColumn ob = new EnrichedQueryDSL.OrderByColumn();
+        ob.setExpression("time_bucket");
+        ob.setDirection("ASC");
+        momDsl.setOrderBy(List.of(ob));
+
+        DslTranslator.TranslatedSql momRes = translator.translate(momDsl);
+        assertTrue(momRes.sql().contains("WITH raw_buckets AS ("), momRes.sql());
+        assertTrue(momRes.sql().contains("calendar_spine AS (SELECT CAST(gs AS DATE) AS \"time_bucket\" FROM GENERATE_SERIES("), momRes.sql());
+        assertTrue(momRes.sql().contains("dim_keys AS (SELECT DISTINCT \"shift\" FROM raw_buckets)"), momRes.sql());
+        assertTrue(momRes.sql().contains("base AS (SELECT calendar_spine.\"time_bucket\" AS \"time_bucket\""), momRes.sql());
+        assertTrue(momRes.sql().contains("COALESCE(raw_buckets.\"total_output\", 0) AS \"total_output\""), momRes.sql());
+        assertTrue(momRes.sql().contains(
+                "FROM base cur LEFT JOIN raw_buckets prev ON prev.\"time_bucket\" = CAST(cur.\"time_bucket\" - INTERVAL '1 month' AS DATE)"
+                        + " AND cur.\"shift\" IS NOT DISTINCT FROM prev.\"shift\""), momRes.sql());
+        assertTrue(momRes.sql().contains("NULLIF(prev.\"total_output\", 0)"), momRes.sql());
+        assertTrue(momRes.sql().contains("\"total_output_mom_pct\""), momRes.sql());
+        assertEquals(List.of(
+                Date.valueOf("2025-12-01"), Date.valueOf("2026-04-01"),
+                Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")), momRes.parameters());
+        assertDoesNotThrow(() -> safetyValidator.validate(momRes.sql(), momDsl));
+
+        // 2. YoY + fillMissingBuckets=true without non-time dim, using displayBucketBounds fallback + windowRank
+        EnrichedQueryDSL yoyDsl = new EnrichedQueryDSL();
+        yoyDsl.setMainPhysicalTable("work_orders");
+        yoyDsl.setFillMissingBuckets(true);
+
+        EnrichedQueryDSL.TimeBucket yoyTb = new EnrichedQueryDSL.TimeBucket();
+        yoyTb.setPhysicalColumn("work_orders.order_date");
+        yoyTb.setGranularity("MONTH");
+        yoyTb.setAlias("time_bucket");
+        yoyDsl.setTimeBucket(yoyTb);
+        yoyDsl.setSelectColumns(List.of(metric));
+        yoyDsl.setWhereConditions(List.of(timeWhere));
+
+        EnrichedQueryDSL.EnrichedComparison yoyCmp = new EnrichedQueryDSL.EnrichedComparison();
+        yoyCmp.setType("YOY");
+        yoyCmp.setTargetMetricAlias("total_output");
+        yoyCmp.setDimensionAliases(List.of());
+        yoyCmp.setTimeRangeWhereIndex(0);
+        yoyCmp.setExpandedTimeRangeParams(List.of(Date.valueOf("2025-01-01"), Date.valueOf("2027-01-01")));
+        yoyCmp.setDisplayBucketBounds(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2027-01-01")));
+        yoyDsl.setComparison(yoyCmp);
+
+        EnrichedQueryDSL.EnrichedWindowRank wr = new EnrichedQueryDSL.EnrichedWindowRank();
+        EnrichedQueryDSL.OrderByColumn rankOb = new EnrichedQueryDSL.OrderByColumn();
+        rankOb.setExpression("total_output");
+        rankOb.setDirection("DESC");
+        wr.setOrderBy(List.of(rankOb));
+        wr.setTopN(3);
+        wr.setRankFunction("ROW_NUMBER");
+        wr.setRankAlias("rn");
+        yoyDsl.setWindowRank(wr);
+
+        DslTranslator.TranslatedSql yoyRes = translator.translate(yoyDsl);
+        assertTrue(yoyRes.sql().contains("GENERATE_SERIES("), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("INTERVAL '1 year'"), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("\"total_output_yoy_pct\""), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("FROM base cur LEFT JOIN raw_buckets prev ON"), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("ranked_base AS ("), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("ranked AS ("), yoyRes.sql());
+        assertTrue(yoyRes.sql().contains("WHERE ranked.\"rn\" <= 3"), yoyRes.sql());
+        assertEquals(List.of(
+                Date.valueOf("2025-01-01"), Date.valueOf("2027-01-01"),
+                Date.valueOf("2026-01-01"), Date.valueOf("2027-01-01")), yoyRes.parameters());
+        assertDoesNotThrow(() -> safetyValidator.validate(yoyRes.sql(), yoyDsl));
+    }
+
+    @Test
+    void degradesCleanlyWhenFillMissingBucketsSetOnScalarMomWithoutTimeBucket() {
+        EnrichedQueryDSL dsl = new EnrichedQueryDSL();
+        dsl.setMainPhysicalTable("work_orders");
+        dsl.setFillMissingBuckets(true);
+
+        EnrichedQueryDSL.SelectColumn metric = new EnrichedQueryDSL.SelectColumn();
+        metric.setExpression("SUM(work_orders.actual_qty)");
+        metric.setAlias("total_output");
+        metric.setMetric(true);
+        dsl.setSelectColumns(List.of(metric));
+
+        EnrichedQueryDSL.WhereColumn timeWhere = new EnrichedQueryDSL.WhereColumn();
+        timeWhere.setExpression("work_orders.order_date >= ? AND work_orders.order_date < ?");
+        timeWhere.setParameters(List.of(Date.valueOf("2026-03-01"), Date.valueOf("2026-04-01")));
+        dsl.setWhereConditions(List.of(timeWhere));
+
+        EnrichedQueryDSL.EnrichedComparison cmp = new EnrichedQueryDSL.EnrichedComparison();
+        cmp.setType("MOM");
+        cmp.setTargetMetricAlias("total_output");
+        cmp.setDimensionAliases(List.of());
+        cmp.setTimeRangeWhereIndex(0);
+        cmp.setPreviousPeriodParams(List.of(Date.valueOf("2026-02-01"), Date.valueOf("2026-03-01")));
+        dsl.setComparison(cmp);
+
+        DslTranslator.TranslatedSql res = translator.translate(dsl);
+        assertTrue(res.sql().contains("current_period cur FULL OUTER JOIN previous_period prev"), res.sql());
+        assertTrue(!res.sql().contains("GENERATE_SERIES"), res.sql());
+        assertEquals(List.of(
+                Date.valueOf("2026-03-01"), Date.valueOf("2026-04-01"),
+                Date.valueOf("2026-02-01"), Date.valueOf("2026-03-01")), res.parameters());
+        assertDoesNotThrow(() -> safetyValidator.validate(res.sql(), dsl));
+    }
+
+    @Test
+    void translatesDrillAcrossWithFillMissingBucketsAndSharedDimensions() {
+        EnrichedQueryDSL branch0 = new EnrichedQueryDSL();
+        branch0.setMainPhysicalTable("work_orders");
+        EnrichedQueryDSL.TimeBucket tb0 = new EnrichedQueryDSL.TimeBucket();
+        tb0.setPhysicalColumn("work_orders.order_date");
+        tb0.setGranularity("MONTH");
+        tb0.setAlias("time_bucket");
+        tb0.setRangeStart(Date.valueOf("2026-01-01"));
+        tb0.setRangeEnd(Date.valueOf("2026-04-01"));
+        branch0.setTimeBucket(tb0);
+        EnrichedQueryDSL.SelectColumn b0Dim = new EnrichedQueryDSL.SelectColumn();
+        b0Dim.setExpression("work_orders.workshop_code");
+        b0Dim.setAlias("workshop_code");
+        EnrichedQueryDSL.SelectColumn b0Metric = new EnrichedQueryDSL.SelectColumn();
+        b0Metric.setExpression("SUM(work_orders.actual_qty)");
+        b0Metric.setAlias("total_output");
+        b0Metric.setMetric(true);
+        branch0.setSelectColumns(List.of(b0Dim, b0Metric));
+        branch0.setGroupBy(List.of("work_orders.workshop_code"));
+        EnrichedQueryDSL.WhereColumn b0TimeWhere = new EnrichedQueryDSL.WhereColumn();
+        b0TimeWhere.setExpression("work_orders.order_date >= ? AND work_orders.order_date < ?");
+        b0TimeWhere.setParameters(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")));
+        EnrichedQueryDSL.WhereColumn b0Status = new EnrichedQueryDSL.WhereColumn();
+        b0Status.setExpression("work_orders.status = ?");
+        b0Status.setParameters(List.of("COMPLETED"));
+        branch0.setWhereConditions(List.of(b0TimeWhere, b0Status));
+
+        EnrichedQueryDSL branch1 = new EnrichedQueryDSL();
+        branch1.setMainPhysicalTable("equipment_downtime");
+        EnrichedQueryDSL.TimeBucket tb1 = new EnrichedQueryDSL.TimeBucket();
+        tb1.setPhysicalColumn("equipment_downtime.event_date");
+        tb1.setGranularity("MONTH");
+        tb1.setAlias("time_bucket");
+        tb1.setRangeStart(Date.valueOf("2026-01-01"));
+        tb1.setRangeEnd(Date.valueOf("2026-04-01"));
+        branch1.setTimeBucket(tb1);
+        EnrichedQueryDSL.SelectColumn b1Dim = new EnrichedQueryDSL.SelectColumn();
+        b1Dim.setExpression("equipment_downtime.workshop_code");
+        b1Dim.setAlias("workshop_code");
+        EnrichedQueryDSL.SelectColumn b1Metric = new EnrichedQueryDSL.SelectColumn();
+        b1Metric.setExpression("SUM(equipment_downtime.downtime_min)");
+        b1Metric.setAlias("total_downtime");
+        b1Metric.setMetric(true);
+        branch1.setSelectColumns(List.of(b1Dim, b1Metric));
+        branch1.setGroupBy(List.of("equipment_downtime.workshop_code"));
+        EnrichedQueryDSL.WhereColumn b1TimeWhere = new EnrichedQueryDSL.WhereColumn();
+        b1TimeWhere.setExpression("equipment_downtime.event_date >= ? AND equipment_downtime.event_date < ?");
+        b1TimeWhere.setParameters(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")));
+        EnrichedQueryDSL.WhereColumn b1Sev = new EnrichedQueryDSL.WhereColumn();
+        b1Sev.setExpression("equipment_downtime.severity = ?");
+        b1Sev.setParameters(List.of("HIGH"));
+        branch1.setWhereConditions(List.of(b1TimeWhere, b1Sev));
+
+        EnrichedQueryDSL root = new EnrichedQueryDSL();
+        root.setTimeBucket(tb0);
+        root.setFillMissingBuckets(true);
+        root.setSelectColumns(List.of(b0Dim, b0Metric, b1Metric));
+        root.setDrillAcrossBranches(List.of(branch0, branch1));
+        root.setDrillAcrossSharedDimensionAliases(List.of("workshop_code"));
+        EnrichedQueryDSL.OrderByColumn ob = new EnrichedQueryDSL.OrderByColumn();
+        ob.setExpression("time_bucket");
+        ob.setDirection("ASC");
+        root.setOrderBy(List.of(ob));
+
+        DslTranslator.TranslatedSql res = translator.translate(root);
+        assertTrue(res.sql().contains("branch_0 AS ("), res.sql());
+        assertTrue(res.sql().contains("branch_1 AS ("), res.sql());
+        assertTrue(res.sql().contains("calendar_spine AS (SELECT CAST(gs AS DATE) AS \"time_bucket\" FROM GENERATE_SERIES("), res.sql());
+        assertTrue(res.sql().contains("dim_keys AS (SELECT \"workshop_code\" FROM branch_0 UNION SELECT \"workshop_code\" FROM branch_1)"), res.sql());
+        assertTrue(res.sql().contains("COALESCE(branch_0.\"total_output\", 0) AS \"total_output\""), res.sql());
+        assertTrue(res.sql().contains("COALESCE(branch_1.\"total_downtime\", 0) AS \"total_downtime\""), res.sql());
+        assertTrue(res.sql().contains("FROM calendar_spine CROSS JOIN dim_keys LEFT JOIN branch_0 ON branch_0.\"time_bucket\" = calendar_spine.\"time_bucket\" AND branch_0.\"workshop_code\" IS NOT DISTINCT FROM dim_keys.\"workshop_code\" LEFT JOIN branch_1 ON branch_1.\"time_bucket\" = calendar_spine.\"time_bucket\" AND branch_1.\"workshop_code\" IS NOT DISTINCT FROM dim_keys.\"workshop_code\""), res.sql());
+        assertEquals(List.of(
+                Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01"), "COMPLETED",
+                Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01"), "HIGH",
+                Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")), res.parameters());
+        assertDoesNotThrow(() -> safetyValidator.validate(res.sql(), root));
+    }
+
+    @Test
+    void translatesDrillAcrossWithFillMissingBucketsTimeOnlyUnboundedAndRejectsComparison() {
+        EnrichedQueryDSL b0 = new EnrichedQueryDSL();
+        b0.setMainPhysicalTable("work_orders");
+        EnrichedQueryDSL.TimeBucket tbBounded = new EnrichedQueryDSL.TimeBucket();
+        tbBounded.setPhysicalColumn("work_orders.order_date");
+        tbBounded.setGranularity("MONTH");
+        tbBounded.setAlias("time_bucket");
+        tbBounded.setRangeStart(Date.valueOf("2026-01-01"));
+        tbBounded.setRangeEnd(Date.valueOf("2026-04-01"));
+        b0.setTimeBucket(tbBounded);
+        EnrichedQueryDSL.SelectColumn m0 = new EnrichedQueryDSL.SelectColumn();
+        m0.setExpression("SUM(work_orders.actual_qty)");
+        m0.setAlias("total_output");
+        m0.setMetric(true);
+        b0.setSelectColumns(List.of(m0));
+
+        EnrichedQueryDSL b1 = new EnrichedQueryDSL();
+        b1.setMainPhysicalTable("equipment_downtime");
+        EnrichedQueryDSL.TimeBucket tb1 = new EnrichedQueryDSL.TimeBucket();
+        tb1.setPhysicalColumn("equipment_downtime.event_date");
+        tb1.setGranularity("MONTH");
+        tb1.setAlias("time_bucket");
+        b1.setTimeBucket(tb1);
+        EnrichedQueryDSL.SelectColumn m1 = new EnrichedQueryDSL.SelectColumn();
+        m1.setExpression("SUM(equipment_downtime.downtime_min)");
+        m1.setAlias("total_downtime");
+        m1.setMetric(true);
+        b1.setSelectColumns(List.of(m1));
+
+        // 1. Time-only bounded drillAcross + fillMissingBuckets=true (no dim_keys)
+        EnrichedQueryDSL boundedRoot = new EnrichedQueryDSL();
+        boundedRoot.setTimeBucket(tbBounded);
+        boundedRoot.setFillMissingBuckets(true);
+        boundedRoot.setSelectColumns(List.of(m0, m1));
+        boundedRoot.setDrillAcrossBranches(List.of(b0, b1));
+
+        DslTranslator.TranslatedSql boundedRes = translator.translate(boundedRoot);
+        assertTrue(!boundedRes.sql().contains("dim_keys"), boundedRes.sql());
+        assertTrue(boundedRes.sql().contains("FROM calendar_spine LEFT JOIN branch_0 ON branch_0.\"time_bucket\" = calendar_spine.\"time_bucket\" LEFT JOIN branch_1 ON branch_1.\"time_bucket\" = calendar_spine.\"time_bucket\""), boundedRes.sql());
+        assertTrue(boundedRes.sql().contains("COALESCE(branch_0.\"total_output\", 0) AS \"total_output\""), boundedRes.sql());
+        assertTrue(boundedRes.sql().contains("COALESCE(branch_1.\"total_downtime\", 0) AS \"total_downtime\""), boundedRes.sql());
+        assertEquals(List.of(Date.valueOf("2026-01-01"), Date.valueOf("2026-04-01")), boundedRes.parameters());
+        assertDoesNotThrow(() -> safetyValidator.validate(boundedRes.sql(), boundedRoot));
+
+        // 2. Unbounded drillAcross + fillMissingBuckets=true (all_buckets UNION MIN..MAX)
+        EnrichedQueryDSL.TimeBucket tbUnbounded = new EnrichedQueryDSL.TimeBucket();
+        tbUnbounded.setPhysicalColumn("work_orders.order_date");
+        tbUnbounded.setGranularity("MONTH");
+        tbUnbounded.setAlias("time_bucket");
+        b0.setTimeBucket(tbUnbounded);
+
+        EnrichedQueryDSL unboundedRoot = new EnrichedQueryDSL();
+        unboundedRoot.setTimeBucket(tbUnbounded);
+        unboundedRoot.setFillMissingBuckets(true);
+        unboundedRoot.setSelectColumns(List.of(m0, m1));
+        unboundedRoot.setDrillAcrossBranches(List.of(b0, b1));
+
+        DslTranslator.TranslatedSql unboundedRes = translator.translate(unboundedRoot);
+        assertTrue(unboundedRes.sql().contains("all_buckets AS (SELECT \"time_bucket\" FROM branch_0 UNION SELECT \"time_bucket\" FROM branch_1)"), unboundedRes.sql());
+        assertTrue(unboundedRes.sql().contains("(SELECT MIN(all_buckets.\"time_bucket\") FROM all_buckets)"), unboundedRes.sql());
+        assertTrue(unboundedRes.sql().contains("(SELECT MAX(all_buckets.\"time_bucket\") FROM all_buckets)"), unboundedRes.sql());
+        assertTrue(unboundedRes.parameters().isEmpty());
+        assertDoesNotThrow(() -> safetyValidator.validate(unboundedRes.sql(), unboundedRoot));
+
+        // 3. Defense-in-depth: multi-branch drillAcross rejects comparison
+        EnrichedQueryDSL.EnrichedComparison cmp = new EnrichedQueryDSL.EnrichedComparison();
+        cmp.setType("MOM");
+        cmp.setTargetMetricAlias("total_output");
+        unboundedRoot.setComparison(cmp);
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class, () -> translator.translate(unboundedRoot));
+        assertTrue(ex.getMessage().contains("comparison=MOM"), ex.getMessage());
+    }
 }

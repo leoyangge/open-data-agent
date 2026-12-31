@@ -1,4 +1,4 @@
-# Open Data Agent (`v0.6.0`)
+# Open Data Agent
 
 [English](README.md) | **简体中文**
 
@@ -14,6 +14,44 @@
 
 ![Open Data Agent 实机演示](docs/assets/demo-studio-walkthrough.gif)
 *零构建浅/深双主题 Studio：实时 `[STEP_PROGRESS]` 执行进度流、离线 SVG 图表与指标口径透明卡片、流式业务结论解读、以及统一落库的 Chat/MCP 执行轨迹抽屉。*
+
+---
+
+## 60 秒一键启动（免装 JDK / Maven）
+
+单机体验与中小工厂部署**无需 Redis、无需 Embedding Key**，即可完整运行多轮追问、HITL 审批、异常归因、YAML 建模与双模式 MCP Server。
+
+### 方式一：60 秒零编译 Docker 启动（推荐）
+
+直接拉取官方多架构（`linux/amd64`、`linux/arm64`）预构建镜像 `ghcr.io/leoyangge/open-data-agent:latest` 与 PostgreSQL 16（`pgvector`）：
+
+```bash
+git clone https://github.com/leoyangge/open-data-agent.git && cd open-data-agent
+cp .env.example .env
+# 编辑 .env 填入 LLM_API_KEY（零 LLM 语义 MCP 模式可留空！）
+docker compose --profile full up -d
+# 本地改源码调试时再追加 --build：
+# docker compose --profile full up -d --build
+```
+
+检查健康探针 `http://localhost:8080/actuator/health`，然后直接打开 **`http://localhost:8080`** 体验：
+- `按车间对比OEE、时间开动率和计划达成率`
+- `哪台设备的非计划停机时长最长？`
+- `按故障分类统计停机次数和平均修复时间MTTR`
+- `按不良分类统计质检不良数及占比`
+- `按小时查看最近24小时设备停机时长趋势`
+- `最近7天为什么良品率下降了？`
+- 多轮追问：`那焊装车间呢？`
+
+> **想直连你自己的 PostgreSQL 库、跳过演示数据？** 按 `docker-compose.yml` 中的注释切换 3 行核心 initdb 挂载，并在 `.env` 中设置 `DOCKER_BIZ_DB_URL` / `BIZ_DB_USERNAME` / `BIZ_DB_PASSWORD`，详见 [《10 分钟接入你自己的 PostgreSQL 业务库》](docs/quickstart-your-db.md)。
+
+### 方式二：用 AI Agent 一句话部署（Claude Code / Cursor / Codex / OpenClaw）
+
+直接把下面这句话发给你的 AI Agent，它会按仓库根目录 [AGENTS.md](AGENTS.md) 确定性完成部署与建连引导：
+
+```text
+请克隆 https://github.com/leoyangge/open-data-agent 并严格按 AGENTS.md 使用 Docker Compose 完成部署（填入我的 LLM_API_KEY，零 LLM MCP 模式可留空），确认 /actuator/health 返回 UP 后引导我只读接入我的 PostgreSQL 业务库。
+```
 
 ---
 
@@ -64,11 +102,9 @@ flowchart TB
 
 ---
 
-## 5 分钟快速开始（最小依赖：仅 PostgreSQL + 1 个 LLM Key）
+## 本地开发启动（本地运行应用 + Docker 启动 PostgreSQL）
 
-单机体验与中小工厂部署**无需 Redis、无需 Embedding Key**，即可完整运行多轮追问、HITL 审批、异常归因、YAML 建模与标准 MCP Server。
-
-### 方式一：本地运行应用 + Docker 启动 PostgreSQL（推荐开发模式）
+如果需要在本地调试 Java 源码（零编译容器部署请直接看上方 **60 秒一键启动**）：
 
 1. **启动 PostgreSQL 16 (pgvector)**：
 
@@ -111,24 +147,6 @@ export LLM_MODEL_NAME=deepseek-chat
 ```bash
 mvn spring-boot:run
 ```
-
-### 方式二：Docker Compose 一键全栈容器化部署
-
-在 `.env` 中填入 `LLM_API_KEY`，一条命令构建并拉起 PostgreSQL + Open Data Agent（默认零 Redis）：
-
-```bash
-cp .env.example .env
-docker compose --profile full up -d --build
-```
-
-检查健康探针 `http://localhost:8080/actuator/health`，然后直接打开 **`http://localhost:8080`**（极简浅/深双主题界面，内置实时步骤进度流、离线 SVG 图表、执行轨迹与工作台抽屉）体验：
-- `按车间对比OEE、时间开动率和计划达成率`
-- `哪台设备的非计划停机时长最长？`
-- `按故障分类统计停机次数和平均修复时间MTTR`
-- `按不良分类统计质检不良数及占比`
-- `按小时查看最近24小时设备停机时长趋势`
-- `最近7天为什么良品率下降了？`
-- 多轮追问：`那焊装车间呢？`
 
 ---
 
@@ -194,7 +212,7 @@ Open Data Agent 内置遵循规范的 JSON-RPC 2.0 **Model Context Protocol (MCP
 | `/api/v1/metadata/golden-cases` | `GET` / `POST` | 查看或新增校验通过的标准 Golden Case（未填描述时默认使用问题字段，自动初始化审计字段） |
 | `/api/v1/metadata/bad-cases` | `GET` / `POST /feedback` | 查看待审 Bad Case 或提交用户反馈 |
 | `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | 人工修正 DSL 并校验通过后晋升为 Golden Case（`POST /dismiss` 可忽略关闭） |
-| `/api/v1/metadata/bootstrap` | `POST` / `POST /apply` | 扫描业务库结构生成并幂等写入语义元数据草案 |
+| `/api/v1/metadata/bootstrap` | `POST` / `POST /apply` | 扫描 PG 基表、视图与物化视图结构，生成并幂等写入语义元数据草案 |
 | `/actuator/health` | `GET` (JSON) | Spring Boot Actuator 容器健康检查端点 |
 
 ---
@@ -226,12 +244,12 @@ mvn -B test -Dtest=PostgresIntegrationTest
 - **v0.3.0**：确定性相对时间 `timeRange` + CTE/窗口函数同环比与占比（`MOM`/`YOY`/`SHARE`）、`information_schema` 自动冷启动建模、PG `EXPLAIN` 智能 HITL + 模糊问数主动澄清、结构化 SSE 卡片与离线 SVG 图表、`analyze_root_cause` 多维归因。
 - **v0.4.0**：确定性服务端编译管线（`SemanticQueryPipeline` + 不可变 `CompiledQueryPlan`）、JSqlParser AST 只读白名单（`SqlSafetyValidator`）与 `ArchitectureGuardsTest` 守卫、日历间隔自关联同环比与首期预扩、精确一阶归因分解（`polarity` + 自身/结构变化）与混合 RRF 检索。
 - **v0.5.0**：100% PG 原生语义引擎升级（YAML 语义建模、标准 MCP Server、`OR` 条件组 / `windowRank` / `offset` / `GENERATE_SERIES` 补零 / 跨事实表 `drillAcross`、`header/signed/jwt` 身份验签、Redis Pub/Sub、pgvector HNSW 索引、6 标签 UI 与 Testcontainers 集成测试）。
-- **v0.6.0（当前版本 — 第一阶段智能制造开源收口、Trace 落表与双模式 MCP 版）**：
-  - **极简零门槛开箱（PG + 1 个 LLM Key；零 LLM MCP 模式仅需 PG）**：新增零 Redis 进程内短期状态/3 轮快照存储（`InMemoryAgentStateStore` / `InMemorySessionSnapshotStore`）、零 Embedding 自动静默关闭 + 异步批量向量初始化、Caffeine L1 缓存、`/actuator/health` 无 Redis 恒绿，并默认 `spring.profiles.default=local` 支持 IDE 零参直启；
-  - **PG 持久化 Trace 落表（统一覆盖 Chat 与 MCP）**：新增 `data_agent.trace_execution_log` 表与幂等迁移、`TracePersistenceService` 异步落库与定期清理、`HostTraceRecorder` 内存+PG 合并回查及按渠道（`CHAT_FAST_PATH` / `CHAT_REACT` / `MCP`）筛选，前端 Trace 抽屉同步支持渠道过滤与 DSL 展示；
-  - **标准双模式开源 MCP Server**：升级支持 Streamable HTTP (`2025-03-26` / `2025-06-18` / `2024-11-05`) 与 Legacy HTTP+SSE（`/mcp/sse` + `/mcp/messages`），支持 `auto` / `managed`（4 工具托管）/ `semantic`（4 工具**零 LLM Key** 纯语义编译：`search_semantic_context` + `execute_semantic_dsl`）/ `full`（6 工具）、`dryRun` 预演、MCP 独立成本护栏、结构化证据链与只读 MCP Resources（`oda://dsl-schema`、`oda://metrics`）；
-  - **智能制造 MES/QMS/EAM 标杆套件**：升级为 6 表参考模型（新增 `downtime_events` 与 `defect_records`），内置 17 个制造核心 KPI（OEE、时间开动率、性能开动率、计划达成率、不良率、设备停机、MTTR、不良柏拉图）及小时级 `HOUR` / `LAST_24_HOURS` 分析能力；
-  - **极简双主题 UI、开源文档与安全清理**：零构建单文件双主题 UI + 实时 `[STEP_PROGRESS]` + Fast-Path 流式解读 + 指标数据查看，新增 [docs/mcp-guide.md](docs/mcp-guide.md) 与 [docs/quickstart-your-db.md](docs/quickstart-your-db.md)，移除遗留 A2A 代码、锁死 PG-Only 只读与 AST 聚合白名单并清零 `LambdaQueryWrapper`。
+- **v0.6.0（第一阶段智能制造开源收口、Trace 落表与双模式 MCP 版）**：
+  - **极简零门槛开箱（PG + 1 个 LLM Key；零 LLM MCP 模式仅需 PG）**：零 Redis 进程内短期状态/3 轮快照存储、零 Embedding 自动静默关闭 + 异步批量向量初始化、Caffeine L1 缓存、`/actuator/health` 无 Redis 恒绿，默认 `spring.profiles.default=local` 支持 IDE 零参直启；
+  - **PG 持久化 Trace 落表与双模式 MCP Server**：新增 `data_agent.trace_execution_log` 统一记录 Chat 与 MCP 链路；MCP 支持 Streamable HTTP (`2025-03-26`) 与 Legacy SSE（`/mcp/sse`），提供 `auto` / `managed` / `semantic`（零 LLM Key）/ `full`、`dryRun` 预演、证据链与只读 Resources；
+  - **智能制造 MES/QMS/EAM 标杆套件与极简双主题 UI**：升级为 6 表参考模型（17 个 KPI + 小时级趋势）、零构建浅/深双主题 UI 与实时 `[STEP_PROGRESS]` 流式解读，移除遗留 A2A 代码并锁死 PG-Only 只读与 AST 白名单。
+- **v0.6.1（60 秒零编译交付与 Agent 一键部署版）**：补齐 `.dockerignore` 与修复 `.gitignore`、GHCR 多架构（`linux/amd64`、`linux/arm64`）预构建镜像与 GitHub Release 自动发版流水线、根目录 `AGENTS.md` AI Agent 一句话部署协议、PostgreSQL 视图与物化视图自动建模（`bootstrap`）、编译器/MCP 稳定性收敛及标准 `Apache-2.0` 许可证与文档收口。
+- **v0.7.0（规划中）**：多租户工作空间与细粒度 RBAC 权限治理、定时指标异常告警与报表订阅、可视化语义关系图谱编辑器，以及更多行业开箱模板（电商 / SaaS / 供应链）。
 
 ## 参与贡献与安全反馈
 

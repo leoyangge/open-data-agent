@@ -3,6 +3,7 @@ package io.opendataagent.semantic.enricher;
 import io.opendataagent.exception.DataAgentException;
 import io.opendataagent.model.dto.dsl.DslCandidate;
 import io.opendataagent.model.dto.dsl.EnrichedQueryDSL;
+import io.opendataagent.model.dto.dsl.SemanticComparison;
 import io.opendataagent.model.dto.dsl.SemanticFilter;
 import io.opendataagent.model.dto.dsl.SemanticHaving;
 import io.opendataagent.model.dto.dsl.SemanticOrderBy;
@@ -830,6 +831,170 @@ class SemanticDslEnricherTest {
         assertTrue(b1.getWhereConditions().stream()
                 .anyMatch(w -> "(shipments.tenant_id = ?)".equals(w.getExpression())
                         && List.of("T-99").equals(w.getParameters())));
+    }
+
+    @Test
+    void rejectsDrillAcrossWithComparisonFailFast() {
+        DslEntity sales = entity("sales_order", "sales_orders");
+        sales.setDatasourceCode("analytics_pg");
+        sales.setDefaultTimeColumn("order_date");
+        DslEntity shipments = entity("shipment", "shipments");
+        shipments.setDatasourceCode("analytics_pg");
+        shipments.setDefaultTimeColumn("ship_date");
+
+        DslMetric revenue = metric("order_revenue", "sales_order", "SUM", "sales_orders.amount");
+        DslMetric freight = metric("shipment_cost", "shipment", "SUM", "shipments.freight");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(sales, shipments));
+        candidate.setMetrics(List.of(revenue, freight));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setGranularity("MONTH");
+
+        for (String cmpType : List.of("MOM", "YOY", "SHARE")) {
+            SemanticComparison cmp = new SemanticComparison();
+            cmp.setType(cmpType);
+            cmp.setTargetMetric("order_revenue");
+
+            SemanticQueryDSL dsl = new SemanticQueryDSL();
+            dsl.setMetrics(List.of("order_revenue", "shipment_cost"));
+            dsl.setTimeDimension(td);
+            dsl.setComparison(cmp);
+
+            DataAgentException ex = assertThrows(
+                    DataAgentException.class, () -> enricher.enrich(dsl, candidate));
+            assertTrue(ex.getMessage().contains("comparison=" + cmpType), ex.getMessage());
+            assertTrue(ex.getMessage().contains("单事实表"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("Drill-across"), ex.getMessage());
+        }
+    }
+
+    @Test
+    void enrichesDrillAcrossWithFillMissingBucketsAndPropagatesTimeRangeBounds() {
+        DslEntity sales = entity("sales_order", "sales_orders");
+        sales.setDatasourceCode("analytics_pg");
+        sales.setDefaultTimeColumn("order_date");
+        DslEntity shipments = entity("shipment", "shipments");
+        shipments.setDatasourceCode("analytics_pg");
+        shipments.setDefaultTimeColumn("ship_date");
+        DslEntity regionEntity = entity("dim_region", "dim_regions");
+        regionEntity.setDatasourceCode("analytics_pg");
+
+        DslRelation relSalesRegion = relation(
+                "rel_sales_region", "sales_order", "dim_region",
+                "MANY_TO_ONE", "LEFT JOIN", "sales_orders.region_id = dim_regions.id", 10);
+        DslRelation relShipRegion = relation(
+                "rel_ship_region", "shipment", "dim_region",
+                "MANY_TO_ONE", "LEFT JOIN", "shipments.region_id = dim_regions.id", 10);
+
+        DslMetric revenue = metric("order_revenue", "sales_order", "SUM", "sales_orders.amount");
+        DslMetric freight = metric("shipment_cost", "shipment", "SUM", "shipments.freight");
+        DslDimension regionName = dimension("region_name", "dim_region", "region_name");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(sales, shipments, regionEntity));
+        candidate.setMetrics(List.of(revenue, freight));
+        candidate.setDimensions(List.of(regionName));
+        candidate.setRelations(List.of(relSalesRegion, relShipRegion));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setGranularity("MONTH");
+
+        SemanticTimeRange tr = new SemanticTimeRange();
+        tr.setPreset("CUSTOM");
+        tr.setStartDate("2026-01-01");
+        tr.setEndDate("2026-03-31");
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetrics(List.of("order_revenue", "shipment_cost"));
+        dsl.setDimensions(List.of("region_name"));
+        dsl.setTimeDimension(td);
+        dsl.setTimeRange(tr);
+        dsl.setFillMissingBuckets(true);
+
+        EnrichedQueryDSL composite = enricher.enrich(dsl, candidate);
+        assertTrue(composite.isFillMissingBuckets());
+        assertEquals(java.sql.Date.valueOf("2026-01-01"), composite.getTimeBucket().getRangeStart());
+        assertEquals(java.sql.Date.valueOf("2026-04-01"), composite.getTimeBucket().getRangeEnd());
+        assertEquals(2, composite.getDrillAcrossBranches().size());
+        assertFalse(composite.getDrillAcrossBranches().get(0).isFillMissingBuckets());
+        assertFalse(composite.getDrillAcrossBranches().get(1).isFillMissingBuckets());
+
+        // Missing timeDimension must fail fast for drillAcross + fillMissingBuckets=true
+        SemanticQueryDSL noTimeDsl = new SemanticQueryDSL();
+        noTimeDsl.setMetrics(List.of("order_revenue", "shipment_cost"));
+        noTimeDsl.setDimensions(List.of("region_name"));
+        noTimeDsl.setFillMissingBuckets(true);
+        DataAgentException ex = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(noTimeDsl, candidate));
+        assertTrue(ex.getMessage().contains("timeDimension"), ex.getMessage());
+    }
+
+    @Test
+    void enrichesBucketedMomAndYoyWithFillMissingBuckets() {
+        DslEntity wo = entity("work_order", "work_orders");
+        wo.setDefaultTimeColumn("order_date");
+        DslMetric totalOutput = metric("total_output", "work_order", "SUM", "work_orders.actual_qty");
+        DslDimension shift = dimension("shift", "work_order", "shift");
+
+        DslCandidate candidate = new DslCandidate();
+        candidate.setEntities(List.of(wo));
+        candidate.setMetrics(List.of(totalOutput));
+        candidate.setDimensions(List.of(shift));
+
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setGranularity("MONTH");
+
+        SemanticTimeRange tr = new SemanticTimeRange();
+        tr.setPreset("CUSTOM");
+        tr.setStartDate("2026-01-01");
+        tr.setEndDate("2026-03-31");
+
+        SemanticComparison mom = new SemanticComparison();
+        mom.setType("MOM");
+        mom.setTargetMetric("total_output");
+
+        SemanticQueryDSL momDsl = new SemanticQueryDSL();
+        momDsl.setEntity("work_order");
+        momDsl.setMetric("total_output");
+        momDsl.setDimensions(List.of("shift"));
+        momDsl.setTimeDimension(td);
+        momDsl.setTimeRange(tr);
+        momDsl.setComparison(mom);
+        momDsl.setFillMissingBuckets(true);
+
+        EnrichedQueryDSL enrichedMom = enricher.enrich(momDsl, candidate);
+        assertTrue(enrichedMom.isFillMissingBuckets());
+        assertEquals(java.sql.Date.valueOf("2026-01-01"), enrichedMom.getTimeBucket().getRangeStart());
+        assertEquals(java.sql.Date.valueOf("2026-04-01"), enrichedMom.getTimeBucket().getRangeEnd());
+        assertEquals(
+                List.of(java.sql.Date.valueOf("2025-12-01"), java.sql.Date.valueOf("2026-04-01")),
+                enrichedMom.getComparison().getExpandedTimeRangeParams());
+
+        SemanticComparison yoy = new SemanticComparison();
+        yoy.setType("YOY");
+        yoy.setTargetMetric("total_output");
+        momDsl.setComparison(yoy);
+
+        EnrichedQueryDSL enrichedYoy = enricher.enrich(momDsl, candidate);
+        assertTrue(enrichedYoy.isFillMissingBuckets());
+        assertEquals(java.sql.Date.valueOf("2026-01-01"), enrichedYoy.getTimeBucket().getRangeStart());
+        assertEquals(java.sql.Date.valueOf("2026-04-01"), enrichedYoy.getTimeBucket().getRangeEnd());
+        assertEquals(
+                List.of(java.sql.Date.valueOf("2025-01-01"), java.sql.Date.valueOf("2026-04-01")),
+                enrichedYoy.getComparison().getExpandedTimeRangeParams());
+
+        // Rejects fillMissingBuckets=true + MOM without timeDimension
+        SemanticQueryDSL noTimeDsl = new SemanticQueryDSL();
+        noTimeDsl.setEntity("work_order");
+        noTimeDsl.setMetric("total_output");
+        noTimeDsl.setTimeRange(tr);
+        noTimeDsl.setComparison(mom);
+        noTimeDsl.setFillMissingBuckets(true);
+        DataAgentException ex = assertThrows(
+                DataAgentException.class, () -> enricher.enrich(noTimeDsl, candidate));
+        assertTrue(ex.getMessage().contains("timeDimension"), ex.getMessage());
     }
 
     private static DslAttribute attribute(

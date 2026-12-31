@@ -73,7 +73,7 @@ public class SemanticDslValidator {
         validateTimeDimension(dsl, entityResolution, errors);
         validateTimeRange(dsl, entityResolution, errors);
         validateFillMissingBuckets(dsl, metricCodes, errors);
-        validateComparison(dsl, metricCodes, errors);
+        validateComparison(dsl, metricCodes, entityResolution, errors);
         validateAttributes(dsl, resolvedEntity, errors);
         validateRequiredMetricDimensions(dsl, metricCodes, errors);
         validateMetricDimensionCompat(dsl, metricCodes, errors);
@@ -309,6 +309,7 @@ public class SemanticDslValidator {
 
     private void validateComparison(SemanticQueryDSL dsl,
                                     List<String> metricCodes,
+                                    EntityResolution entityResolution,
                                     List<String> errors) {
         SemanticComparison cmp = dsl.getComparison();
         if (cmp == null) {
@@ -321,6 +322,12 @@ public class SemanticDslValidator {
         }
         if (metricCodes.isEmpty()) {
             errors.add("comparison 对比分析必须指定至少一个聚合指标");
+            return;
+        }
+        if (entityResolution.drillAcross()) {
+            errors.add("跨实体多事实表查询" + entityResolution.entities()
+                    + "暂不支持对比分析(comparison=" + type
+                    + ")，请拆分为单事实表对比查询或移除 comparison");
             return;
         }
         if (!isBlank(cmp.getTargetMetric()) && !metricCodes.contains(cmp.getTargetMetric().trim())) {

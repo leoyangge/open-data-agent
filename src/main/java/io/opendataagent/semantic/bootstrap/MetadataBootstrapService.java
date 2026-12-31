@@ -35,6 +35,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,10 +50,10 @@ import java.util.stream.Collectors;
 /**
  * Cold-start semantic metadata auto-modeling (bootstrap) service for PostgreSQL business schemas.
  * <p>
- * Scans {@code information_schema} / {@code pg_catalog} via the read-only business datasource to generate
- * a deterministic {@link BootstrapDraft} (entities, attributes, FK relations, enum dimensions &amp; values,
- * and basic count/sum metrics), with optional best-effort fast-LLM naming/description enrichment and
- * idempotent persistence into {@code dsl_*} metadata tables.
+ * Scans {@code pg_catalog} / {@code information_schema} via the read-only business datasource (supporting
+ * base tables, partitioned tables, views, and materialized views) to generate a deterministic {@link BootstrapDraft}
+ * (entities, attributes, FK relations, enum dimensions &amp; values, and basic count/sum metrics), with optional
+ * best-effort fast-LLM naming/description enrichment and idempotent persistence into {@code dsl_*} metadata tables.
  */
 @Slf4j
 @Service
@@ -100,33 +101,56 @@ public class MetadataBootstrapService {
     );
 
     static final String SQL_TABLES = """
-            SELECT t.table_name,
+            SELECT c.relname AS table_name,
+                   CASE c.relkind
+                       WHEN 'r' THEN 'BASE TABLE'
+                       WHEN 'p' THEN 'BASE TABLE'
+                       WHEN 'v' THEN 'VIEW'
+                       WHEN 'm' THEN 'MATERIALIZED VIEW'
+                   END AS table_type,
                    d.description AS table_comment
-            FROM information_schema.tables t
-            LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = t.table_schema
-            LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name AND c.relkind IN ('r', 'p')
-            LEFT JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.objsubid = 0
-            WHERE t.table_schema = ?
-              AND t.table_type = 'BASE TABLE'
-            ORDER BY t.table_name
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_catalog.pg_description d
+              ON d.objoid = c.oid
+             AND d.classoid = 'pg_catalog.pg_class'::regclass
+             AND d.objsubid = 0
+            WHERE n.nspname = ?
+              AND c.relkind IN ('r', 'p', 'v', 'm')
+            ORDER BY CASE WHEN c.relkind IN ('r', 'p') THEN 0 ELSE 1 END, c.relname
             """;
 
     static final String SQL_COLUMNS = """
-            SELECT c.table_name,
-                   c.column_name,
-                   c.data_type,
-                   c.udt_name,
-                   c.character_maximum_length,
-                   c.is_nullable,
-                   c.ordinal_position,
+            SELECT cls.relname AS table_name,
+                   a.attname AS column_name,
+                   CASE
+                       WHEN COALESCE(bt.typcategory, t.typcategory) = 'A' THEN 'ARRAY'
+                       ELSE pg_catalog.format_type(COALESCE(bt.oid, a.atttypid), NULL)
+                   END AS data_type,
+                   COALESCE(bt.typname, t.typname) AS udt_name,
+                   CASE
+                       WHEN COALESCE(bt.typname, t.typname) IN ('varchar', 'bpchar')
+                            AND (CASE WHEN t.typtype = 'd' THEN t.typtypmod ELSE a.atttypmod END) > 4
+                       THEN (CASE WHEN t.typtype = 'd' THEN t.typtypmod ELSE a.atttypmod END) - 4
+                       ELSE NULL
+                   END AS character_maximum_length,
+                   CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
+                   a.attnum AS ordinal_position,
                    d.description AS column_comment
-            FROM information_schema.columns c
-            LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema
-            LEFT JOIN pg_catalog.pg_class cls ON cls.relnamespace = n.oid AND cls.relname = c.table_name
-            LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = cls.oid AND a.attname = c.column_name AND NOT a.attisdropped
-            LEFT JOIN pg_catalog.pg_description d ON d.objoid = cls.oid AND d.objsubid = a.attnum
-            WHERE c.table_schema = ?
-            ORDER BY c.table_name, c.ordinal_position
+            FROM pg_catalog.pg_class cls
+            JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = cls.oid
+            JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+            LEFT JOIN pg_catalog.pg_type bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
+            LEFT JOIN pg_catalog.pg_description d
+              ON d.objoid = cls.oid
+             AND d.classoid = 'pg_catalog.pg_class'::regclass
+             AND d.objsubid = a.attnum
+            WHERE n.nspname = ?
+              AND cls.relkind IN ('r', 'p', 'v', 'm')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            ORDER BY cls.relname, a.attnum
             """;
 
     static final String SQL_PRIMARY_KEYS = """
@@ -274,10 +298,12 @@ public class MetadataBootstrapService {
             throw new DataAgentException("无法解析业务数据源 JdbcTemplate: " + datasourceCode);
         }
 
-        // 1. Scan tables + comments
+        // 1. Scan tables/views + comments
         Map<String, TableMeta> tablesByName = scanTables(bizJdbc, schemaName, req, draft.getWarnings());
         if (tablesByName.isEmpty()) {
-            draft.getWarnings().add("No eligible base tables found in schema '" + schemaName + "'.");
+            draft.getWarnings().add(req.isIncludeViews()
+                    ? "No eligible tables or views found in schema '" + schemaName + "'."
+                    : "No eligible base tables found in schema '" + schemaName + "'.");
             return draft;
         }
 
@@ -302,13 +328,24 @@ public class MetadataBootstrapService {
             String primaryKey = resolvePrimaryKey(pkCols, cols);
             String defaultTimeCol = detectDefaultTimeColumn(cols);
 
-            String candidateCode = singularize(table.tableName());
-            String entityCode = allocateUniqueCode(candidateCode, table.tableName(), usedEntityCodes, 64);
+            Set<String> pkSet = new HashSet<>(pkCols);
+            if (primaryKey != null) {
+                pkSet.add(primaryKey);
+            }
+            Set<String> fkSet = fkColumnsByTable.getOrDefault(table.tableName(), Set.of());
+
+            String logicalName = stripViewPrefix(table.tableName(), table.tableType());
+            String candidateCode = singularize(logicalName);
+            String fallbackCode = singularize(table.tableName());
+            if (fallbackCode.equals(candidateCode)) {
+                fallbackCode = table.tableName().toLowerCase(Locale.ROOT);
+            }
+            String entityCode = allocateUniqueCode(candidateCode, fallbackCode, usedEntityCodes, 64);
 
             DslEntity entity = new DslEntity();
             entity.setEntityCode(entityCode);
             entity.setEntityName(resolveDisplayName(table.comment(), entityCode, 128));
-            entity.setEntityType("ENTITY");
+            entity.setEntityType(inferEntityType(table, cols, defaultTimeCol, pkSet, fkSet));
             entity.setDatasourceCode(datasourceCode);
             entity.setDomainCode(domainCode);
             entity.setPhysicalTable("public".equalsIgnoreCase(schemaName)
@@ -318,7 +355,7 @@ public class MetadataBootstrapService {
             entity.setDefaultTimeColumn(defaultTimeCol);
             entity.setDescription(resolveDescription(
                     table.comment(),
-                    "Auto-modeled from " + schemaName + "." + table.tableName()));
+                    defaultEntityDescription(table, schemaName)));
             entity.setIsDeleted(false);
             entity.setCreator(CREATOR);
 
@@ -453,18 +490,24 @@ public class MetadataBootstrapService {
         List<Map<String, Object>> rows = safeList(bizJdbc.queryForList(SQL_TABLES, schemaName));
         Set<String> includeSet = normalizeLowerSet(req.getIncludeTables());
         Set<String> excludeSet = normalizeLowerSet(req.getExcludeTables());
+        String schemaLower = schemaName.toLowerCase(Locale.ROOT);
 
-        Map<String, TableMeta> tables = new LinkedHashMap<>();
+        List<TableMeta> matched = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             String tableName = getStr(row, "table_name");
             if (isBlank(tableName)) {
                 continue;
             }
-            String lower = tableName.toLowerCase(Locale.ROOT);
-            if (!includeSet.isEmpty() && !includeSet.contains(lower)) {
+            String tableType = normalizeTableType(getStr(row, "table_type"));
+            if (!req.isIncludeViews() && isViewType(tableType)) {
                 continue;
             }
-            if (!excludeSet.isEmpty() && excludeSet.contains(lower)) {
+            String lower = tableName.toLowerCase(Locale.ROOT);
+            String qualifiedLower = schemaLower + "." + lower;
+            if (!includeSet.isEmpty() && !includeSet.contains(lower) && !includeSet.contains(qualifiedLower)) {
+                continue;
+            }
+            if (!excludeSet.isEmpty() && (excludeSet.contains(lower) || excludeSet.contains(qualifiedLower))) {
                 continue;
             }
             if (!isSafeIdentifier(tableName)) {
@@ -472,7 +515,12 @@ public class MetadataBootstrapService {
                 continue;
             }
             String comment = getStr(row, "table_comment");
-            tables.put(tableName, new TableMeta(tableName, comment));
+            matched.add(new TableMeta(tableName, tableType, comment));
+        }
+        matched.sort(Comparator.comparingInt(t -> isViewType(t.tableType()) ? 1 : 0));
+        Map<String, TableMeta> tables = new LinkedHashMap<>();
+        for (TableMeta table : matched) {
+            tables.put(table.tableName(), table);
         }
         return tables;
     }
@@ -496,12 +544,14 @@ public class MetadataBootstrapService {
                 warnings.add("Skipped column with unsafe SQL identifier: " + tableName + "." + columnName);
                 continue;
             }
+            boolean nullable = !"NO".equalsIgnoreCase(getStr(row, "is_nullable"));
             ColumnMeta meta = new ColumnMeta(
                     tableName,
                     columnName,
                     defaultStr(getStr(row, "data_type"), ""),
                     defaultStr(getStr(row, "udt_name"), ""),
                     getInt(row, "character_maximum_length"),
+                    nullable,
                     getInt(row, "ordinal_position"),
                     getStr(row, "column_comment")
             );
@@ -1242,10 +1292,89 @@ public class MetadataBootstrapService {
         return null;
     }
 
+    private static String normalizeTableType(String rawType) {
+        if (isBlank(rawType)) {
+            return "BASE TABLE";
+        }
+        return rawType.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean isViewType(String tableType) {
+        if (isBlank(tableType)) {
+            return false;
+        }
+        String t = tableType.trim();
+        return "VIEW".equalsIgnoreCase(t) || "MATERIALIZED VIEW".equalsIgnoreCase(t);
+    }
+
+    private static String stripViewPrefix(String tableName, String tableType) {
+        if (!isViewType(tableType) || isBlank(tableName)) {
+            return tableName;
+        }
+        String lower = tableName.toLowerCase(Locale.ROOT);
+        String remainder = null;
+        if (lower.startsWith("mv_") && tableName.length() > 3) {
+            remainder = tableName.substring(3);
+        } else if (lower.startsWith("v_") && tableName.length() > 2) {
+            remainder = tableName.substring(2);
+        }
+        if (remainder != null && isSafeIdentifier(remainder)) {
+            return remainder;
+        }
+        return tableName;
+    }
+
+    private static String inferEntityType(TableMeta table,
+                                          List<ColumnMeta> cols,
+                                          String defaultTimeCol,
+                                          Set<String> pkSet,
+                                          Set<String> fkSet) {
+        String baseName = stripViewPrefix(table.tableName(), table.tableType()).toLowerCase(Locale.ROOT);
+        if (baseName.startsWith("dim_") || baseName.endsWith("_dim")) {
+            return "DIM";
+        }
+        if (baseName.startsWith("fact_") || baseName.startsWith("fct_")
+                || baseName.startsWith("dwd_") || baseName.startsWith("dws_")
+                || baseName.startsWith("ads_") || baseName.endsWith("_fact")) {
+            return "FACT";
+        }
+        boolean hasMeasure = false;
+        boolean hasColumns = false;
+        for (ColumnMeta col : cols) {
+            if (shouldSkipColumn(col)) {
+                continue;
+            }
+            hasColumns = true;
+            boolean isKeyLike = pkSet.contains(col.columnName())
+                    || fkSet.contains(col.columnName())
+                    || isIdColumnName(col.columnName());
+            if (!isKeyLike && isNumericType(col.dataType(), col.udtName())) {
+                hasMeasure = true;
+            }
+        }
+        if (defaultTimeCol != null && hasMeasure) {
+            return "FACT";
+        }
+        if (defaultTimeCol == null && !hasMeasure && hasColumns) {
+            return "DIM";
+        }
+        return "ENTITY";
+    }
+
+    private static String defaultEntityDescription(TableMeta table, String schemaName) {
+        if ("MATERIALIZED VIEW".equalsIgnoreCase(table.tableType())) {
+            return "Auto-modeled from materialized view " + schemaName + "." + table.tableName();
+        }
+        if ("VIEW".equalsIgnoreCase(table.tableType())) {
+            return "Auto-modeled from view " + schemaName + "." + table.tableName();
+        }
+        return "Auto-modeled from " + schemaName + "." + table.tableName();
+    }
+
     private static boolean shouldSkipColumn(ColumnMeta col) {
         String dt = col.dataType().toLowerCase(Locale.ROOT);
         String udt = col.udtName().toLowerCase(Locale.ROOT);
-        if (SKIPPED_DATA_TYPES.contains(dt) || SKIPPED_UDT_NAMES.contains(udt)) {
+        if (SKIPPED_DATA_TYPES.contains(dt) || SKIPPED_UDT_NAMES.contains(udt) || dt.endsWith("[]")) {
             return true;
         }
         return "user-defined".equals(dt) && SKIPPED_UDT_NAMES.contains(udt);
@@ -1466,7 +1595,7 @@ public class MetadataBootstrapService {
         return list == null ? List.of() : list;
     }
 
-    record TableMeta(String tableName, String comment) {
+    record TableMeta(String tableName, String tableType, String comment) {
     }
 
     record ColumnMeta(String tableName,
@@ -1474,6 +1603,7 @@ public class MetadataBootstrapService {
                       String dataType,
                       String udtName,
                       Integer maxLength,
+                      boolean nullable,
                       Integer ordinalPosition,
                       String comment) {
     }

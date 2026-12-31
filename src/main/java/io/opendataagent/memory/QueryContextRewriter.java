@@ -11,11 +11,13 @@ import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticWindowRank;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -41,6 +43,8 @@ public class QueryContextRewriter {
                     + "|compare\\s+with|compare\\s+to|same\\s+for|ditto|also|break\\s+it\\s+down|drill\\s+down|those|these|that\\s+one|them)\\b"
                     + "|\\b(instead|as\\s+well|too)[?!.]?$",
             Pattern.CASE_INSENSITIVE);
+
+    private static final int MAX_FILTER_NESTING_DEPTH = 8;
 
     private final DataAgentModelRouter modelRouter;
     private final MemoryProperties memoryProperties;
@@ -113,7 +117,7 @@ public class QueryContextRewriter {
     }
 
     /**
-     * 构建结构化多轮前序上下文（完整保留指标、实体、维度、时间粒度、命名过滤规则、属性/多值过滤、HAVING、排序与分页）。
+     * 构建结构化多轮前序上下文（完整保留指标、实体、维度、时间粒度、缺失桶补零、命名过滤规则、嵌套AND/OR过滤、HAVING、窗口排名、排序与分页）。
      */
     String buildContextDescription(List<SemanticSessionSnapshot> history, String profileJson) {
         StringBuilder contextDesc = new StringBuilder();
@@ -161,6 +165,9 @@ public class QueryContextRewriter {
                 }
                 contextDesc.append("\n");
             }
+            if (Boolean.TRUE.equals(dsl.getFillMissingBuckets())) {
+                contextDesc.append("- 缺失时间桶补零: 开启 (fillMissingBuckets=true)\n");
+            }
             if (dsl.getComparison() != null && dsl.getComparison().normalizedType() != null) {
                 contextDesc.append("- 对比分析: ").append(dsl.getComparison().normalizedType()).append("\n");
             }
@@ -169,8 +176,8 @@ public class QueryContextRewriter {
             }
             if (dsl.getFilters() != null && !dsl.getFilters().isEmpty()) {
                 String filterText = dsl.getFilters().stream()
-                        .filter(f -> f != null && f.resolveTargetCode() != null)
                         .map(QueryContextRewriter::formatFilter)
+                        .filter(s -> s != null && !s.isBlank())
                         .collect(Collectors.joining("; "));
                 if (!filterText.isEmpty()) {
                     contextDesc.append("- 过滤条件: ").append(filterText).append("\n");
@@ -185,6 +192,10 @@ public class QueryContextRewriter {
                     contextDesc.append("- HAVING条件: ").append(havingText).append("\n");
                 }
             }
+            String windowRankText = formatWindowRank(dsl.getWindowRank());
+            if (!windowRankText.isEmpty()) {
+                contextDesc.append("- 窗口排名: ").append(windowRankText).append("\n");
+            }
             if (dsl.getOrderBy() != null && !dsl.getOrderBy().isEmpty()) {
                 String orderText = dsl.getOrderBy().stream()
                         .filter(o -> o != null && o.getField() != null)
@@ -197,20 +208,80 @@ public class QueryContextRewriter {
             if (dsl.getLimit() != null && dsl.getLimit() > 0 && dsl.getLimit() < 1000) {
                 contextDesc.append("- 条数上限: ").append(dsl.getLimit()).append("\n");
             }
+            if (dsl.getOffset() != null && dsl.getOffset() > 0) {
+                contextDesc.append("- 分页偏移: ").append(dsl.getOffset()).append("\n");
+            }
         }
         return contextDesc.toString();
     }
 
     static String formatFilter(SemanticFilter f) {
+        return formatFilter(f, 0);
+    }
+
+    private static String formatFilter(SemanticFilter f, int depth) {
+        if (f == null || depth > MAX_FILTER_NESTING_DEPTH) {
+            return "";
+        }
+        if (f.isGroup()) {
+            String logic = f.resolvedLogic();
+            String inner = f.getChildren().stream()
+                    .map(child -> formatFilter(child, depth + 1))
+                    .filter(s -> s != null && !s.isBlank())
+                    .collect(Collectors.joining(" " + logic + " "));
+            return inner.isEmpty() ? "" : "(" + inner + ")";
+        }
         String target = f.resolveTargetCode();
+        if (target == null || target.isBlank()) {
+            return "";
+        }
         String op = f.resolvedOperator();
         if ("IS_NULL".equals(op) || "IS_NOT_NULL".equals(op)) {
             return target + " " + op;
         }
         if (f.getValues() != null && !f.getValues().isEmpty()) {
-            return target + " " + op + " [" + String.join(", ", f.getValues()) + "]";
+            String vals = f.getValues().stream()
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.joining(", "));
+            return target + " " + op + " [" + vals + "]";
         }
         return target + " " + op + " " + f.getValue();
+    }
+
+    static String formatWindowRank(SemanticWindowRank wr) {
+        if (wr == null) {
+            return "";
+        }
+        boolean hasTopN = wr.getTopN() != null && wr.getTopN() > 0;
+        boolean hasOrderBy = wr.getOrderBy() != null && !wr.getOrderBy().isEmpty();
+        if (!hasTopN && !hasOrderBy) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(wr.resolvedRankFunction());
+        if (hasTopN) {
+            sb.append(" Top ").append(wr.getTopN());
+        }
+        if (wr.getPartitionBy() != null && !wr.getPartitionBy().isEmpty()) {
+            String partitions = wr.getPartitionBy().stream()
+                    .filter(p -> p != null && !p.isBlank())
+                    .map(String::trim)
+                    .collect(Collectors.joining(", "));
+            if (!partitions.isEmpty()) {
+                sb.append(", 分组(partitionBy)=[").append(partitions).append("]");
+            }
+        }
+        if (hasOrderBy) {
+            String orders = wr.getOrderBy().stream()
+                    .filter(o -> o != null && o.getField() != null && !o.getField().isBlank())
+                    .map(QueryContextRewriter::formatOrderBy)
+                    .collect(Collectors.joining(", "));
+            if (!orders.isEmpty()) {
+                sb.append(", 排序(orderBy)=[").append(orders).append("]");
+            }
+        }
+        sb.append(", 别名=").append(wr.resolvedRankAlias());
+        return sb.toString();
     }
 
     private static String formatHaving(SemanticHaving h) {

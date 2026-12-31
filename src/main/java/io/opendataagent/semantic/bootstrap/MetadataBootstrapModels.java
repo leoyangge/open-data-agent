@@ -34,6 +34,8 @@ public final class MetadataBootstrapModels {
         private String domainCode = DEFAULT_DOMAIN;
         private List<String> includeTables;
         private List<String> excludeTables;
+        /** Includes PostgreSQL {@code VIEW} and {@code MATERIALIZED VIEW} alongside base/partitioned tables when true. */
+        private boolean includeViews = true;
         private boolean sampleEnumValues = true;
         private int maxEnumCardinality = DEFAULT_MAX_ENUM_CARDINALITY;
         private boolean enrichWithLlm = false;

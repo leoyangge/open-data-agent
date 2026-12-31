@@ -10,7 +10,13 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Default: loads metadata (01), memory (02), demo_factory sample (03), and trace (04).
+      # Connecting to your own PG DB without demo_factory? Comment out the directory mount below
+      # and uncomment the 3 core init scripts instead:
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+      # - ./docker/initdb/01_schema_metadata.sql:/docker-entrypoint-initdb.d/01_schema_metadata.sql:ro
+      # - ./docker/initdb/02_schema_memory.sql:/docker-entrypoint-initdb.d/02_schema_memory.sql:ro
+      # - ./docker/initdb/04_schema_trace.sql:/docker-entrypoint-initdb.d/04_schema_trace.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-open_data_agent}"]
       interval: 5s
@@ -33,13 +39,18 @@ services:
       retries: 10
 
   # Full-stack containerized app — runs with PostgreSQL ONLY by default (zero-Redis, zero-Embedding quickstart)
-  # Launch via: docker compose --profile full up -d --build
+  # 60s zero-build quickstart (pulls pre-built GHCR image): docker compose --profile full up -d
+  # Local developer source build:                            docker compose --profile full up -d --build
   app:
     profiles: ["full"]
+    image: ${ODA_IMAGE:-ghcr.io/leoyangge/open-data-agent:latest}
+    pull_policy: missing
     build:
       context: .
       dockerfile: Dockerfile
     container_name: open-data-agent-app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,7 +63,12 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-postgres}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       # Isolated Read-Only Business DB (PostgreSQL-only; defaults to demo_factory MES/QMS/EAM dataset)
+      # To connect your own PG DB, set these 2 lines in .env (use host.docker.internal for host-local PG):
+      #   DOCKER_BIZ_DB_URL=jdbc:postgresql://host.docker.internal:5432/your_db?options=-c%20search_path%3Danalytics%2Cpublic
+      #   BIZ_DB_USERNAME=oda_biz_reader   # and BIZ_DB_PASSWORD=your_strong_password
       DSL_DIALECT: postgresql
+      DSL_TIME_ZONE: ${DSL_TIME_ZONE:-Asia/Shanghai}
+      DATA_AGENT_FAST_PATH_LLM_SUMMARY: ${DATA_AGENT_FAST_PATH_LLM_SUMMARY:-true}
       BIZ_DB_URL: ${DOCKER_BIZ_DB_URL:-jdbc:postgresql://postgres:5432/${POSTGRES_DB:-open_data_agent}?options=-c%20search_path%3Ddemo_factory%2Cpublic}
       BIZ_DB_USERNAME: ${BIZ_DB_USERNAME:-data_agent_reader}
       BIZ_DB_PASSWORD: ${BIZ_DB_PASSWORD:-data_agent_reader}

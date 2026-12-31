@@ -13,12 +13,12 @@ build/
 .classpath
 .project
 .openidea
-.github
 .settings/
 
 ### Local secrets & runtime data ###
 .env
 .env.*
+!.env.example
 **/application-local.yaml
 **/application-local.yml
 config/application-local.*
@@ -27,4 +27,3 @@ config/application-local.*
 traces/
 *.jsonl
 .DS_Store
-AGENTS.md

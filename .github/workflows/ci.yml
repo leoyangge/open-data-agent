@@ -31,3 +31,16 @@ jobs:
             echo "ERROR: Local config or .env file leaked into packaged JAR!"
             exit 1
           fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Smoke-test Docker build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          tags: open-data-agent:ci-smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

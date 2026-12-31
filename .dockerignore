@@ -1,0 +1,47 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Build outputs
+target/
+build/
+*.jar
+*.war
+
+# Local secrets & environment files
+.env
+.env.*
+**/.env
+**/.env.*
+config/application-local*
+**/application-local*
+
+# Runtime traces, logs & local agent state
+traces/
+.agentscope/
+*.log
+*.jsonl
+
+# IDE, OS & local tooling
+.idea/
+.vscode/
+.openidea/
+.settings/
+.winc/
+.classpath
+.project
+*.iml
+*.iws
+*.ipr
+.DS_Store
+Thumbs.db
+
+# Documentation, media assets & non-build files (Dockerfile only copies pom.xml and src/)
+docs/assets/
+docs/
+examples/
+docker/
+docker-compose.yml
+*.md
+LICENSE

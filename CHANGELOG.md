@@ -4,6 +4,25 @@ All notable changes to **Open Data Agent** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [0.6.1] - 2026-12-31
+
+### Added
+- **Zero-Build Multi-Arch Container Delivery & Release Automation**:
+  - Added `.dockerignore`, automated multi-arch (`linux/amd64`, `linux/arm64`) GHCR publish & GitHub Release workflow (`.github/workflows/release.yml` with job-scoped least-privilege permissions and tag-based `prerelease` detection), and a CI Docker build smoke test (`.github/workflows/ci.yml`).
+  - Updated `Dockerfile` to use `--platform=$BUILDPLATFORM` for native builder compilation and aligned `docker-compose.yml` & `.env.example` around pre-built GHCR images (`ODA_IMAGE`, `DOCKER_BIZ_DB_URL`, `DSL_TIME_ZONE`).
+- **AI Agent One-Shot Deployment Protocol**:
+  - Added root `AGENTS.md` covering deterministic 3-step Docker deployment, read-only PostgreSQL onboarding (Cursor / Claude Code / Codex / OpenClaw), and `ArchitectureGuardsTest` engineering guardrails.
+- **PostgreSQL View & Materialized View Auto-Modeling**:
+  - Upgraded `MetadataBootstrapService` to scan `pg_catalog` base/partitioned tables, `VIEW`, and `MATERIALIZED VIEW` objects (with `includeViews` defaulting to `true`), support keyless views, and prioritize base/partitioned tables over views/materialized views when allocating canonical entity codes.
+
+### Changed
+- Replaced `LICENSE` with canonical Apache License 2.0 text, fixed `.gitignore` tracking (`.github`, `AGENTS.md`, `!.env.example`), and synced onboarding/security docs (`README.md`, `README_zh.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/quickstart-your-db.md`).
+
+### Fixed
+- **MCP Mode Whitelist & Audit Trace Context**: Enforced active mode tool whitelists (`managed` / `semantic` / `full`) inside `McpServerService.handleToolCall` from the same single source of truth as `tools/list`, and added optional `question` on `execute_semantic_dsl` for trace/audit logging (falling back to DSL summary).
+- **MOM/YOY & Drill-Across Zero-Filling and Fail-Fast Guards**: Fixed `AbstractDslTranslator` SQL generation for `MOM`/`YOY` + `fillMissingBuckets=true` and `drillAcross` + `fillMissingBuckets=true`, and added explicit fail-fast rejection for unsupported `drillAcross` + `comparison` combinations across `SemanticDslValidator`, `SemanticDslEnricher`, and `AbstractDslTranslator`.
+- **Multi-Turn Nested Filter Context**: Updated `QueryContextRewriter` to recursively preserve nested `AND`/`OR` filter groups in `formatFilter` and carry `fillMissingBuckets`, `windowRank`, and `offset` into follow-up prompts.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

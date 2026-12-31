@@ -6,22 +6,24 @@ Thank you for your interest in contributing to **Open Data Agent**! We welcome b
 
 - **JDK 21** (Eclipse Temurin 21 recommended)
 - **Apache Maven 3.9+**
-- **Docker & Docker Compose** (for PostgreSQL 16 + pgvector, Redis 7, and Testcontainers integration tests)
+- **Docker & Docker Compose** (for PostgreSQL 16 + pgvector, optional Redis 7 for multi-node mode, and Testcontainers integration tests)
 
 ## Local Development Setup
 
-1. Clone the repository and start PostgreSQL (pgvector) + Redis:
+1. Clone the repository and start PostgreSQL 16 (pgvector) — standalone mode runs zero-Redis by default:
 
 ```bash
 cp .env.example .env
 docker compose up -d
+# Optional Redis for multi-node cluster testing:
+# docker compose --profile redis up -d
 ```
 
-2. Place local LLM / Embedding credentials in `./config/application-local.yaml` (copied from `config/application-local.yaml.example`, gitignored and never packaged into JARs):
+2. Place local LLM / Embedding credentials in `./config/application-local.yaml` (copied from `config/application-local.yaml.example`, gitignored and never packaged into JARs). `spring.profiles.default=local` auto-loads it on startup; leave `LLM_API_KEY` blank to boot in Zero-LLM Semantic MCP mode:
 
 ```bash
 cp config/application-local.yaml.example config/application-local.yaml
-mvn spring-boot:run -Dspring-boot.run.profiles=local
+mvn spring-boot:run
 ```
 
 > **Never** place `application-local.*`, `.env*`, or literal `sk-...` API keys inside `src/main/resources/`. Maven, CI, and `ArchitectureGuardsTest` enforce this boundary.
@@ -59,7 +61,7 @@ mvn -B package -DskipTests
 
 ## Schema Changes Checklist
 
-If your change modifies any `data_agent.dsl_*` or `data_agent.memory_*` table, update all 5 places together:
+If your change modifies any `data_agent.dsl_*`, `data_agent.memory_*`, or `data_agent.trace_execution_log` table, update all 5 places together:
 
 1. `docker/initdb/` initialization SQL
 2. `docker/migrations/` idempotent upgrade SQL

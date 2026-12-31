@@ -10,7 +10,7 @@
     </parent>
     <groupId>io.github.opendataagent</groupId>
     <artifactId>open-data-agent</artifactId>
-    <version>0.6.0</version>
+    <version>0.6.1</version>
     <name>open-data-agent</name>
     <description>Open Data Agent: PG-native Smart Manufacturing Semantic NL2DSL2SQL Agent</description>
 

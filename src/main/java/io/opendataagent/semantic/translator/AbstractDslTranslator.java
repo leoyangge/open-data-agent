@@ -96,9 +96,19 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             EnrichedQueryDSL dsl,
             List<CteDef> ctes,
             List<Object> parameters) {
-        TimeBucket tb = dsl.getTimeBucket();
+        return buildFilledBucketsBody(dsl, ctes, parameters, -1, null, dsl.getTimeBucket());
+    }
+
+    private String buildFilledBucketsBody(
+            EnrichedQueryDSL dsl,
+            List<CteDef> ctes,
+            List<Object> parameters,
+            int swapWhereIndex,
+            List<Object> swapWhereParams,
+            TimeBucket spineTimeBucket) {
+        TimeBucket tb = spineTimeBucket != null ? spineTimeBucket : dsl.getTimeBucket();
         String rawCte = "raw_buckets";
-        String rawSql = buildCoreSelectSql(dsl, -1, null, parameters);
+        String rawSql = buildCoreSelectSql(dsl, swapWhereIndex, swapWhereParams, parameters);
         ctes.add(new CteDef(rawCte, rawSql));
 
         String spineCte = "calendar_spine";
@@ -175,7 +185,23 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             if (dsl.getWindowRank() != null && single.getWindowRank() == null) {
                 single.setWindowRank(dsl.getWindowRank());
             }
+            if (dsl.isFillMissingBuckets() && !single.isFillMissingBuckets()) {
+                single.setFillMissingBuckets(true);
+            }
+            if (dsl.getComparison() != null && single.getComparison() == null) {
+                single.setComparison(dsl.getComparison());
+            }
             return translate(single);
+        }
+
+        if (dsl.getComparison() != null) {
+            String cmpType = dsl.getComparison().getType();
+            String typeSuffix = (cmpType != null && !cmpType.isBlank())
+                    ? "=" + cmpType.trim().toUpperCase(Locale.ROOT)
+                    : "";
+            throw new IllegalArgumentException(
+                    "跨实体多事实表查询暂不支持对比分析(comparison" + typeSuffix
+                            + ")，请拆分为单事实表对比查询或移除 comparison");
         }
 
         List<Object> parameters = new ArrayList<>();
@@ -209,6 +235,15 @@ public abstract class AbstractDslTranslator implements DslTranslator {
                 }
             }
         }
+        if (outerTb != null && (outerTb.getRangeStart() == null || outerTb.getRangeEnd() == null)) {
+            for (EnrichedQueryDSL b : branches) {
+                TimeBucket bTb = b.getTimeBucket();
+                if (bTb != null && bTb.getRangeStart() != null && bTb.getRangeEnd() != null) {
+                    outerTb = bTb;
+                    break;
+                }
+            }
+        }
         if (outerTb != null && outerTb.getAlias() != null && !outerTb.getAlias().isBlank()) {
             sharedKeys.add(outerTb.getAlias());
         }
@@ -220,47 +255,157 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             }
         }
 
-        List<String> projections = buildDrillAcrossProjections(dsl, outerTb, branchNames, sharedKeys, aliasToBranchCte);
-        StringBuilder body = new StringBuilder();
-        body.append("SELECT ").append(String.join(", ", projections));
-        body.append(" FROM ").append(branchNames.get(0));
+        boolean fillBuckets = dsl.isFillMissingBuckets()
+                && outerTb != null
+                && outerTb.getAlias() != null
+                && !outerTb.getAlias().isBlank();
 
-        for (int i = 1; i < branchNames.size(); i++) {
-            String rightBranch = branchNames.get(i);
-            body.append(" FULL OUTER JOIN ").append(rightBranch).append(" ON ");
-            if (sharedKeys.isEmpty()) {
-                body.append("TRUE");
-            } else {
-                List<String> onParts = new ArrayList<>();
-                for (String key : sharedKeys) {
-                    String qk = quoteIdentifier(key);
-                    String leftExpr;
-                    if (i == 1) {
-                        leftExpr = branchNames.get(0) + "." + qk;
-                    } else {
-                        List<String> prevRefs = new ArrayList<>(i);
-                        for (int p = 0; p < i; p++) {
-                            prevRefs.add(branchNames.get(p) + "." + qk);
+        String bodySql;
+        if (fillBuckets) {
+            bodySql = buildFilledDrillAcrossBody(
+                    dsl, outerTb, branchNames, sharedKeys, aliasToBranchCte, ctes, parameters);
+        } else {
+            List<String> projections = buildDrillAcrossProjections(dsl, outerTb, branchNames, sharedKeys, aliasToBranchCte);
+            StringBuilder body = new StringBuilder();
+            body.append("SELECT ").append(String.join(", ", projections));
+            body.append(" FROM ").append(branchNames.get(0));
+
+            for (int i = 1; i < branchNames.size(); i++) {
+                String rightBranch = branchNames.get(i);
+                body.append(" FULL OUTER JOIN ").append(rightBranch).append(" ON ");
+                if (sharedKeys.isEmpty()) {
+                    body.append("TRUE");
+                } else {
+                    List<String> onParts = new ArrayList<>();
+                    for (String key : sharedKeys) {
+                        String qk = quoteIdentifier(key);
+                        String leftExpr;
+                        if (i == 1) {
+                            leftExpr = branchNames.get(0) + "." + qk;
+                        } else {
+                            List<String> prevRefs = new ArrayList<>(i);
+                            for (int p = 0; p < i; p++) {
+                                prevRefs.add(branchNames.get(p) + "." + qk);
+                            }
+                            leftExpr = "COALESCE(" + String.join(", ", prevRefs) + ")";
                         }
-                        leftExpr = "COALESCE(" + String.join(", ", prevRefs) + ")";
+                        onParts.add(leftExpr + " IS NOT DISTINCT FROM " + rightBranch + "." + qk);
                     }
-                    onParts.add(leftExpr + " IS NOT DISTINCT FROM " + rightBranch + "." + qk);
+                    body.append(String.join(" AND ", onParts));
                 }
-                body.append(String.join(" AND ", onParts));
             }
+            bodySql = body.toString();
         }
 
         if (dsl.getWindowRank() != null) {
-            String finalBody = wrapWithWindowRank(ctes, body.toString(), dsl, "ranked_base");
+            String finalBody = wrapWithWindowRank(ctes, bodySql, dsl, "ranked_base");
             return new TranslatedSql(renderWithCtes(ctes, finalBody), parameters);
         }
 
-        StringBuilder sql = new StringBuilder(renderWithCtes(ctes, body.toString()));
+        StringBuilder sql = new StringBuilder(renderWithCtes(ctes, bodySql));
         if (dsl.getOrderBy() != null && !dsl.getOrderBy().isEmpty()) {
             appendAliasOrderBy(sql, dsl);
         }
         appendLimitOffset(sql, dsl.getLimit(), dsl.getOffset());
         return new TranslatedSql(sql.toString(), parameters);
+    }
+
+    private String buildFilledDrillAcrossBody(
+            EnrichedQueryDSL dsl,
+            TimeBucket outerTb,
+            List<String> branchNames,
+            LinkedHashSet<String> sharedKeys,
+            Map<String, String> aliasToBranchCte,
+            List<CteDef> ctes,
+            List<Object> parameters) {
+        String tbAlias = outerTb.getAlias();
+        String qTb = quoteIdentifier(tbAlias);
+        List<String> sharedDimKeys = sharedKeys.stream()
+                .filter(k -> !k.equals(tbAlias))
+                .toList();
+
+        String spineSourceCte;
+        if (outerTb.getRangeStart() != null && outerTb.getRangeEnd() != null) {
+            spineSourceCte = branchNames.get(0);
+        } else {
+            spineSourceCte = "all_buckets";
+            String unionSql = branchNames.stream()
+                    .map(b -> "SELECT " + qTb + " FROM " + b)
+                    .collect(Collectors.joining(" UNION "));
+            ctes.add(new CteDef(spineSourceCte, unionSql));
+        }
+
+        String spineCte = "calendar_spine";
+        String spineSql = buildCalendarSpineSql(outerTb, spineSourceCte, parameters);
+        ctes.add(new CteDef(spineCte, spineSql));
+
+        String dimCte = "dim_keys";
+        if (!sharedDimKeys.isEmpty()) {
+            String dimColsSql = sharedDimKeys.stream()
+                    .map(this::quoteIdentifier)
+                    .collect(Collectors.joining(", "));
+            String dimUnionSql = branchNames.stream()
+                    .map(b -> "SELECT " + dimColsSql + " FROM " + b)
+                    .collect(Collectors.joining(" UNION "));
+            ctes.add(new CteDef(dimCte, dimUnionSql));
+        }
+
+        List<String> projections = new ArrayList<>();
+        Set<String> emitted = new LinkedHashSet<>();
+        projections.add(spineCte + "." + qTb + " AS " + qTb);
+        emitted.add(tbAlias);
+
+        List<SelectColumn> outerCols = dsl.getSelectColumns();
+        if (outerCols != null && !outerCols.isEmpty()) {
+            for (SelectColumn col : outerCols) {
+                if (col == null || col.getAlias() == null || col.getAlias().isBlank()) {
+                    continue;
+                }
+                String alias = col.getAlias();
+                if (!emitted.add(alias)) {
+                    continue;
+                }
+                String qAlias = quoteIdentifier(alias);
+                if (sharedKeys.contains(alias)) {
+                    projections.add(dimCte + "." + qAlias + " AS " + qAlias);
+                } else {
+                    String owner = aliasToBranchCte.getOrDefault(alias, branchNames.get(0));
+                    projections.add("COALESCE(" + owner + "." + qAlias + ", 0) AS " + qAlias);
+                }
+            }
+        } else {
+            for (String dk : sharedDimKeys) {
+                if (emitted.add(dk)) {
+                    String qDk = quoteIdentifier(dk);
+                    projections.add(dimCte + "." + qDk + " AS " + qDk);
+                }
+            }
+            for (Map.Entry<String, String> entry : aliasToBranchCte.entrySet()) {
+                String alias = entry.getKey();
+                if (emitted.add(alias)) {
+                    String qAlias = quoteIdentifier(alias);
+                    projections.add("COALESCE(" + entry.getValue() + "." + qAlias + ", 0) AS " + qAlias);
+                }
+            }
+        }
+
+        StringBuilder body = new StringBuilder();
+        body.append("SELECT ").append(String.join(", ", projections));
+        body.append(" FROM ").append(spineCte);
+        if (!sharedDimKeys.isEmpty()) {
+            body.append(" CROSS JOIN ").append(dimCte);
+        }
+        for (String branchName : branchNames) {
+            body.append(" LEFT JOIN ").append(branchName).append(" ON ")
+                    .append(branchName).append(".").append(qTb)
+                    .append(" = ").append(spineCte).append(".").append(qTb);
+            for (String dk : sharedDimKeys) {
+                String qDk = quoteIdentifier(dk);
+                body.append(" AND ").append(branchName).append(".").append(qDk)
+                        .append(" IS NOT DISTINCT FROM ").append(dimCte).append(".").append(qDk);
+            }
+        }
+        return body.toString();
     }
 
     private List<String> buildDrillAcrossProjections(
@@ -362,15 +507,37 @@ public abstract class AbstractDslTranslator implements DslTranslator {
             boolean hasExpandedRange = cmp.getTimeRangeWhereIndex() >= 0
                     && cmp.getExpandedTimeRangeParams() != null
                     && !cmp.getExpandedTimeRangeParams().isEmpty();
-            String baseSql = hasExpandedRange
-                    ? buildCoreSelectSql(dsl, cmp.getTimeRangeWhereIndex(), cmp.getExpandedTimeRangeParams(), parameters)
-                    : buildCoreSelectSql(dsl, -1, null, parameters);
-            ctes.add(new CteDef("base", baseSql));
+            boolean fillBuckets = shouldFillMissingBuckets(dsl);
+            int swapIdx = hasExpandedRange ? cmp.getTimeRangeWhereIndex() : -1;
+            List<Object> swapParams = hasExpandedRange ? cmp.getExpandedTimeRangeParams() : null;
+            if (fillBuckets) {
+                TimeBucket spineTb = resolveComparisonSpineTimeBucket(dsl.getTimeBucket(), cmp);
+                String filledSql = buildFilledBucketsBody(dsl, ctes, parameters, swapIdx, swapParams, spineTb);
+                ctes.add(new CteDef("base", filledSql));
+            } else {
+                String baseSql = buildCoreSelectSql(dsl, swapIdx, swapParams, parameters);
+                ctes.add(new CteDef("base", baseSql));
+            }
 
             String qBucket = quoteIdentifier(dsl.getTimeBucket().getAlias());
             String shiftedBucket = formatBucketShift(
                     "cur." + qBucket, type, dsl.getTimeBucket().getGranularity());
-            List<String> dims = cmp.getDimensionAliases() == null ? List.of() : cmp.getDimensionAliases();
+            LinkedHashSet<String> dims = new LinkedHashSet<>();
+            if (cmp.getDimensionAliases() != null) {
+                for (String d : cmp.getDimensionAliases()) {
+                    if (d != null && !d.isBlank()) {
+                        dims.add(d.trim());
+                    }
+                }
+            }
+            if (fillBuckets && dsl.getSelectColumns() != null) {
+                for (SelectColumn col : dsl.getSelectColumns()) {
+                    if (col != null && col.getAlias() != null && !col.getAlias().isBlank()
+                            && !isMetricColumn(col, dsl.getSelectColumns())) {
+                        dims.add(col.getAlias().trim());
+                    }
+                }
+            }
             StringBuilder joinOn = new StringBuilder();
             joinOn.append("prev.").append(qBucket).append(" = ").append(shiftedBucket);
             for (String d : dims) {
@@ -378,15 +545,16 @@ public abstract class AbstractDslTranslator implements DslTranslator {
                 joinOn.append(" AND cur.").append(qd).append(" IS NOT DISTINCT FROM prev.").append(qd);
             }
 
+            String prevSource = fillBuckets ? "raw_buckets" : "base";
             StringBuilder body = new StringBuilder();
             body.append("SELECT cur.*, ")
                     .append("prev.").append(qTarget).append(" AS ").append(quoteIdentifier(targetAlias + "_prev")).append(", ")
                     .append("ROUND((cur.").append(qTarget).append(" - prev.").append(qTarget)
                     .append(") * 100.0 / NULLIF(prev.").append(qTarget).append(", 0), 2) AS ")
                     .append(quoteIdentifier(targetAlias + pctSuffix))
-                    .append(" FROM base cur LEFT JOIN base prev ON ").append(joinOn);
+                    .append(" FROM base cur LEFT JOIN ").append(prevSource).append(" prev ON ").append(joinOn);
 
-            if (cmp.getDisplayBucketBounds() != null && cmp.getDisplayBucketBounds().size() == 2) {
+            if (!fillBuckets && cmp.getDisplayBucketBounds() != null && cmp.getDisplayBucketBounds().size() == 2) {
                 body.append(" WHERE cur.").append(qBucket).append(" >= ? AND cur.").append(qBucket).append(" < ?");
                 parameters.addAll(cmp.getDisplayBucketBounds());
             }
@@ -446,6 +614,22 @@ public abstract class AbstractDslTranslator implements DslTranslator {
         }
         appendOuterOrderAndLimit(body, dsl, "cur", dims);
         return new TranslatedSql(renderWithCtes(ctes, body.toString()), parameters);
+    }
+
+    private TimeBucket resolveComparisonSpineTimeBucket(TimeBucket tb, EnrichedComparison cmp) {
+        if (tb.getRangeStart() != null && tb.getRangeEnd() != null) {
+            return tb;
+        }
+        if (cmp.getDisplayBucketBounds() != null && cmp.getDisplayBucketBounds().size() == 2) {
+            TimeBucket copy = new TimeBucket();
+            copy.setPhysicalColumn(tb.getPhysicalColumn());
+            copy.setGranularity(tb.getGranularity());
+            copy.setAlias(tb.getAlias());
+            copy.setRangeStart(cmp.getDisplayBucketBounds().get(0));
+            copy.setRangeEnd(cmp.getDisplayBucketBounds().get(1));
+            return copy;
+        }
+        return tb;
     }
 
     private String wrapWithWindowRank(

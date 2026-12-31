@@ -530,6 +530,222 @@ class MetadataBootstrapServiceTest {
         assertEquals("analysis", MetadataBootstrapService.singularize("analysis"));
     }
 
+    @Test
+    void scansBaseTablesViewsAndMaterializedViewsIncludingKeylessViewsAndIncludeFilter() {
+        // Guard PostgreSQL catalog queries cover r/p/v/m and avoid information_schema.columns (which omits materialized views)
+        assertTrue(MetadataBootstrapService.SQL_TABLES.contains("pg_catalog.pg_class"));
+        assertTrue(MetadataBootstrapService.SQL_TABLES.contains("c.relkind IN ('r', 'p', 'v', 'm')"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("pg_catalog.pg_attribute"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("pg_catalog.pg_type"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("pg_catalog.pg_description"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("a.attnum > 0"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("NOT a.attisdropped"));
+        assertTrue(MetadataBootstrapService.SQL_COLUMNS.contains("relkind IN ('r', 'p', 'v', 'm')"));
+
+        when(dataSourceRouter.resolveJdbcTemplate("default")).thenReturn(bizJdbc);
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("analytics")))
+                .thenReturn(List.of(
+                        row("table_name", "dim_customers", "table_type", "BASE TABLE", "table_comment", "客户维表"),
+                        row("table_name", "v_sales_orders", "table_type", "VIEW", "table_comment", "有效销售订单视图"),
+                        row("table_name", "mv_daily_sales", "table_type", "MATERIALIZED VIEW", "table_comment", null),
+                        row("table_name", "v_internal_debug", "table_type", "VIEW", "table_comment", "内部调试视图")
+                ));
+
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_COLUMNS), eq("analytics")))
+                .thenReturn(List.of(
+                        col("dim_customers", "id", "bigint", "int8", null, 1, "主键"),
+                        col("dim_customers", "customer_name", "character varying", "varchar", 100, 2, "客户名称"),
+                        col("v_sales_orders", "id", "bigint", "int8", null, 1, "订单ID"),
+                        col("v_sales_orders", "biz_date", "date", "date", null, 2, "业务日期"),
+                        col("v_sales_orders", "channel", "character varying", "varchar", 32, 3, "渠道"),
+                        col("v_sales_orders", "net_amount", "numeric", "numeric", null, 4, "净成交额"),
+                        col("v_sales_orders", "item_qty", "integer", "int4", null, 5, "商品件数"),
+                        col("mv_daily_sales", "biz_date", "date", "date", null, 1, "业务日期"),
+                        col("mv_daily_sales", "region_code", "character varying", "varchar", 32, 2, "大区编码"),
+                        col("mv_daily_sales", "total_amount", "numeric", "numeric", null, 3, "销售总额"),
+                        col("mv_daily_sales", "order_qty", "bigint", "int8", null, 4, "订单量"),
+                        col("mv_daily_sales", "tags", "ARRAY", "_text", null, 5, "标签数组")
+                ));
+
+        // Only base table has PK; views and materialized views have no PK/FK constraints
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_PRIMARY_KEYS), eq("analytics")))
+                .thenReturn(List.of(
+                        row("table_name", "dim_customers", "column_name", "id", "ordinal_position", 1)
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_FOREIGN_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+        when(bizJdbc.queryForList(
+                eq("SELECT DISTINCT channel FROM analytics.v_sales_orders WHERE channel IS NOT NULL LIMIT 21"),
+                eq(String.class)))
+                .thenReturn(List.of("ONLINE", "RETAIL"));
+
+        BootstrapRequest req = new BootstrapRequest();
+        req.setSchemaName("analytics");
+        req.setDomainCode("sales");
+        req.setIncludeTables(List.of("dim_customers", "v_sales_orders", "mv_daily_sales"));
+        req.setSampleEnumValues(true);
+        req.setEnrichWithLlm(false);
+
+        BootstrapDraft draft = service.generateDraft(req);
+
+        assertEquals(3, draft.getEntities().size());
+        assertTrue(draft.getEntities().stream().noneMatch(e -> e.getPhysicalTable().contains("v_internal_debug")));
+
+        DslEntity dimCustomer = draft.getEntities().stream()
+                .filter(e -> "dim_customer".equals(e.getEntityCode())).findFirst().orElseThrow();
+        assertEquals("DIM", dimCustomer.getEntityType());
+        assertEquals("analytics.dim_customers", dimCustomer.getPhysicalTable());
+        assertEquals("id", dimCustomer.getPrimaryKey());
+
+        DslEntity salesOrder = draft.getEntities().stream()
+                .filter(e -> "sales_order".equals(e.getEntityCode())).findFirst().orElseThrow();
+        assertEquals("FACT", salesOrder.getEntityType());
+        assertEquals("analytics.v_sales_orders", salesOrder.getPhysicalTable());
+        assertEquals("id", salesOrder.getPrimaryKey());
+        assertEquals("biz_date", salesOrder.getDefaultTimeColumn());
+
+        DslEntity dailySale = draft.getEntities().stream()
+                .filter(e -> "daily_sale".equals(e.getEntityCode())).findFirst().orElseThrow();
+        assertEquals("FACT", dailySale.getEntityType());
+        assertEquals("analytics.mv_daily_sales", dailySale.getPhysicalTable());
+        assertNull(dailySale.getPrimaryKey());
+        assertEquals("biz_date", dailySale.getDefaultTimeColumn());
+        assertTrue(dailySale.getDescription().contains("materialized view"));
+
+        // ARRAY column skipped on materialized view
+        assertTrue(draft.getAttributes().stream().noneMatch(a ->
+                "daily_sale".equals(a.getEntityCode()) && "tags".equals(a.getAttributeCode())));
+
+        // Count metrics respect PK presence vs keyless materialized view
+        assertTrue(draft.getMetrics().stream().anyMatch(m ->
+                "sales_order_count".equals(m.getMetricCode())
+                        && "COUNT(analytics.v_sales_orders.id)".equals(m.getExpression())));
+        assertTrue(draft.getMetrics().stream().anyMatch(m ->
+                "daily_sale_count".equals(m.getMetricCode())
+                        && "COUNT(*)".equals(m.getExpression())));
+
+        // Enum dimension sampled on view cleanly
+        assertTrue(draft.getDimensions().stream().anyMatch(d ->
+                "channel".equals(d.getDimensionCode())
+                        && "analytics.v_sales_orders.channel".equals(d.getPhysicalColumn())));
+        assertEquals(2, draft.getDimensionValues().size());
+        assertTrue(draft.getRelations().isEmpty());
+    }
+
+    @Test
+    void respectsIncludeViewsFalseAndReportsAccurateEmptySchemaWarning() {
+        when(dataSourceRouter.resolveJdbcTemplate("default")).thenReturn(bizJdbc);
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("analytics")))
+                .thenReturn(List.of(
+                        row("table_name", "orders", "table_type", "BASE TABLE", "table_comment", "订单表"),
+                        row("table_name", "v_orders", "table_type", "VIEW", "table_comment", "订单视图"),
+                        row("table_name", "mv_orders", "table_type", "MATERIALIZED VIEW", "table_comment", "订单物化视图")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_COLUMNS), eq("analytics")))
+                .thenReturn(List.of(
+                        col("orders", "id", "bigint", "int8", null, 1, "主键")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_PRIMARY_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_FOREIGN_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+
+        BootstrapRequest baseOnlyReq = new BootstrapRequest();
+        baseOnlyReq.setSchemaName("analytics");
+        baseOnlyReq.setIncludeViews(false);
+        baseOnlyReq.setSampleEnumValues(false);
+
+        BootstrapDraft baseOnlyDraft = service.generateDraft(baseOnlyReq);
+        assertEquals(1, baseOnlyDraft.getEntities().size());
+        assertEquals("analytics.orders", baseOnlyDraft.getEntities().get(0).getPhysicalTable());
+
+        // Empty schema warnings
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("analytics")))
+                .thenReturn(List.of());
+
+        BootstrapRequest emptyWithViews = new BootstrapRequest();
+        emptyWithViews.setSchemaName("analytics");
+        emptyWithViews.setIncludeViews(true);
+        BootstrapDraft emptyViewsDraft = service.generateDraft(emptyWithViews);
+        assertEquals(List.of("No eligible tables or views found in schema 'analytics'."),
+                emptyViewsDraft.getWarnings());
+
+        BootstrapRequest emptyBaseOnly = new BootstrapRequest();
+        emptyBaseOnly.setSchemaName("analytics");
+        emptyBaseOnly.setIncludeViews(false);
+        BootstrapDraft emptyBaseDraft = service.generateDraft(emptyBaseOnly);
+        assertEquals(List.of("No eligible base tables found in schema 'analytics'."),
+                emptyBaseDraft.getWarnings());
+    }
+
+    @Test
+    void handlesViewAndBaseTableEntityCodeCollisionCleanly() {
+        when(dataSourceRouter.resolveJdbcTemplate("default")).thenReturn(bizJdbc);
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("analytics")))
+                .thenReturn(List.of(
+                        row("table_name", "sales_orders", "table_type", "BASE TABLE", "table_comment", "订单表"),
+                        row("table_name", "v_sales_orders", "table_type", "VIEW", "table_comment", "订单视图")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_COLUMNS), eq("analytics")))
+                .thenReturn(List.of(
+                        col("sales_orders", "id", "bigint", "int8", null, 1, null),
+                        col("v_sales_orders", "id", "bigint", "int8", null, 1, null)
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_PRIMARY_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_FOREIGN_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+
+        BootstrapRequest req = new BootstrapRequest();
+        req.setSchemaName("analytics");
+        req.setSampleEnumValues(false);
+
+        BootstrapDraft draft = service.generateDraft(req);
+        assertEquals(2, draft.getEntities().size());
+        assertEquals(
+                List.of("sales_order", "v_sales_order"),
+                draft.getEntities().stream().map(DslEntity::getEntityCode).toList());
+    }
+
+    @Test
+    void prioritizesBaseTableOverMaterializedViewOnEntityCodeCollision() {
+        assertTrue(MetadataBootstrapService.SQL_TABLES.contains(
+                "ORDER BY CASE WHEN c.relkind IN ('r', 'p') THEN 0 ELSE 1 END, c.relname"));
+
+        when(dataSourceRouter.resolveJdbcTemplate("default")).thenReturn(bizJdbc);
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_TABLES), eq("analytics")))
+                .thenReturn(List.of(
+                        // Deliberately return materialized view before base table (alphabetical order)
+                        row("table_name", "mv_sales_orders", "table_type", "MATERIALIZED VIEW", "table_comment", "订单物化视图"),
+                        row("table_name", "sales_orders", "table_type", "BASE TABLE", "table_comment", "订单表"),
+                        row("table_name", "v_sales_orders", "table_type", "VIEW", "table_comment", "订单视图")
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_COLUMNS), eq("analytics")))
+                .thenReturn(List.of(
+                        col("mv_sales_orders", "id", "bigint", "int8", null, 1, null),
+                        col("sales_orders", "id", "bigint", "int8", null, 1, null),
+                        col("v_sales_orders", "id", "bigint", "int8", null, 1, null)
+                ));
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_PRIMARY_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+        when(bizJdbc.queryForList(eq(MetadataBootstrapService.SQL_FOREIGN_KEYS), eq("analytics")))
+                .thenReturn(List.of());
+
+        BootstrapRequest req = new BootstrapRequest();
+        req.setSchemaName("analytics");
+        req.setSampleEnumValues(false);
+
+        BootstrapDraft draft = service.generateDraft(req);
+        assertEquals(3, draft.getEntities().size());
+        Map<String, String> tableToCode = new LinkedHashMap<>();
+        for (DslEntity entity : draft.getEntities()) {
+            tableToCode.put(entity.getPhysicalTable(), entity.getEntityCode());
+        }
+        assertEquals("sales_order", tableToCode.get("analytics.sales_orders"));
+        assertEquals("mv_sales_order", tableToCode.get("analytics.mv_sales_orders"));
+        assertEquals("v_sales_order", tableToCode.get("analytics.v_sales_orders"));
+    }
+
     private BootstrapDraft buildSampleDraft() {
         BootstrapDraft draft = new BootstrapDraft();
         draft.setDatasourceCode("default");

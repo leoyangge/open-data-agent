@@ -119,6 +119,16 @@ public class SemanticDslEnricher {
             throw new DataAgentException("DSL中实体[" + semanticDSL.getEntity().trim()
                     + "]不属于跨实体指标集合" + metricsByEntity.keySet());
         }
+        if (semanticDSL.getComparison() != null) {
+            String cmpType = semanticDSL.getComparison().normalizedType();
+            String typeSuffix = (cmpType != null && !cmpType.isBlank()) ? "=" + cmpType : "";
+            throw new DataAgentException(
+                    "跨实体多事实表查询" + metricsByEntity.keySet()
+                            + "暂不支持对比分析(comparison" + typeSuffix
+                            + ")，请拆分为单事实表对比查询或移除 comparison 后重试"
+                            + " (Drill-across multi-fact queries do not support comparison; "
+                            + "please split into single-entity comparison queries or remove comparison)");
+        }
 
         Set<String> allBranchEntities = metricsByEntity.keySet();
         List<EnrichedQueryDSL> branches = new ArrayList<>(metricsByEntity.size());

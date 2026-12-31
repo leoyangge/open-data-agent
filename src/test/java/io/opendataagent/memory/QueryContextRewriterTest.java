@@ -7,6 +7,7 @@ import io.opendataagent.model.dto.dsl.SemanticOrderBy;
 import io.opendataagent.model.dto.dsl.SemanticQueryDSL;
 import io.opendataagent.model.dto.dsl.SemanticSessionSnapshot;
 import io.opendataagent.model.dto.dsl.SemanticTimeDimension;
+import io.opendataagent.model.dto.dsl.SemanticWindowRank;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -101,5 +102,120 @@ class QueryContextRewriterTest {
         assertTrue(rewriter.shouldRewrite("Also show scrap rate"));
         assertFalse(rewriter.shouldRewrite("Show total output by workshop"));
         assertFalse(rewriter.shouldRewrite("What is the yield rate for stamping workshop?"));
+    }
+
+    @Test
+    void formatsNestedOrAndFilterGroupsAndPreservesWindowRankFillMissingBucketsAndOffset() {
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setEntity("work_order");
+        dsl.setMetric("total_output");
+        dsl.setDimensions(List.of("workshop_name", "line_name"));
+        SemanticTimeDimension td = new SemanticTimeDimension();
+        td.setField("order_date");
+        td.setGranularity("DAY");
+        dsl.setTimeDimension(td);
+        dsl.setFillMissingBuckets(true);
+
+        SemanticFilter shiftLeaf = new SemanticFilter();
+        shiftLeaf.setDimension("shift");
+        shiftLeaf.setOperator("EQ");
+        shiftLeaf.setValue("DAY");
+
+        SemanticFilter statusLeaf = new SemanticFilter();
+        statusLeaf.setAttribute("status");
+        statusLeaf.setOperator("EQ");
+        statusLeaf.setValue("VIP");
+
+        SemanticFilter regionLeaf = new SemanticFilter();
+        regionLeaf.setDimension("region");
+        regionLeaf.setOperator("EQ");
+        regionLeaf.setValue("EAST");
+
+        SemanticFilter amountLeaf = new SemanticFilter();
+        amountLeaf.setAttribute("amount");
+        amountLeaf.setOperator("GTE");
+        amountLeaf.setValue("500");
+
+        SemanticFilter innerAnd = new SemanticFilter();
+        innerAnd.setLogic("AND");
+        innerAnd.setChildren(List.of(regionLeaf, amountLeaf));
+
+        SemanticFilter outerOr = new SemanticFilter();
+        outerOr.setLogic("OR");
+        outerOr.setChildren(List.of(statusLeaf, innerAnd));
+
+        SemanticFilter isNullLeaf = new SemanticFilter();
+        isNullLeaf.setAttribute("remark");
+        isNullLeaf.setOperator("IS_NULL");
+
+        SemanticFilter emptyInvalidLeaf = new SemanticFilter();
+        dsl.setFilters(List.of(shiftLeaf, outerOr, isNullLeaf, emptyInvalidLeaf));
+
+        SemanticOrderBy rankOb = new SemanticOrderBy();
+        rankOb.setField("total_output");
+        rankOb.setDirection("DESC");
+        SemanticWindowRank wr = new SemanticWindowRank();
+        wr.setRankFunction("DENSE_RANK");
+        wr.setTopN(3);
+        wr.setPartitionBy(List.of("workshop_name"));
+        wr.setOrderBy(List.of(rankOb));
+        wr.setRankAlias("top_rn");
+        dsl.setWindowRank(wr);
+        dsl.setLimit(20);
+        dsl.setOffset(40);
+
+        SemanticSessionSnapshot snap = SemanticSessionSnapshot.builder()
+                .question("看最近每天各车间产线产量前3")
+                .effectiveQuestion("看最近每天各车间产线产量前3")
+                .dsl(dsl)
+                .build();
+
+        String desc = rewriter.buildContextDescription(List.of(snap), null);
+        assertTrue(desc.contains("缺失时间桶补零: 开启 (fillMissingBuckets=true)"), desc);
+        assertTrue(desc.contains("过滤条件: shift EQ DAY; (status EQ VIP OR (region EQ EAST AND amount GTE 500)); remark IS_NULL"), desc);
+        assertTrue(desc.contains("窗口排名: DENSE_RANK Top 3, 分组(partitionBy)=[workshop_name], 排序(orderBy)=[total_output DESC], 别名=top_rn"), desc);
+        assertTrue(desc.contains("条数上限: 20"), desc);
+        assertTrue(desc.contains("分页偏移: 40"), desc);
+        assertFalse(desc.contains("null EQ null"), desc);
+        assertFalse(desc.contains("null=null"), desc);
+    }
+
+    @Test
+    void guardsAgainstExcessiveFilterNestingDepthAndEmptyGroups() {
+        SemanticFilter deep = new SemanticFilter();
+        deep.setAttribute("status");
+        deep.setOperator("EQ");
+        deep.setValue("OK");
+        for (int i = 0; i < 20; i++) {
+            SemanticFilter parent = new SemanticFilter();
+            parent.setLogic("AND");
+            parent.setChildren(List.of(deep));
+            deep = parent;
+        }
+
+        SemanticFilter emptyGroup = new SemanticFilter();
+        emptyGroup.setLogic("OR");
+        emptyGroup.setChildren(List.of());
+
+        SemanticFilter blankLeaf = new SemanticFilter();
+        blankLeaf.setAttribute("   ");
+        SemanticFilter onlyBlankGroup = new SemanticFilter();
+        onlyBlankGroup.setLogic("AND");
+        onlyBlankGroup.setChildren(List.of(blankLeaf));
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setEntity("work_order");
+        dsl.setMetric("total_output");
+        dsl.setFilters(List.of(deep, emptyGroup, onlyBlankGroup));
+
+        SemanticSessionSnapshot snap = SemanticSessionSnapshot.builder()
+                .question("深层过滤")
+                .dsl(dsl)
+                .build();
+
+        String desc = rewriter.buildContextDescription(List.of(snap), null);
+        assertFalse(desc.contains("()"), desc);
+        assertFalse(desc.contains("null"), desc);
+        assertFalse(desc.contains("过滤条件:"), desc);
     }
 }

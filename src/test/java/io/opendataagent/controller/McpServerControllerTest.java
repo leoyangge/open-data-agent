@@ -85,12 +85,12 @@ class McpServerControllerTest {
         confirmProps.setMode("smart");
 
         mcpProps = new DataAgentMcpProperties();
-        mcpProps.setMode("auto");
+        mcpProps.setMode("full");
         mcpProps.setSseEnabled(true);
 
         service = new McpServerService(
                 pipeline, rootCauseAnalysisService, metaDataService,
-                confirmProps, mcpProps, null, "0.6.0");
+                confirmProps, mcpProps, null, "0.6.1");
         McpServerController controller = new McpServerController(
                 service, new DefaultUserContextResolver("header", ""), mcpProps);
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
@@ -112,6 +112,7 @@ class McpServerControllerTest {
         JSONObject initResult = initBody.getJSONObject("result");
         assertEquals("2025-03-26", initResult.getString("protocolVersion"));
         assertEquals("open-data-agent", initResult.getJSONObject("serverInfo").getString("name"));
+        assertEquals("0.6.1", initResult.getJSONObject("serverInfo").getString("version"));
         assertNotNull(initResult.getJSONObject("capabilities").getJSONObject("tools"));
         assertNotNull(initResult.getJSONObject("capabilities").getJSONObject("resources"));
 
@@ -189,12 +190,12 @@ class McpServerControllerTest {
                 List.of("search_semantic_context", "execute_semantic_dsl", "list_metrics", "analyze_root_cause"),
                 listToolNamesFor("auto", zeroLlmRouter));
 
-        // Calling query_business_data in Zero-LLM mode returns helpful isError guidance
+        // Calling query_business_data in auto + Zero-LLM mode (effectiveMode=semantic) is rejected by mode whitelist
         DataAgentMcpProperties autoProps = new DataAgentMcpProperties();
         autoProps.setMode("auto");
         McpServerService zeroSvc = new McpServerService(
                 pipeline, rootCauseAnalysisService, metaDataService,
-                confirmProps, autoProps, zeroLlmRouter, "0.6.0");
+                confirmProps, autoProps, zeroLlmRouter, "0.6.1");
         MockMvc zeroMvc = MockMvcBuilders.standaloneSetup(
                 new McpServerController(zeroSvc, new DefaultUserContextResolver("header", ""), autoProps)).build();
         MvcResult mvcRes = zeroMvc.perform(post("/mcp")
@@ -212,11 +213,42 @@ class McpServerControllerTest {
                                 """))
                 .andExpect(status().isOk())
                 .andReturn();
-        JSONObject zeroResp = JSON.parseObject(mvcRes.getResponse().getContentAsString())
+        JSONObject zeroErr = JSON.parseObject(mvcRes.getResponse().getContentAsString())
+                .getJSONObject("error");
+        assertNotNull(zeroErr);
+        assertEquals(-32602, zeroErr.getIntValue("code"));
+        assertTrue(zeroErr.getString("message").contains("query_business_data"));
+        assertTrue(zeroErr.getString("message").contains("semantic"));
+        verifyNoInteractions(pipeline);
+
+        // Calling query_business_data in explicit managed mode with Zero-LLM returns helpful isError guidance
+        DataAgentMcpProperties managedProps = new DataAgentMcpProperties();
+        managedProps.setMode("managed");
+        McpServerService managedZeroSvc = new McpServerService(
+                pipeline, rootCauseAnalysisService, metaDataService,
+                confirmProps, managedProps, zeroLlmRouter, "0.6.1");
+        MockMvc managedZeroMvc = MockMvcBuilders.standaloneSetup(
+                new McpServerController(managedZeroSvc, new DefaultUserContextResolver("header", ""), managedProps)).build();
+        MvcResult managedRes = managedZeroMvc.perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jsonrpc": "2.0",
+                                  "id": "z-2",
+                                  "method": "tools/call",
+                                  "params": {
+                                    "name": "query_business_data",
+                                    "arguments": {"question": "总产量是多少"}
+                                  }
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andReturn();
+        JSONObject managedZeroResp = JSON.parseObject(managedRes.getResponse().getContentAsString())
                 .getJSONObject("result");
-        assertTrue(zeroResp.getBooleanValue("isError"));
+        assertTrue(managedZeroResp.getBooleanValue("isError"));
         assertEquals("LLM_NOT_CONFIGURED",
-                zeroResp.getJSONObject("structuredContent").getString("failureStage"));
+                managedZeroResp.getJSONObject("structuredContent").getString("failureStage"));
         verifyNoInteractions(pipeline);
     }
 
@@ -961,12 +993,228 @@ class McpServerControllerTest {
         assertTrue(recorded.getSql().contains("FROM work_orders"));
     }
 
+    @Test
+    void enforcesModeToolWhitelistOnToolCallsAcrossSemanticManagedAndFullModes() throws Exception {
+        SemanticQueryPipeline.PipelineExecutionReport okReport = new SemanticQueryPipeline.PipelineExecutionReport(
+                "OK", "ok", "METRIC_QUERY",
+                new SemanticQueryDSL(), "{}",
+                "SELECT 1", 1.0, 1L, "default", List.of(), 0, false,
+                List.of(), List.of(), null, null);
+        SemanticQueryPipeline.SemanticContextReport ctxReport = new SemanticQueryPipeline.SemanticContextReport(
+                "manufacturing", "ctx", List.of(), List.of(), List.of(), List.of(), List.of(),
+                SemanticQueryPipeline.buildDslSchemaHint());
+        RootCauseAnalysisService.RootCauseReport rcaReport = new RootCauseAnalysisService.RootCauseReport();
+        rcaReport.setMetricCode("oee");
+        rcaReport.setMetricName("OEE");
+
+        // 1. semantic mode: rejects query_business_data and list_metadata; allows semantic 4 tools
+        DataAgentMcpProperties semanticProps = new DataAgentMcpProperties();
+        semanticProps.setMode("semantic");
+        McpServerService semanticSvc = new McpServerService(
+                pipeline, rootCauseAnalysisService, metaDataService,
+                confirmProps, semanticProps, null, "0.6.1");
+        MockMvc semanticMvc = MockMvcBuilders.standaloneSetup(
+                new McpServerController(semanticSvc, new DefaultUserContextResolver("header", ""), semanticProps)).build();
+
+        JSONObject semDenyQuery = postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-1","method":"tools/call","params":{"name":"query_business_data","arguments":{"question":"hi"}}}
+                """);
+        assertEquals(-32602, semDenyQuery.getJSONObject("error").getIntValue("code"));
+        assertTrue(semDenyQuery.getJSONObject("error").getString("message").contains("semantic"));
+
+        JSONObject semDenyMeta = postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-2","method":"tools/call","params":{"name":"list_metadata","arguments":{}}}
+                """);
+        assertEquals(-32602, semDenyMeta.getJSONObject("error").getIntValue("code"));
+        assertTrue(semDenyMeta.getJSONObject("error").getString("message").contains("list_metadata"));
+        verifyNoInteractions(pipeline, metaDataService, rootCauseAnalysisService);
+
+        when(pipeline.searchSemanticContext("OEE", null)).thenReturn(ctxReport);
+        when(pipeline.runSemanticDslDetailed(any(), any(), eq(false), eq(100), anyDouble(), anyLong())).thenReturn(okReport);
+        when(metaDataService.getAllMetrics()).thenReturn(List.of());
+        when(rootCauseAnalysisService.analyze(eq("oee"), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(rcaReport);
+
+        assertNull(postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-3","method":"tools/call","params":{"name":"search_semantic_context","arguments":{"question":"OEE"}}}
+                """).get("error"));
+        assertNull(postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-4","method":"tools/call","params":{"name":"execute_semantic_dsl","arguments":{"dsl":{"metric":"oee"}}}}
+                """).get("error"));
+        assertNull(postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-5","method":"tools/call","params":{"name":"list_metrics","arguments":{}}}
+                """).get("error"));
+        assertNull(postRpcTo(semanticMvc, """
+                {"jsonrpc":"2.0","id":"sm-6","method":"tools/call","params":{"name":"analyze_root_cause","arguments":{"metric":"oee"}}}
+                """).get("error"));
+
+        // 2. managed mode: rejects execute_semantic_dsl and search_semantic_context; allows managed 4 tools
+        clearInvocations(pipeline, metaDataService, rootCauseAnalysisService);
+        DataAgentMcpProperties managedProps = new DataAgentMcpProperties();
+        managedProps.setMode("managed");
+        McpServerService managedSvc = new McpServerService(
+                pipeline, rootCauseAnalysisService, metaDataService,
+                confirmProps, managedProps, null, "0.6.1");
+        MockMvc managedMvc = MockMvcBuilders.standaloneSetup(
+                new McpServerController(managedSvc, new DefaultUserContextResolver("header", ""), managedProps)).build();
+
+        JSONObject mngDenyDsl = postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-1","method":"tools/call","params":{"name":"execute_semantic_dsl","arguments":{"dsl":{"metric":"oee"}}}}
+                """);
+        assertEquals(-32602, mngDenyDsl.getJSONObject("error").getIntValue("code"));
+        assertTrue(mngDenyDsl.getJSONObject("error").getString("message").contains("managed"));
+
+        JSONObject mngDenySearch = postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-2","method":"tools/call","params":{"name":"search_semantic_context","arguments":{"question":"OEE"}}}
+                """);
+        assertEquals(-32602, mngDenySearch.getJSONObject("error").getIntValue("code"));
+        assertTrue(mngDenySearch.getJSONObject("error").getString("message").contains("search_semantic_context"));
+        verifyNoInteractions(pipeline, metaDataService, rootCauseAnalysisService);
+
+        when(pipeline.runNaturalLanguageDetailed(eq("OEE"), any(), eq(false), eq(100), anyDouble(), anyLong())).thenReturn(okReport);
+        when(metaDataService.getAllEntities()).thenReturn(List.of());
+        when(metaDataService.getAllDimensions()).thenReturn(List.of());
+        when(metaDataService.getAllNamedFilters()).thenReturn(List.of());
+
+        assertNull(postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-3","method":"tools/call","params":{"name":"query_business_data","arguments":{"question":"OEE"}}}
+                """).get("error"));
+        assertNull(postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-4","method":"tools/call","params":{"name":"list_metrics","arguments":{}}}
+                """).get("error"));
+        assertNull(postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-5","method":"tools/call","params":{"name":"list_metadata","arguments":{}}}
+                """).get("error"));
+        assertNull(postRpcTo(managedMvc, """
+                {"jsonrpc":"2.0","id":"mg-6","method":"tools/call","params":{"name":"analyze_root_cause","arguments":{"metric":"oee"}}}
+                """).get("error"));
+
+        // 3. full mode: allows all 6 tools and tools/list matches single source of truth
+        assertEquals(service.allowedToolsForMode("full"), listToolNamesFor("full", null));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-1","method":"tools/call","params":{"name":"query_business_data","arguments":{"question":"OEE"}}}
+                """).get("error"));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-2","method":"tools/call","params":{"name":"search_semantic_context","arguments":{"question":"OEE"}}}
+                """).get("error"));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-3","method":"tools/call","params":{"name":"execute_semantic_dsl","arguments":{"dsl":{"metric":"oee"}}}}
+                """).get("error"));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-4","method":"tools/call","params":{"name":"analyze_root_cause","arguments":{"metric":"oee"}}}
+                """).get("error"));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-5","method":"tools/call","params":{"name":"list_metrics","arguments":{}}}
+                """).get("error"));
+        assertNull(postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"fl-6","method":"tools/call","params":{"name":"list_metadata","arguments":{}}}
+                """).get("error"));
+
+        // 4. unknown tool -> -32602 Unknown tool
+        JSONObject unknownTool = postRpcTo(mockMvc, """
+                {"jsonrpc":"2.0","id":"uk-1","method":"tools/call","params":{"name":"drop_database","arguments":{}}}
+                """);
+        assertEquals(-32602, unknownTool.getJSONObject("error").getIntValue("code"));
+        assertEquals("Unknown tool: drop_database", unknownTool.getJSONObject("error").getString("message"));
+    }
+
+    @Test
+    void executeSemanticDslAcceptsOptionalQuestionForTraceAuditAndFallsBackToDslSummary() throws Exception {
+        // 1. tools/list schema declares optional question string field
+        JSONObject listResp = postRpc("{\"jsonrpc\":\"2.0\",\"id\":\"qs-0\",\"method\":\"tools/list\"}");
+        JSONArray tools = listResp.getJSONObject("result").getJSONArray("tools");
+        JSONObject execTool = tools.stream()
+                .map(o -> (JSONObject) o)
+                .filter(t -> "execute_semantic_dsl".equals(t.getString("name")))
+                .findFirst().orElseThrow();
+        JSONObject schema = execTool.getJSONObject("inputSchema");
+        assertEquals("string", schema.getJSONObject("properties").getJSONObject("question").getString("type"));
+        assertFalse(schema.getJSONArray("required").contains("question"));
+
+        // 2. Attach HostTraceRecorder and trace hook
+        HostTraceRecorder recorder = new HostTraceRecorder(new DataAgentTraceProperties());
+        List<McpServerService.McpToolAuditEvent> events = new ArrayList<>();
+        service.setTraceRecorder(recorder);
+        service.setTraceHook(events::add);
+
+        SemanticQueryDSL dsl = new SemanticQueryDSL();
+        dsl.setMetric("oee");
+        dsl.setEntity("work_order");
+        SemanticQueryPipeline.PipelineExecutionReport okReport = new SemanticQueryPipeline.PipelineExecutionReport(
+                "OK", "ok", "METRIC_QUERY", dsl, JSON.toJSONString(dsl),
+                "SELECT 1 AS oee FROM work_orders", 5.0, 1L, "default",
+                List.of(Map.of("oee", 90.0)), 1, false, List.of(), List.of(), null, null);
+        when(pipeline.runSemanticDslDetailed(any(SemanticQueryDSL.class), any(), eq(false), eq(100), anyDouble(), anyLong()))
+                .thenReturn(okReport);
+
+        // With explicit question
+        JSONObject withQuestion = postRpc("""
+                {
+                  "jsonrpc": "2.0",
+                  "id": "qs-1",
+                  "method": "tools/call",
+                  "params": {
+                    "name": "execute_semantic_dsl",
+                    "arguments": {
+                      "dsl": {"metric": "oee", "entity": "work_order"},
+                      "question": "对比各车间最近7天OEE"
+                    }
+                  }
+                }
+                """);
+        String traceId1 = withQuestion.getJSONObject("result").getJSONObject("structuredContent").getString("traceId");
+        assertEquals("对比各车间最近7天OEE", recorder.get(traceId1).getQuestion());
+        assertEquals("对比各车间最近7天OEE", events.get(0).questionOrSummary());
+
+        ArgumentCaptor<AgentSessionContext> sessCaptor = ArgumentCaptor.forClass(AgentSessionContext.class);
+        verify(pipeline).runSemanticDslDetailed(
+                any(SemanticQueryDSL.class), sessCaptor.capture(), eq(false), eq(100), anyDouble(), anyLong());
+        assertEquals("对比各车间最近7天OEE", sessCaptor.getValue().getQuestion());
+
+        // Without question -> falls back to summarizeDsl(dsl)
+        JSONObject withoutQuestion = postRpc("""
+                {
+                  "jsonrpc": "2.0",
+                  "id": "qs-2",
+                  "method": "tools/call",
+                  "params": {
+                    "name": "execute_semantic_dsl",
+                    "arguments": {
+                      "dsl": {"metric": "oee", "entity": "work_order"}
+                    }
+                  }
+                }
+                """);
+        String traceId2 = withoutQuestion.getJSONObject("result").getJSONObject("structuredContent").getString("traceId");
+        assertEquals("dsl:metrics=oee", recorder.get(traceId2).getQuestion());
+        assertEquals("dsl:metrics=oee", events.get(1).questionOrSummary());
+
+        // With blank question -> falls back to summarizeDsl(dsl)
+        JSONObject blankQuestion = postRpc("""
+                {
+                  "jsonrpc": "2.0",
+                  "id": "qs-3",
+                  "method": "tools/call",
+                  "params": {
+                    "name": "execute_semantic_dsl",
+                    "arguments": {
+                      "dsl": {"metric": "oee", "entity": "work_order"},
+                      "question": "   "
+                    }
+                  }
+                }
+                """);
+        String traceId3 = blankQuestion.getJSONObject("result").getJSONObject("structuredContent").getString("traceId");
+        assertEquals("dsl:metrics=oee", recorder.get(traceId3).getQuestion());
+        assertEquals("dsl:metrics=oee", events.get(2).questionOrSummary());
+    }
+
     private List<String> listToolNamesFor(String mode, DataAgentModelRouter router) throws Exception {
         DataAgentMcpProperties props = new DataAgentMcpProperties();
         props.setMode(mode);
         McpServerService svc = new McpServerService(
                 pipeline, rootCauseAnalysisService, metaDataService,
-                confirmProps, props, router, "0.6.0");
+                confirmProps, props, router, "0.6.1");
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                 new McpServerController(svc, new DefaultUserContextResolver("header", ""), props)).build();
         MvcResult res = mvc.perform(post("/mcp")
@@ -980,7 +1228,11 @@ class McpServerControllerTest {
     }
 
     private JSONObject postRpc(String body) throws Exception {
-        MvcResult result = mockMvc.perform(post("/mcp")
+        return postRpcTo(mockMvc, body);
+    }
+
+    private JSONObject postRpcTo(MockMvc mvc, String body) throws Exception {
+        MvcResult result = mvc.perform(post("/mcp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Accept", "application/json, text/event-stream")
                         .content(body))

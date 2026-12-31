@@ -165,7 +165,7 @@ dsl:
 info:
   app:
     name: open-data-agent
-    version: 0.6.0
+    version: 0.6.1
 
 management:
   endpoints:

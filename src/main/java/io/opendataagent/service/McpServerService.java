@@ -57,6 +57,32 @@ public class McpServerService {
     public static final String MODE_SEMANTIC = "semantic";
     public static final String MODE_FULL = "full";
 
+    public static final String TOOL_QUERY_BUSINESS_DATA = "query_business_data";
+    public static final String TOOL_SEARCH_SEMANTIC_CONTEXT = "search_semantic_context";
+    public static final String TOOL_EXECUTE_SEMANTIC_DSL = "execute_semantic_dsl";
+    public static final String TOOL_ANALYZE_ROOT_CAUSE = "analyze_root_cause";
+    public static final String TOOL_LIST_METRICS = "list_metrics";
+    public static final String TOOL_LIST_METADATA = "list_metadata";
+
+    private static final List<String> MANAGED_MODE_TOOLS = List.of(
+            TOOL_QUERY_BUSINESS_DATA,
+            TOOL_ANALYZE_ROOT_CAUSE,
+            TOOL_LIST_METRICS,
+            TOOL_LIST_METADATA);
+    private static final List<String> SEMANTIC_MODE_TOOLS = List.of(
+            TOOL_SEARCH_SEMANTIC_CONTEXT,
+            TOOL_EXECUTE_SEMANTIC_DSL,
+            TOOL_LIST_METRICS,
+            TOOL_ANALYZE_ROOT_CAUSE);
+    private static final List<String> FULL_MODE_TOOLS = List.of(
+            TOOL_QUERY_BUSINESS_DATA,
+            TOOL_SEARCH_SEMANTIC_CONTEXT,
+            TOOL_EXECUTE_SEMANTIC_DSL,
+            TOOL_ANALYZE_ROOT_CAUSE,
+            TOOL_LIST_METRICS,
+            TOOL_LIST_METADATA);
+    private static final Set<String> ALL_KNOWN_TOOLS = Set.copyOf(FULL_MODE_TOOLS);
+
     public static final String DEFAULT_PROTOCOL_VERSION = "2025-03-26";
     public static final List<String> SUPPORTED_PROTOCOL_VERSIONS = List.of(
             "2025-06-18", "2025-03-26", "2024-11-05");
@@ -133,7 +159,7 @@ public class McpServerService {
             IDslMetaDataService metaDataService,
             DataAgentConfirmProperties confirmProperties) {
         this(pipeline, rootCauseAnalysisService, metaDataService, confirmProperties,
-                new DataAgentMcpProperties(), null, "0.6.0");
+                new DataAgentMcpProperties(), null, "0.6.1");
     }
 
     public McpServerService(
@@ -154,14 +180,14 @@ public class McpServerService {
             @Autowired(required = false) DataAgentConfirmProperties confirmProperties,
             @Autowired(required = false) DataAgentMcpProperties mcpProperties,
             @Autowired(required = false) DataAgentModelRouter modelRouter,
-            @Value("${info.app.version:0.6.0}") String serverVersion) {
+            @Value("${info.app.version:0.6.1}") String serverVersion) {
         this.pipeline = pipeline;
         this.rootCauseAnalysisService = rootCauseAnalysisService;
         this.metaDataService = metaDataService;
         this.confirmProperties = confirmProperties;
         this.mcpProperties = mcpProperties != null ? mcpProperties : new DataAgentMcpProperties();
         this.modelRouter = modelRouter;
-        this.serverVersion = (serverVersion == null || serverVersion.isBlank()) ? "0.6.0" : serverVersion.trim();
+        this.serverVersion = (serverVersion == null || serverVersion.isBlank()) ? "0.6.1" : serverVersion.trim();
     }
 
     @Autowired(required = false)
@@ -328,25 +354,44 @@ public class McpServerService {
         };
     }
 
+    /**
+     * Returns the ordered whitelist of tool names exposed and permitted in the given MCP mode.
+     * Single source of truth shared by {@code tools/list} and {@code tools/call}.
+     */
+    public List<String> allowedToolsForMode(String mode) {
+        String normalized = mode == null ? MODE_MANAGED : mode.trim().toLowerCase(Locale.ROOT);
+        return switch (normalized) {
+            case MODE_SEMANTIC -> SEMANTIC_MODE_TOOLS;
+            case MODE_FULL -> FULL_MODE_TOOLS;
+            default -> MANAGED_MODE_TOOLS;
+        };
+    }
+
+    /**
+     * Checks whether {@code toolName} is allowed in the given MCP mode.
+     */
+    public boolean isToolAllowedInMode(String toolName, String mode) {
+        if (toolName == null || toolName.isBlank()) {
+            return false;
+        }
+        return allowedToolsForMode(mode).contains(toolName.trim());
+    }
+
     private List<Map<String, Object>> buildToolDescriptors(String mode) {
-        return switch (mode) {
-            case MODE_SEMANTIC -> List.of(
-                    descriptorSearchSemanticContext(),
-                    descriptorExecuteSemanticDsl(),
-                    descriptorListMetrics(),
-                    descriptorAnalyzeRootCause());
-            case MODE_FULL -> List.of(
-                    descriptorQueryBusinessData(),
-                    descriptorSearchSemanticContext(),
-                    descriptorExecuteSemanticDsl(),
-                    descriptorAnalyzeRootCause(),
-                    descriptorListMetrics(),
-                    descriptorListMetadata());
-            default -> List.of(
-                    descriptorQueryBusinessData(),
-                    descriptorAnalyzeRootCause(),
-                    descriptorListMetrics(),
-                    descriptorListMetadata());
+        return allowedToolsForMode(mode).stream()
+                .map(this::descriptorForTool)
+                .toList();
+    }
+
+    private Map<String, Object> descriptorForTool(String toolName) {
+        return switch (toolName) {
+            case TOOL_QUERY_BUSINESS_DATA -> descriptorQueryBusinessData();
+            case TOOL_SEARCH_SEMANTIC_CONTEXT -> descriptorSearchSemanticContext();
+            case TOOL_EXECUTE_SEMANTIC_DSL -> descriptorExecuteSemanticDsl();
+            case TOOL_ANALYZE_ROOT_CAUSE -> descriptorAnalyzeRootCause();
+            case TOOL_LIST_METRICS -> descriptorListMetrics();
+            case TOOL_LIST_METADATA -> descriptorListMetadata();
+            default -> throw new IllegalArgumentException("Unknown MCP tool descriptor: " + toolName);
         };
     }
 
@@ -382,6 +427,7 @@ public class McpServerService {
         props.put("domain", prop("string", "Optional business domain code; enforces fail-closed domain isolation"));
         props.put("dryRun", prop("boolean", "When true, runs validation, enrichment, SQL translation, AST safety, and EXPLAIN without executing"));
         props.put("maxRows", prop("integer", "Optional maximum number of rows to return (capped by server safety limit)"));
+        props.put("question", prop("string", "Optional natural language question or label for trace and audit logging"));
         return toolDescriptor(
                 "execute_semantic_dsl",
                 "0-LLM deterministic semantic DSL compiler and read-only executor. Validates, enriches (BFS JOIN + 1:N fan-out guard + "
@@ -483,6 +529,19 @@ public class McpServerService {
         if (toolName == null || toolName.isBlank()) {
             return errorResponse(id, ERR_INVALID_PARAMS, "Missing required parameter: name");
         }
+        String name = toolName.trim();
+        String effectiveMode = resolveEffectiveMode();
+        if (!ALL_KNOWN_TOOLS.contains(name)) {
+            return errorResponse(id, ERR_INVALID_PARAMS, "Unknown tool: " + name);
+        }
+        if (!isToolAllowedInMode(name, effectiveMode)) {
+            String allowed = String.join(", ", allowedToolsForMode(effectiveMode));
+            String msg = "Tool '" + name + "' is not allowed in MCP mode '" + effectiveMode
+                    + "'. Allowed tools: [" + allowed + "].";
+            log.warn("[MCP] Blocked disallowed tool call: tool={}, mode={}", name, effectiveMode);
+            return errorResponse(id, ERR_INVALID_PARAMS, msg);
+        }
+
         JSONObject args = params.getJSONObject("arguments");
         if (args == null) {
             args = new JSONObject();
@@ -494,14 +553,13 @@ public class McpServerService {
                             + "' is forbidden; use natural language questions or structured SemanticQueryDSL only.");
         }
 
-        String name = toolName.trim();
         return switch (name) {
-            case "query_business_data" -> executeQueryBusinessData(id, args, userContext);
-            case "search_semantic_context" -> executeSearchSemanticContext(id, args, userContext);
-            case "execute_semantic_dsl" -> executeSemanticDsl(id, args, userContext);
-            case "analyze_root_cause" -> executeAnalyzeRootCause(id, args, userContext);
-            case "list_metrics" -> executeListMetrics(id, args, userContext);
-            case "list_metadata" -> executeListMetadata(id, args, userContext);
+            case TOOL_QUERY_BUSINESS_DATA -> executeQueryBusinessData(id, args, userContext);
+            case TOOL_SEARCH_SEMANTIC_CONTEXT -> executeSearchSemanticContext(id, args, userContext);
+            case TOOL_EXECUTE_SEMANTIC_DSL -> executeSemanticDsl(id, args, userContext);
+            case TOOL_ANALYZE_ROOT_CAUSE -> executeAnalyzeRootCause(id, args, userContext);
+            case TOOL_LIST_METRICS -> executeListMetrics(id, args, userContext);
+            case TOOL_LIST_METADATA -> executeListMetadata(id, args, userContext);
             default -> errorResponse(id, ERR_INVALID_PARAMS, "Unknown tool: " + name);
         };
     }
@@ -646,11 +704,16 @@ public class McpServerService {
         String domain = trimToNull(args.getString("domain"));
         boolean dryRun = Boolean.TRUE.equals(args.getBoolean("dryRun"));
         Integer maxRows = resolveRequestedMaxRows(args);
+        String question = trimToNull(args.getString("question"));
+        String auditQuestion = question != null ? question : summarizeDsl(dsl);
 
         AgentSessionContext session = new AgentSessionContext();
         session.setSessionId("mcp-dsl-" + UUID.randomUUID());
         session.setDomainCode(domain);
         session.setUserContext(userContext);
+        if (question != null) {
+            session.setQuestion(question);
+        }
         session.setDsl(dsl);
         session.setDslJson(rawDslJson);
 
@@ -661,7 +724,7 @@ public class McpServerService {
             Map<String, Object> structured = toStructuredExecutionResult(report);
             boolean isError = isErrorStatus(report.status());
             String traceId = recordToolTrace(new McpToolAuditEvent(
-                    "execute_semantic_dsl", resolveEffectiveMode(), domain, summarizeDsl(dsl),
+                    TOOL_EXECUTE_SEMANTIC_DSL, resolveEffectiveMode(), domain, auditQuestion,
                     report.dslJson() != null ? report.dslJson() : rawDslJson,
                     report.compiledSql(), report.explainCost(), report.explainPlanRows(),
                     report.rowCount(), dryRun, !isError, report.status(), report.failureReason(),
@@ -675,7 +738,7 @@ public class McpServerService {
             String msg = "Semantic DSL execution failed: " + e.getMessage();
             Map<String, Object> errPayload = errorResultPayload("DSL_EXEC_FAILED", msg);
             String traceId = recordToolTrace(new McpToolAuditEvent(
-                    "execute_semantic_dsl", resolveEffectiveMode(), domain, summarizeDsl(dsl),
+                    TOOL_EXECUTE_SEMANTIC_DSL, resolveEffectiveMode(), domain, auditQuestion,
                     rawDslJson, null, null, null, 0, dryRun, false, "ERROR", msg,
                     elapsedMs(startNs), userContext), "DSL_EXEC_FAILED");
             if (traceId != null) {

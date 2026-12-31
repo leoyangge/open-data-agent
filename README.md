@@ -1,4 +1,4 @@
-# Open Data Agent (`v0.6.0`)
+# Open Data Agent
 
 **English** | [简体中文](README_zh.md)
 
@@ -14,6 +14,44 @@ Unlike fragile "raw Text-to-SQL" prompts that let LLMs hallucinate table/column 
 
 ![Open Data Agent Web Studio Walkthrough](docs/assets/demo-studio-walkthrough.gif)
 *Minimalist Light/Dark Studio UI: real-time `[STEP_PROGRESS]` stages, zero-CDN SVG charts, metric transparency cards, streaming summary, and persistent PG Trace drawer across Chat & MCP channels.*
+
+---
+
+## 60-Second Quick Start (Zero JDK / Maven Required)
+
+No Redis and no Embedding API key are required for standalone mode — multi-turn follow-ups, HITL approval, root-cause analysis, YAML modeling, and Dual-Mode MCP Server all work out-of-the-box.
+
+### Option 1: One-Command Pre-Built Docker (Recommended — 60s Zero-Build)
+
+Pulls the official multi-arch (`linux/amd64`, `linux/arm64`) image `ghcr.io/leoyangge/open-data-agent:latest` alongside PostgreSQL 16 (`pgvector`):
+
+```bash
+git clone https://github.com/leoyangge/open-data-agent.git && cd open-data-agent
+cp .env.example .env
+# Edit .env and set LLM_API_KEY (or leave blank for Zero-LLM Semantic MCP mode!)
+docker compose --profile full up -d
+# Developing locally from source? Add --build:
+# docker compose --profile full up -d --build
+```
+
+Verify readiness at `http://localhost:8080/actuator/health`, then open **`http://localhost:8080`** and try:
+- `按车间对比OEE、时间开动率和计划达成率`
+- `哪台设备的非计划停机时长最长？`
+- `按故障分类统计停机次数和平均修复时间MTTR`
+- `按不良分类统计质检不良数及占比`
+- `按小时查看最近24小时设备停机时长趋势`
+- `最近7天为什么良品率下降了？`
+- Follow-up: `那焊装车间呢？`
+
+> **Connecting your own PostgreSQL database?** Skip `demo_factory` sample data via the 3-line initdb toggle in `docker-compose.yml`, set `DOCKER_BIZ_DB_URL` / `BIZ_DB_USERNAME` / `BIZ_DB_PASSWORD` in `.env`, and follow [docs/quickstart-your-db.md](docs/quickstart-your-db.md).
+
+### Option 2: One-Sentence AI Agent Deployment (Claude Code / Cursor / Codex / OpenClaw)
+
+Paste this single sentence into your AI coding agent — it follows the deterministic [AGENTS.md](AGENTS.md) playbook automatically:
+
+```text
+Clone https://github.com/leoyangge/open-data-agent and follow AGENTS.md to deploy it with Docker Compose (using my LLM_API_KEY, or leave blank for Zero-LLM MCP mode), verify /actuator/health is UP, and walk me through connecting my read-only PostgreSQL database.
+```
 
 ---
 
@@ -64,11 +102,9 @@ flowchart TB
 
 ---
 
-## 5-Minute Quickstart (Minimal Stack: PostgreSQL + 1 LLM Key)
+## Local Development Quick Start (Local App + Docker PostgreSQL)
 
-No Redis and no Embedding API key are required for standalone mode — multi-turn follow-ups, HITL approval, root-cause analysis, YAML modeling, and MCP Server all work out-of-the-box.
-
-### Option A: Local App + Containerized PostgreSQL (Recommended for Dev)
+For local Java development or custom source changes (see the **60-Second Quick Start** above for zero-build Docker deployment):
 
 1. **Start PostgreSQL 16 (pgvector)**:
 
@@ -111,24 +147,6 @@ export LLM_MODEL_NAME=deepseek-chat
 ```bash
 mvn spring-boot:run
 ```
-
-### Option B: One-Command Full-Stack Docker Deployment
-
-Edit `.env` with your `LLM_API_KEY`, then build and launch PostgreSQL + Open Data Agent together (zero-Redis default):
-
-```bash
-cp .env.example .env
-docker compose --profile full up -d --build
-```
-
-Verify readiness at `http://localhost:8080/actuator/health`, then open **`http://localhost:8080`** (minimalist Light/Dark UI with live execution steps, SVG charts, Trace drawer, and tucked Workbench) and try:
-- `按车间对比OEE、时间开动率和计划达成率`
-- `哪台设备的非计划停机时长最长？`
-- `按故障分类统计停机次数和平均修复时间MTTR`
-- `按不良分类统计质检不良数及占比`
-- `按小时查看最近24小时设备停机时长趋势`
-- `最近7天为什么良品率下降了？`
-- Follow-up: `那焊装车间呢？`
 
 ---
 
@@ -194,7 +212,7 @@ See [docs/mcp-guide.md](docs/mcp-guide.md) for copy-paste client configs (Cursor
 | `/api/v1/metadata/golden-cases` | `GET` / `POST` | List or create validated Golden Cases (auto-defaults blank description to `question` & initializes audit fields) |
 | `/api/v1/metadata/bad-cases` | `GET` / `POST /feedback` | List or report Bad Cases pending review |
 | `/api/v1/metadata/bad-cases/{id}/promote` | `POST` (JSON) | Validate human-corrected DSL and promote into Golden Cases (`POST /dismiss` to ignore) |
-| `/api/v1/metadata/bootstrap` | `POST` / `POST /apply` | Scan DB metadata to generate and idempotently apply a semantic model draft |
+| `/api/v1/metadata/bootstrap` | `POST` / `POST /apply` | Scan PG tables, views, and materialized views to generate and idempotently apply a semantic model draft |
 | `/actuator/health` | `GET` (JSON) | Spring Boot Actuator readiness/liveness probe |
 
 ---
@@ -226,7 +244,9 @@ mvn -B test -Dtest=PostgresIntegrationTest
 - **v0.3.0**: Deterministic `timeRange` presets + CTE/Window `comparison` (`MOM` / `YOY` / `SHARE`), `information_schema` auto-modeling bootstrap, PG `EXPLAIN` smart HITL + clarification, structured SSE `[QUERY_RESULT_JSON]` with zero-CDN SVG charts, and `analyze_root_cause`.
 - **v0.4.0**: Deterministic server-side `SemanticQueryPipeline` + immutable `CompiledQueryPlan`, JSqlParser AST read-only whitelist (`SqlSafetyValidator`) + `ArchitectureGuardsTest`, gap-safe calendar-interval YoY/MoM self-joins, statistically exact `RootCauseAnalysisService` (`polarity` + Rate/Mix decomposition), and hybrid pgvector + lexical/enum RRF retrieval.
 - **v0.5.0**: 100% **PostgreSQL-native** semantic engine upgrade with Declarative **YAML Semantic Model as Code**, standard **MCP Server** (`POST /mcp`), advanced DSL (**OR groups / grouped Top-N `windowRank` / `offset` / `GENERATE_SERIES` `fillMissingBuckets` / cross-fact `drillAcross`**), pluggable identity verification (`header` / `signed` / `jwt`) & distributed Redis Pub/Sub sync, pgvector HNSW indexes & 14-month dynamic demo data, multi-stage Docker full-stack deployment, 6-tab flywheel Web UI, Testcontainers PG integration tests, and reproducible multi-domain benchmark.
-- **v0.6.0 (Current)**: **Smart Manufacturing Phase 1, Persistent PG Trace & Dual-Mode Open-Source MCP Release** — minimal quickstart with **PostgreSQL + 1 LLM Key (or PostgreSQL ONLY in Zero-LLM Semantic MCP mode)** (clean zero-Redis `InMemory` stores, zero-Embedding auto-disable + async batch vector seeding, Caffeine L1 caches, and `spring.profiles.default=local` zero-flag IDE launch), **persistent PostgreSQL Trace table** (`data_agent.trace_execution_log` unifying Chat & MCP traces with retention cleanup & UI channel filtering), **Dual-Mode MCP Server** (`auto` / `managed` / `semantic` 0-LLM / `full` with Streamable HTTP `2025-03-26`, Legacy SSE `/mcp/sse`, `search_semantic_context`, `execute_semantic_dsl`, `dryRun`, structured evidence chains & read-only MCP Resources), 6-table **MES/QMS/EAM** reference model (`downtime_events`, `defect_records`, 17 KPIs including OEE / Availability / Performance / Plan Achievement / MTTR / Defect Pareto), native PG **`HOUR`** granularity & `LAST_24_HOURS`/`LAST_48_HOURS` presets, minimalist **Light/Dark Web UI** with live `[STEP_PROGRESS]` pipeline streaming + Fast-Path streaming summary + tucked 7-tab Workbench, PG-only security hard-locks & legacy A2A removal, aligned PG aggregate/percentile AST whitelist, zero `LambdaQueryWrapper`, and opt-in Live LLM E2E Manufacturing Eval.
+- **v0.6.0**: **Smart Manufacturing Phase 1, Persistent PG Trace & Dual-Mode Open-Source MCP Release** — minimal quickstart with **PostgreSQL + 1 LLM Key (or PostgreSQL ONLY in Zero-LLM Semantic MCP mode)** (clean zero-Redis `InMemory` stores, zero-Embedding auto-disable + async batch vector seeding, Caffeine L1 caches, and `spring.profiles.default=local` zero-flag IDE launch), **persistent PostgreSQL Trace table** (`data_agent.trace_execution_log` unifying Chat & MCP traces with retention cleanup & UI channel filtering), **Dual-Mode MCP Server** (`auto` / `managed` / `semantic` 0-LLM / `full` with Streamable HTTP `2025-03-26`, Legacy SSE `/mcp/sse`, `search_semantic_context`, `execute_semantic_dsl`, `dryRun`, structured evidence chains & read-only MCP Resources), 6-table **MES/QMS/EAM** reference model (`downtime_events`, `defect_records`, 17 KPIs including OEE / Availability / Performance / Plan Achievement / MTTR / Defect Pareto), native PG **`HOUR`** granularity & `LAST_24_HOURS`/`LAST_48_HOURS` presets, minimalist **Light/Dark Web UI** with live `[STEP_PROGRESS]` pipeline streaming + Fast-Path streaming summary + tucked 7-tab Workbench, PG-only security hard-locks & legacy A2A removal, aligned PG aggregate/percentile AST whitelist, zero `LambdaQueryWrapper`, and opt-in Live LLM E2E Manufacturing Eval.
+- **v0.6.1**: **60-Second Zero-Build Distribution & Agent Onboarding** — pre-built multi-arch (`linux/amd64`, `linux/arm64`) GHCR Docker images & automated GitHub Release workflow, root `AGENTS.md` one-sentence AI Agent deployment playbook, PostgreSQL **view & materialized view** auto-modeling (`bootstrap`), compiler/MCP reliability refinements, and canonical `Apache-2.0` license & docs alignment.
+- **v0.7.0 (Planned)**: Multi-tenant workspace & fine-grained RBAC governance, scheduled metric anomaly alerts & report subscriptions, visual semantic graph / relation editor, and additional industry starter packs (e-commerce / SaaS / supply-chain).
 
 ## Contributing & Security
 
